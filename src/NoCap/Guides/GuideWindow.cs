@@ -487,20 +487,14 @@ namespace NoCap.Guides
             if (path == null || !File.Exists(path)) return null;
             string key = path + "|" + File.GetLastWriteTimeUtc(path).Ticks;
             if (_thumbs.TryGetValue(key, out var cached)) return cached;
-            try
-            {
-                var img = new BitmapImage();
-                img.BeginInit();
-                img.CacheOption = BitmapCacheOption.OnLoad;
-                img.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
-                img.DecodePixelHeight = 84;
-                img.StreamSource = new MemoryStream(File.ReadAllBytes(path));
-                img.EndInit();
-                img.Freeze();
-                _thumbs[key] = img;
-                return img;
-            }
-            catch (Exception ex) { Log.Warn("Guide thumbnail failed: " + ex.Message); return null; }
+            var full = Store.LoadImage(Guide, step);
+            if (full == null) return null;
+            double scale = Math.Min(1.0, 84.0 / Math.Max(1, full.PixelHeight));
+            var small = scale < 1 ? (BitmapSource)new TransformedBitmap(full, new ScaleTransform(scale, scale)) : full;
+            var thumb = new WriteableBitmap(small);  // keeps only the small copy
+            thumb.Freeze();
+            _thumbs[key] = thumb;
+            return thumb;
         }
 
         public void Select(GuideStep step)
@@ -848,7 +842,8 @@ namespace NoCap.Guides
             {
                 int i = _rows.Children.IndexOf(row);
                 var fresh = BuildRow(step, i + 1);
-                _rows.Children[i] = fresh;
+                _rows.Children.RemoveAt(i);
+                _rows.Children.Insert(i, fresh);
                 _rowOf[step] = fresh;
                 HighlightSelection();
             }

@@ -78,7 +78,7 @@ namespace NoCap
             Check(loaded.Steps.Select(s => s.Id).SequenceEqual(g.Steps.Select(s => s.Id)) && loaded.Steps[1].Command == g.Steps[1].Command && loaded.Steps[1].EngineerNote == g.Steps[1].EngineerNote
                   && loaded.Steps[3].EngineerOnly && !loaded.Steps[2].CommandEngineerOnly, "steps keep their ids, commands, notes and engineer-only flags");
             Check(loaded.Steps[0].Markers.Count == 1 && loaded.Steps[0].Markers[0].X == 232 && loaded.Steps[0].Hidden.Count == 1 && loaded.Steps[0].Hidden[0].Width == 220, "click markers and hidden areas round-trip");
-            Check(store.LoadImage(loaded, loaded.Steps[0])?.PixelWidth == 900 && store.LoadImage(loaded, loaded.Steps[1]) == null, "step pictures load; a text-only step has none");
+            Check(store.LoadImage(loaded, loaded.Steps[0])?.PixelWidth == 900 && store.LoadImage(loaded, loaded.Steps[1]) == null, "step pictures load; a text-only step has none" + (GuideStore.LastError != null ? " (" + GuideStore.LastError + ")" : ""));
 
             // unknown fields from a newer NoCap survive a save
             string json = File.ReadAllText(Path.Combine(folder, GuideStore.FileName));

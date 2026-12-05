@@ -109,17 +109,16 @@ namespace NoCap.Guides
             if (p == null || !File.Exists(p)) return null;
             try
             {
-                var img = new BitmapImage();
-                img.BeginInit();
-                img.CacheOption = BitmapCacheOption.OnLoad;
-                img.CreateOptions = BitmapCreateOptions.IgnoreImageCache | BitmapCreateOptions.PreservePixelFormat;
-                img.StreamSource = new MemoryStream(File.ReadAllBytes(p));
-                img.EndInit();
-                img.Freeze();
+                var img = NoCap.Editor.EditorWindow.LoadImageFile(p); // read fully, so the file stays free for the editor
+                if (img.CanFreeze && !img.IsFrozen) img.Freeze();
+                LastError = null;
                 return img;
             }
-            catch (Exception ex) { Log.Warn("Guide image " + p + " couldn't be read: " + ex.Message); return null; }
+            catch (Exception ex) { LastError = ex.Message; Log.Warn("Guide image " + p + " couldn't be read: " + ex.Message); return null; }
         }
+
+        /// <summary>Why the last picture couldn't be read (self-test messages).</summary>
+        public static string LastError { get; private set; }
 
         /// <summary>Adds a copy of a step right after it (its image file is copied too).</summary>
         public GuideStep Duplicate(Guide g, GuideStep s)
