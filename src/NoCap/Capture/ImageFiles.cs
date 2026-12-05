@@ -30,12 +30,21 @@ namespace NoCap
             {
                 case "jpg": case "jpeg": return "jpg";
                 case "bmp": return "bmp";
-                default: return "png";
+                default: return Output.ImageFormats.ExtensionFor(format) ?? "png"; // tif, gif, webp, pdf (Output area)
             }
         }
 
+        /// <summary>Save as dialog filter for every format NoCap writes.</summary>
+        public static string SaveDialogFilter => Output.ImageFormats.SaveDialogFilter;
+
         public static void Write(BitmapSource image, string path, int jpegQuality)
         {
+            string ext = Path.GetExtension(path);
+            if (Output.ImageFormats.Handles(ext)) // TIFF, GIF, WebP and PDF (Output area)
+            {
+                WriteAtomic(path, fs => Output.ImageFormats.Write(image, ext, fs, Path.GetFileNameWithoutExtension(path)));
+                return;
+            }
             BitmapEncoder encoder;
             switch (Path.GetExtension(path).ToLowerInvariant())
             {
@@ -44,9 +53,22 @@ namespace NoCap
                 default: encoder = new PngBitmapEncoder(); break;
             }
             encoder.Frames.Add(BitmapFrame.Create(image));
+            WriteAtomic(path, fs => encoder.Save(fs));
+        }
+
+        private static void WriteAtomic(string path, Action<Stream> write)
+        {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             string temp = path + ".partial";
-            using (var fs = File.Create(temp)) encoder.Save(fs);
+            try
+            {
+                using (var fs = File.Create(temp)) write(fs);
+            }
+            catch
+            {
+                try { File.Delete(temp); } catch { }
+                throw;
+            }
             if (File.Exists(path)) File.Delete(path);
             File.Move(temp, path);
         }

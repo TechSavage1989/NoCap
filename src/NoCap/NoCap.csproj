@@ -34,6 +34,9 @@
     <!-- capture modes: UI Automation client (part of .NET Framework, nothing to ship) -->
     <Reference Include="UIAutomationClient" />
     <Reference Include="UIAutomationTypes" />
+    <!-- printing (Output area): PrintTicket and PrintQueue -->
+    <Reference Include="ReachFramework" />
+    <Reference Include="System.Printing" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="..\..\assets\NoCap.ico" Link="Assets\NoCap.ico" />

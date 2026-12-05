@@ -944,11 +944,11 @@ namespace NoCap.Editor
             var dlg = new SaveFileDialog
             {
                 Title = "Save capture as",
-                Filter = "PNG image (*.png)|*.png|JPEG image (*.jpg)|*.jpg|Bitmap (*.bmp)|*.bmp|NoCap project, markup stays editable (*.nocap)|*.nocap",
+                Filter = ImageFiles.SaveDialogFilter + "|NoCap project, markup stays editable (*.nocap)|*.nocap",
                 FileName = current != null ? Path.GetFileName(current) : ImageFiles.DefaultName("png"),
                 InitialDirectory = current != null ? Path.GetDirectoryName(current) : _settings.EffectiveCaptureFolder,
                 AddExtension = true,
-                FilterIndex = ProjectFile.IsProject(current) ? 4 : 1,
+                FilterIndex = ProjectFile.IsProject(current) ? ImageFiles.SaveDialogFilter.Split('|').Length / 2 + 1 : 1,
             };
             if (dlg.ShowDialog(this) != true) return false;
             try

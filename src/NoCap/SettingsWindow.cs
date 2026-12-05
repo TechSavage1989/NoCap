@@ -52,6 +52,7 @@ namespace NoCap
 
             _pages["general"] = BuildGeneral;
             _pages["capture"] = BuildCapture;
+            _pages["output"] = BuildOutputs; // Output area: SettingsWindow.Outputs.cs
             _pages["hotkeys"] = BuildHotkeys;
             _pages["presets"] = BuildPresets;   // capture modes area (Capture/SettingsWindow.CaptureModes.cs)
             _pages["updates"] = BuildUpdates;
@@ -96,6 +97,7 @@ namespace NoCap
 
             AddNav("general", Icons.Gear, "General");
             AddNav("capture", Icons.Camera, "Capture");
+            AddNav("output", SendToGlyph, "Send to");
             AddNav("hotkeys", Icons.Text, "Hotkeys");
             AddNav("presets", PresetsIcon, "Presets");   // capture modes area
             AddNav("editor", Icons.Pixelate, "Editor"); // editor area
@@ -397,8 +399,8 @@ namespace NoCap
             folderRow.Children.Add(folderText);
 
             var format = new ComboBox { MinWidth = 140 };
-            foreach (var f in new[] { ("png", "PNG (sharp, best for screens)"), ("jpg", "JPEG (smaller files)"), ("bmp", "BMP (uncompressed)") })
-                format.Items.Add(new ComboBoxItem { Content = f.Item2, Tag = f.Item1 });
+            foreach (var f in Output.ImageFormats.All) // png, jpg, bmp, tif, gif, webp, pdf
+                format.Items.Add(new ComboBoxItem { Content = f.Label, Tag = f.Key });
             format.SelectedItem = format.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == S.ImageFormat) ?? format.Items[0];
             AutomationProperties.SetName(format, "Image format");
 
@@ -423,7 +425,7 @@ namespace NoCap
             return Page("Capture", "Where captures go and how they're taken.",
                 Card("Captures folder", folderRow,
                     Check("Make a folder for each month", "For example " + Path.Combine("NoCap", DateTime.Now.ToString("yyyy-MM")) + ".", S.MonthlySubfolders, v => S.MonthlySubfolders = v)),
-                Card("File type", Row("Save as", null, format), qualityRow),
+                Card("File type", Row("Save as", null, format), qualityRow, PdfPageRow()),
                 Card("Taking captures",
                     Check("Show the magnifier while picking a region", "A zoomed view with the exact pixel position and size.", S.ShowMagnifier, v => S.ShowMagnifier = v),
                     Check("Include the mouse pointer", null, S.IncludeCursor, v => S.IncludeCursor = v),
