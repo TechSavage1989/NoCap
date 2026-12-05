@@ -139,7 +139,7 @@ namespace NoCap.Capture
             if (noOverlap)
             {
                 _r.NoOverlapCount++; step.NoOverlap = true; step.Ambiguous = match.Ambiguous;
-                step.Detail = (match.Ambiguous ? "ambiguous" : "no confident overlap") + "; closest: " + match.Note;
+                step.Detail = (match.Ambiguous ? "ambiguous" : "no confident overlap") + "; closest: " + match.Note + (firstMove ? "; moving columns " + bandL + "-" + bandR : "");
                 if (!_o.AppendWithoutOverlap) { step.Rejected = true; return step; }
                 match.Shift = body; match.Lead = match.Trail = 0;
             }
@@ -464,7 +464,8 @@ namespace NoCap.Capture
             var once = new bool[body];
             for (int i = 0; i < body; i++) once[i] = !prevPlain[header + i] && seen[prev[header + i]] == 1;
             var candidates = new List<Match>();
-            int nearD = 0, nearN = 0, nearM = 0, nearU = -1, nearLead = 0, nearTrail = 0;
+            int nearD = 0, nearN = 0, nearM = 0, nearU = -1, nearLead = 0, nearTrail = 0, nearRuns = 0;
+            string nearBad = "";
             var same = new bool[body];
             var plain = new bool[body];
             for (int d = 1; d <= body - _o.MinOverlap; d++)
@@ -478,16 +479,26 @@ namespace NoCap.Capture
                 int trail = Band(same, plain, overlap, fromEnd: true);
                 int lead = Band(same, plain, overlap - trail, fromEnd: false);
                 if (lead + trail > body / 2) continue;
-                int n = 0, m = 0, u = 0;
+                int n = 0, m = 0, u = 0, runs = 0, firstBad = -1, lastBad = -1;
+                bool inRun = false;
                 for (int i = lead; i < overlap - trail; i++)
                 {
                     if (plain[i]) continue;
                     n++;
-                    if (!same[i]) m++;
-                    else if (once[d + i]) u++;
+                    if (!same[i])
+                    {
+                        m++;
+                        if (!inRun) { runs++; inRun = true; }
+                        if (firstBad < 0) firstBad = i;
+                        lastBad = i;
+                    }
+                    else { inRun = false; if (once[d + i]) u++; }
                 }
-                if (u > nearU || (u == nearU && m < nearM)) { nearU = u; nearD = d; nearN = n; nearM = m; nearLead = lead; nearTrail = trail; }
-                if (n < minEvidence || m > n * (1 - _o.MinMatch) || u < minProof) continue;
+                if (u > nearU || (u == nearU && m < nearM)) { nearU = u; nearD = d; nearN = n; nearM = m; nearLead = lead; nearTrail = trail; nearRuns = runs; nearBad = firstBad < 0 ? "" : ", differing rows " + firstBad + "-" + lastBad; }
+                // a few rows that changed in one spot (a blinking caret, a spinner, a hover) don't spoil a match that many
+                // rows found only once pin down; scattered differences, or more than a small spot, still do
+                bool spot = runs == 1 && m <= Math.Max(24, body / 8) && u >= 2 * m;
+                if (n < minEvidence || (m > n * (1 - _o.MinMatch) && !spot) || u < minProof) continue;
                 int score = n - 10 * m - 2 * (lead + trail) + 2 * u;
                 var cand = new Match { Shift = d, Lead = lead, Trail = trail, Evidence = n, Proof = u };
                 candidates.Add(cand);
@@ -502,7 +513,8 @@ namespace NoCap.Capture
                     if (Math.Abs(c.Shift - best.Shift) > 2 && c.Proof * 2 >= best.Proof)
                         return new Match { Ambiguous = true, Note = "shifts " + best.Shift + " and " + c.Shift + " both fit (" + best.Proof + " and " + c.Proof + " pinned rows)" };
             string note = "shift " + nearD + ", " + nearN + " rows with content, " + nearM + " differ, " + Math.Max(0, nearU) + " pinned (need " + minEvidence + ", at most "
-                + (int)(nearN * (1 - _o.MinMatch)) + " differing, " + minProof + " pinned), bars " + nearLead + "/" + nearTrail + ", body " + body;
+                + (int)(nearN * (1 - _o.MinMatch)) + " differing, " + minProof + " pinned), " + nearRuns + " differing spot(s)" + nearBad + ", bars " + nearLead + "/" + nearTrail
+                + ", header " + header + ", body " + body;
             if (best.Shift <= 0) best.Note = note;
             return best;
         }

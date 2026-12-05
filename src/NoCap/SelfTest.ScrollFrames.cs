@@ -44,7 +44,7 @@ namespace NoCap
         }
 
         /// <summary>The whole window with the page scrolled down by <paramref name="offset"/> rows.</summary>
-        private static int[] SfWindow(int offset, bool sameText = false, int sideHover = -1)
+        private static int[] SfWindow(int offset, bool sameText = false, int sideHover = -1, bool caret = false)
         {
             var px = new int[SfW * SfH];
             int pageW = SfW - SfSide - SfBar;
@@ -56,7 +56,12 @@ namespace NoCap
                     if (y < SfHeader) v = SfUnique(x + 2000, y + 9000);
                     else if (y >= SfH - SfFooter) v = SfFoot;
                     else if (x < SfSide) v = (sideHover >= 0 && y - SfHeader >= sideHover && y - SfHeader < sideHover + 8 && x < SfSide - 1) ? SfLine : SfSidePx(x, y - SfHeader);
-                    else if (x < SfSide + pageW) v = SfPagePx(x - SfSide, y - SfHeader + offset, sameText);
+                    else if (x < SfSide + pageW)
+                    {
+                        int py = y - SfHeader + offset, pxl = x - SfSide;
+                        // a text box's caret: two columns, rows 115-120 of the page, drawn only while it blinks on
+                        v = caret && py >= 115 && py < 121 && (pxl == 40 || pxl == 41) ? unchecked((int)0xFF000000) : SfPagePx(pxl, py, sameText);
+                    }
                     else v = (y - SfHeader >= thumbTop && y - SfHeader < thumbTop + 20) ? unchecked((int)0xFF808080) : unchecked((int)0xFFEEEEEE);
                     px[y * SfW + x] = v;
                 }
@@ -140,6 +145,16 @@ namespace NoCap
             var rh = ScrollStitcher.Stitch(sideways, SfH, SfW, SfOptions(), horizontal: true);
             Check(rh.Width == r.Height && rh.Height == SfW && ScrollStitcher.Transpose(rh.Pixels, rh.Width, rh.Height).SequenceEqual(r.Pixels),
                 "scroll frames: scrolling right with a fixed top bar gives the same result turned (" + rh.Width + " x " + rh.Height + ")");
+
+            // ---- a caret blinking in the page while it scrolls: a small spot that differs doesn't stop a well-pinned match ----
+            var blink = new ScrollStitcher(SfW, SfH, SfOptions());
+            var blinkSteps = new List<StitchStep>();
+            for (int k = 0; k < offsets.Length; k++) { var st = blink.Add(SfWindow(offsets[k], caret: k % 2 == 0)); blinkSteps.Add(st); if (st.IsEnd) break; }
+            var rbk = blink.Finish();
+            int caretSeen = 0;
+            for (int y = 0; y < rbk.Height; y++) if (rbk.Pixels[y * SfW + SfSide + 40] == unchecked((int)0xFF000000)) caretSeen++;
+            Check(rbk.Height == expectH && rbk.NoOverlapCount == 0 && blinkSteps.All(b => !b.Rejected) && (caretSeen == 0 || caretSeen == 6),
+                "scroll frames: a blinking caret doesn't stop the capture or repeat anything (" + rbk.Height + " rows, " + rbk.NoOverlapCount + " unmatched, caret rows " + caretSeen + ")");
 
             // ---- a frame with no movement ----
             var still = new ScrollStitcher(SfW, SfH, SfOptions());

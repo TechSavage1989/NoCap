@@ -58,14 +58,29 @@ namespace NoCap
         }
 
         /// <summary>A real left click at a screen point (the preview never takes focus, so this is how a person reaches it).</summary>
+        /// <summary>
+        /// A real click at a screen point. The press and release carry the point themselves (absolute, over the whole
+        /// desktop), so a capture moving the pointer to wheel the page between the two can't send the click elsewhere.
+        /// </summary>
         private static void ScClick(System.Drawing.Point p)
         {
+            var vs = System.Windows.Forms.SystemInformation.VirtualScreen;
+            int nx = (int)Math.Round((p.X - vs.Left) * 65535.0 / Math.Max(1, vs.Width - 1));
+            int ny = (int)Math.Round((p.Y - vs.Top) * 65535.0 / Math.Max(1, vs.Height - 1));
+            const uint Move = 0x0001, Down = 0x0002, Up = 0x0004, Absolute = 0x8000, Desk = 0x4000;
             CaptureNative.SetCursorPos(p.X, p.Y);
             ScPumpFor(60);
-            ScMouseEvent(0x0002 /* LEFTDOWN */, 0, 0, 0, UIntPtr.Zero);
+            ScMouseEvent(Move | Absolute | Desk | Down, nx, ny, 0, UIntPtr.Zero);
             ScPumpFor(40);
-            ScMouseEvent(0x0004 /* LEFTUP */, 0, 0, 0, UIntPtr.Zero);
+            ScMouseEvent(Move | Absolute | Desk | Up, nx, ny, 0, UIntPtr.Zero);
             ScPumpFor(60);
+        }
+
+        /// <summary>What window is on top at a screen point (to explain a click that missed).</summary>
+        private static string ScWindowAt(System.Drawing.Point p)
+        {
+            var h = CaptureNative.WindowFromPoint(new Native.POINT { X = p.X, Y = p.Y });
+            return h == IntPtr.Zero ? "no window" : "\"" + Native.WindowText(h) + "\" (" + Native.ClassName(h) + ")";
         }
 
         private static System.Drawing.Point ScCentre(DRect r) => new System.Drawing.Point(r.Left + r.Width / 2, r.Top + r.Height / 2);
@@ -202,8 +217,10 @@ namespace NoCap
                 Check(pv.ShownImage != null && pv.ShownImage.Width <= pv.Width && pv.ShownImage.Height <= pv.Height, "live preview: the picture is scaled to fit the panel");
                 Save(ScRenderForm(pv), Path.Combine(WorkDir("scrolling"), "preview.png"));
 
-                ScClick(ScCentre(pv.StopButtonOnScreen));
-                Check(ScPumpUntil(() => pv.StopRequested, 3000) && !pv.CancelRequested, "live preview: a real click on Stop asks to finish with what's captured");
+                var stopAt = ScCentre(pv.StopButtonOnScreen);
+                string under = ScWindowAt(stopAt);
+                ScClick(stopAt);
+                Check(ScPumpUntil(() => pv.StopRequested, 3000) && !pv.CancelRequested, "live preview: a real click on Stop asks to finish with what's captured (at " + stopAt + " on " + under + ")");
                 ScClick(ScCentre(pv.CancelButtonOnScreen));
                 Check(ScPumpUntil(() => pv.CancelRequested, 3000), "live preview: a real click on Cancel asks to cancel");
                 Check(Native.GetForegroundWindow() != pv.Handle, "live preview: clicking it doesn't take focus either");
@@ -289,6 +306,8 @@ namespace NoCap
                 {
                     if (_failed > failedBefore)
                         foreach (var t in trace.Take(60)) Line("    trace: " + t);
+                    else
+                        foreach (var t in trace.Skip(Math.Max(0, trace.Count - 4))) Line("    how it ended: " + t);
                 }
             }
         }

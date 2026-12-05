@@ -330,17 +330,18 @@ namespace NoCap.Capture
 
         /// <summary>
         /// After a scroll that moved nothing: picks another spot for the wheel (and drops the element's own scrolling if
-        /// that was used). Spots beside the moving part come first: its scrollbar edge and its margin. False when every
-        /// spot was tried, so the page really ended.
+        /// that was used), since the wheel may have landed on a box that keeps it. Spots in the moving part come first:
+        /// its margin, its middle, its scrollbar edge. False once three spots moved nothing, so the page really ended.
         /// </summary>
         private static bool TryAnotherSpot(Pass p, ScrollStitcher stitcher, bool byPattern)
         {
             p.Tried.Add(p.Center);
+            if (p.Tried.Count > 3) return false;   // three places moved nothing: the page has ended
             var options = new List<Point>();
             if (stitcher.BandRight - stitcher.BandLeft < stitcher.Width || stitcher.Header > 0 || stitcher.Footer > 0)
             {
                 int along = stitcher.Header + stitcher.BodyHeight / 2;
-                foreach (int across in new[] { stitcher.BandRight - 6, stitcher.BandLeft + 6, (stitcher.BandLeft + stitcher.BandRight) / 2 })
+                foreach (int across in new[] { stitcher.BandLeft + 6, (stitcher.BandLeft + stitcher.BandRight) / 2, stitcher.BandRight - 6 })
                     options.Add(p.Horizontal ? new Point(p.Area.X + along, p.Area.Y + across) : new Point(p.Area.X + across, p.Area.Y + along));
             }
             options.AddRange(p.OtherSpots);
