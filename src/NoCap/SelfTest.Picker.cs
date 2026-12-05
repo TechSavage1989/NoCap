@@ -257,10 +257,11 @@ $f.Add_Shown({
                 if (items.Count == 0) return;
 
                 // the list view messages read the same boxes from outside the process
-                IntPtr lvHwnd = IntPtr.Zero;
+                IntPtr lvHwnd = IntPtr.Zero, form = IntPtr.Zero;
                 var target = items[1];
-                var hwndAt = CaptureNative.WindowFromPoint(new Native.POINT { X = target.X + target.Width / 2, Y = target.Y + target.Height / 2 });
-                if (hwndAt != IntPtr.Zero && Native.ClassName(hwndAt).IndexOf("SysListView32", StringComparison.OrdinalIgnoreCase) >= 0) lvHwnd = hwndAt;
+                Native.EnumWindows((h, l) => { if (Native.WindowText(h) == "NoCap picker item test") { form = h; return false; } return true; }, IntPtr.Zero);
+                if (form != IntPtr.Zero)
+                    Native.EnumChildWindows(form, (c, l) => { if (Native.ClassName(c).IndexOf("SysListView32", StringComparison.OrdinalIgnoreCase) >= 0) { lvHwnd = c; return false; } return true; }, IntPtr.Zero);
                 if (lvHwnd != IntPtr.Zero)
                 {
                     var read = ListViewItems.Read(lvHwnd);
@@ -269,7 +270,7 @@ $f.Add_Shown({
                     if (Environment.Is64BitProcess == Environment.Is64BitOperatingSystem)
                         Check(read.Count > 1 && read[1].Name == "Beta notes.txt", View + " view: and their names (" + (read.Count > 1 ? read[1].Name : "none") + ")");
                 }
-                else Skip(View + " view: the list view's window isn't under its item here (" + (hwndAt == IntPtr.Zero ? "none" : Native.ClassName(hwndAt) + " \"" + Native.WindowText(hwndAt) + "\"") + "), so reading it directly was skipped");
+                else Fail(View + " view: the test window's list view wasn't found (" + (form == IntPtr.Zero ? "no window titled NoCap picker item test" : "no SysListView32 child") + ")");
 
                 var vs = ScreenCapture.VirtualScreen;
                 using (var frozen = ScreenCapture.CaptureVirtualScreen(out var vb))
@@ -362,12 +363,19 @@ $f.Add_Shown({
                     picker.Show();
                     Pump();
                     Check(picker.DesktopIcons.Count == icons.Count, "the picker reads the same desktop icons when it opens (" + picker.DesktopIcons.Count + ")");
+                    // a point on an icon that no window covers, with room to move a few pixels each way
                     SnapTarget free = null;
+                    Point centre = Point.Empty;
+                    bool Clear(Point c) { picker.TestMove(c); return !picker.Chain.Any(x => x.IsTopLevel); }
                     foreach (var icon in picker.DesktopIcons)
                     {
-                        var c = new Point(icon.Bounds.X + icon.Bounds.Width / 2 - vb.X, icon.Bounds.Y + icon.Bounds.Height / 2 - vb.Y);
-                        picker.TestMove(c);
-                        if (!picker.Chain.Any(x => x.IsTopLevel)) { free = icon; break; }
+                        var ib = icon.Bounds;
+                        foreach (var c in new[] { new Point(ib.X + ib.Width / 2, ib.Y + ib.Height / 2), new Point(ib.X + 8, ib.Y + ib.Height / 2), new Point(ib.X + 8, ib.Y + 12) })
+                        {
+                            var cc = new Point(c.X - vb.X, c.Y - vb.Y);
+                            if (Clear(cc) && Clear(new Point(cc.X - 4, cc.Y - 3)) && Clear(new Point(cc.X + 4, cc.Y + 3))) { free = icon; centre = cc; break; }
+                        }
+                        if (free != null) break;
                     }
                     if (free == null)
                     {
@@ -377,14 +385,13 @@ $f.Add_Shown({
                         Line("  info covered by: " + (cover == null ? "?" : Native.ClassName(cover.Handle) + " \"" + cover.Title + "\" " + cover.Bounds));
                     }
                     if (free == null) { Skip("desktop icons: every icon is covered by a window here, so the picker can't be pointed at one"); return; }
-                    var centre = new Point(free.Bounds.X + free.Bounds.Width / 2 - vb.X, free.Bounds.Y + free.Bounds.Height / 2 - vb.Y);
                     picker.TestMove(centre);
                     Line("  info chain at a desktop icon: " + string.Join(" > ", picker.Chain.Select(c => c.Label + " " + c.Bounds)));
                     Check(picker.Highlighted != null && picker.Highlighted.Bounds == free.Bounds && picker.Highlighted.IsItem, "pointing at a desktop icon highlights just that icon and its label (" + picker.Highlighted?.Label + " " + picker.Highlighted?.Bounds + ")");
                     bool steady = true;
                     for (int i = 1; i <= 15; i++)
                     {
-                        picker.TestMove(new Point(Math.Min(free.Bounds.Right - 2 - vb.X, centre.X + i % 7 - 3), Math.Min(free.Bounds.Bottom - 2 - vb.Y, centre.Y + i % 5 - 2)));
+                        picker.TestMove(new Point(centre.X + i % 7 - 3, centre.Y + i % 5 - 2));
                         if (picker.Highlighted == null || picker.Highlighted.Bounds != free.Bounds) { steady = false; break; }
                     }
                     Check(steady, "moving over the icon keeps it highlighted, never flicking to the whole desktop");
