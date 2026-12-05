@@ -83,6 +83,10 @@ namespace NoCap.Updates
         public const string Repo = "NoCap";
         public const string ApiUrl = "https://api.github.com/repos/" + Owner + "/" + Repo + "/releases/latest";
         public const string ReleasesPage = "https://github.com/" + Owner + "/" + Repo + "/releases";
+        // The repository is moving to the TechSavageWorks organization. GitHub redirects the old addresses after the
+        // move and then reports release and download links under the new owner, so both owners are NoCap's own.
+        // The feed above stays on the old owner until the move (it redirects afterwards).
+        public static readonly string[] Owners = { Owner, "TechSavageWorks" };
         public const string SumsAsset = "SHA256SUMS";
         public const string PortableAsset = "NoCap.exe";
         public const string InstallerAsset = "NoCap-Setup.exe";
@@ -350,8 +354,8 @@ namespace NoCap.Updates
             Publish(s);
         }
 
-        private static string SafeReleaseUrl(string url) =>
-            url != null && url.StartsWith(ReleasesPage + "/", StringComparison.Ordinal) ? url : ReleasesPage;
+        internal static string SafeReleaseUrl(string url) =>
+            url != null && Owners.Any(o => url.StartsWith("https://github.com/" + o + "/" + Repo + "/releases/", StringComparison.Ordinal)) ? url : ReleasesPage;
 
         public static Version ParseVersion(string tag)
         {
@@ -440,10 +444,14 @@ namespace NoCap.Updates
                 throw new UpdateException("The download came from an unexpected address (" + (uri?.Host ?? "none") + "), so NoCap stopped.");
         }
 
+        internal static bool IsOwnAssetUrl(string url, string name) =>
+            url != null && name != null
+            && Owners.Any(o => url.StartsWith("https://github.com/" + o + "/" + Repo + "/releases/download/", StringComparison.Ordinal))
+            && url.EndsWith("/" + name, StringComparison.Ordinal);
+
         private static void CheckAssetUrl(GitHubAsset asset)
         {
-            string prefix = "https://github.com/" + Owner + "/" + Repo + "/releases/download/";
-            if (asset.Url == null || !asset.Url.StartsWith(prefix, StringComparison.Ordinal) || !asset.Url.EndsWith("/" + asset.Name, StringComparison.Ordinal))
+            if (!IsOwnAssetUrl(asset.Url, asset.Name))
                 throw new UpdateException("The release points " + asset.Name + " at an unexpected address, so NoCap stopped.");
         }
 

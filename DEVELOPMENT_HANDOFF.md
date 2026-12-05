@@ -49,6 +49,12 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 - Startup hotkeys: failures are retried at 2, 5, 10 and 20 seconds (`NoCapApp.Hotkeys.cs`), then a themed dialog offers the fix. Turning off Snipping Tool's PrtScn writes `HKCU\Control Panel\Keyboard\PrintScreenKeyForSnippingEnabled = 0`, only when the user presses that button.
 - Why the owner's first capture failed before a restart isn't proven. Likely causes covered: shortcut held at startup (now retried and explained), and a picker opened behind another window (a second press now brings it forward). Hotkey presses are now logged.
 
+## v0.1.3 notes (repository move bridge)
+- The repository will move from the TechSavage1989 account to the TechSavageWorks organization. `UpdateService.Owners` lists both; `IsOwnAssetUrl` (download links) and `SafeReleaseUrl` (release page link) accept either owner, case-sensitively as before. The feed (`ApiUrl`), `ReleasesPage`, `SettingsWindow.RepoUrl` and the installer URLs stay on TechSavage1989 until the move; GitHub redirects them afterwards (the API answers from `api.github.com/repositories/<id>/...`, same host, so no extra check is involved).
+- App identity is unchanged: installer AppId, `AppPublisher`, `<Company>`.
+- After the move, `docs/CODE_SIGNING.md`'s federated credential subject (`repo:TechSavage1989/NoCap:environment:release`) no longer matches the OIDC subject; the release workflow can't sign until the owner adds a credential for `repo:TechSavageWorks/NoCap:environment:release`. The workflows already use `github.repository`, so nothing else hard-codes the owner.
+- Self-test `TestRepositoryMove` and download case 3b: old owner, TechSavageWorks, `/repositories/<id>` API answer accepted; `evil` owner, another repo, http and a mismatched file name refused.
+
 ## Not yet verified
 - v0.1.1 hold-to-scroll with a real PrtScn key (CI can't press keys); the timer logic is tested with a fake key and clock.
 - The Snipping Tool fix button on a real Windows 11 desktop.
