@@ -60,7 +60,7 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "self-test failed with exit code $($p.ExitCode)" }
 
       - name: Print README screenshots
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.print_screenshots }}
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.print_screenshots }}
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'nocap-selftest'
