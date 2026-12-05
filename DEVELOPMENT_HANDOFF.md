@@ -1,7 +1,8 @@
 # Development handoff
 
 ## Current state
-- Version in source: **0.1.0**, not released. The owner asked (Dec 5 2026) to hold v0.1.0 until every phase 1 feature is built, including the items moved in from phase 2.
+- Latest release: **v0.1.0** (Dec 5 2026), from main at 98061b0. Next code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
+- Release assets: `NoCap.exe` (portable), `NoCap-Setup.exe` (per-user installer), `SHA256SUMS`; both programs signed by Azure Artifact Signing (CN=James Paull).
 - Repository: https://github.com/TechSavage1989/NoCap (public). Update feed: this repo's GitHub Releases.
 - Spec and feature matrix: the "Screenshot app spec and build plan" Claude Doc in the owner's no-cap channel.
 
@@ -37,7 +38,8 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 | What | Commit | Result |
 | --- | --- | --- |
 | Foundation: Windows build, self-test, installer build, root check | 57cdf28 (PR #1) | pass |
-| Phase 1 merge: Linux build with `-warnaserror` | c43c182 | pass |
+| Phase 1: Windows build, self-test (all 591 checks), installer build, root check | f2b7dc6 (PR #2) | pass |
+| v0.1.0 release: both EXEs signature Valid, ProductVersion 0.1.0, SHA256SUMS matches downloaded assets | 98061b0 | pass |
 
 ## Not yet verified
 - Running on real Windows 7 SP1 and on Windows 11 hardware (CI runs Windows Server).
@@ -48,4 +50,5 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 - Windows OCR on a desktop edition (Server CI may lack the language pack; those checks skip when unavailable).
 
 ## Approved scope (history, not standing authorization)
+- Dec 5 2026: owner asked to hold v0.1.0 until all of phase 1 was in; it was published once it was.
 - Dec 5 2026: owner approved Azure signing and full releases (push, PR, merge, tag, publish signed builds once checks pass) for NoCap, and a public repository.

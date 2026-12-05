@@ -8,7 +8,7 @@ NoCap is a free Windows screenshot and screen-recording tool in the spirit of Sn
 ## Working with the owner
 - The owner never merges or releases by hand. Claude pushes, opens the PR, merges when checks are green, and publishes signed releases.
 - Messages that need the owner start with **⚠️ ACTION NEEDED:**; a published release starts with **🚀 PUBLISHED:**. Every message ends with a short status line.
-- Dec 5 2026: the owner asked to hold the first release (v0.1.0) until every phase 1 feature is built, including the items moved in from phase 2.
+- v0.1.0 was published Dec 5 2026 with all of phase 1. Every later code change bumps the version; docs-only changes don't.
 
 ## Rules
 - Never re-run checks that already passed on unchanged code. Record what was verified, at which commit, in DEVELOPMENT_HANDOFF.md.

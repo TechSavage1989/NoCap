@@ -40,7 +40,7 @@ NoCap is for anyone who takes a lot of screenshots and wants Snagit-style captur
 
 ## Download
 
-No release is published yet. The first release, v0.1.0, will be on the [releases page](https://github.com/TechSavage1989/NoCap/releases) as:
+Get the latest release, [NoCap v0.1.0](https://github.com/TechSavage1989/NoCap/releases/latest), or see [all releases](https://github.com/TechSavage1989/NoCap/releases). Each release has:
 
 - `NoCap-Setup.exe`: installs for your user account only, no admin rights needed.
 - `NoCap.exe`: the portable edition. Put it anywhere and run it.
