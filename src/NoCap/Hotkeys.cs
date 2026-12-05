@@ -156,6 +156,8 @@ namespace NoCap
                 case CaptureAction.LastRegion: return "Capture the last region again";
                 case CaptureAction.FullScreen: return "Capture the full screen";
                 case CaptureAction.ActiveWindow: return "Capture the active window";
+                case CaptureAction.RecordVideo: return "Record a video (press again to stop)";
+                case CaptureAction.RecordGif: return "Record a GIF (press again to stop)";
                 default: return a.ToString();
             }
         }

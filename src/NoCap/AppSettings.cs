@@ -84,6 +84,18 @@ namespace NoCap
         [DataMember(Order = 20)] public bool PlayCaptureSound { get; set; }
         [DataMember(Order = 21)] public bool ShowMagnifier { get; set; }
 
+        // ---- recording (300-349); read through Recording.RecordingSettings, which clamps them ----
+        [DataMember(Order = 300)] public int RecordFps { get; set; }
+        [DataMember(Order = 301)] public string RecordQuality { get; set; }
+        [DataMember(Order = 302)] public bool RecordMicrophone { get; set; }
+        [DataMember(Order = 303)] public bool RecordSystemAudio { get; set; }
+        [DataMember(Order = 304)] public bool RecordShowCursor { get; set; }
+        [DataMember(Order = 305)] public bool RecordCountdown { get; set; }
+        [DataMember(Order = 306)] public int GifFps { get; set; }
+        [DataMember(Order = 307)] public int GifMaxWidth { get; set; }
+        [DataMember(Order = 308)] public int GifMaxSeconds { get; set; }
+        [DataMember(Order = 309)] public bool GifDither { get; set; }
+
         public ExtensionDataObject ExtensionData { get; set; }
 
         public AppSettings() => SetDefaults();
@@ -107,6 +119,16 @@ namespace NoCap
             EditorStroke = 4;
             JpegQuality = 90;
             ShowMagnifier = true;
+            // recording (300-349)
+            RecordFps = Environment.OSVersion.Version < new Version(6, 2) ? 15 : 30; // Windows 7: lighter default
+            RecordQuality = "Medium";
+            RecordSystemAudio = true;
+            RecordShowCursor = true;
+            RecordCountdown = true;
+            GifFps = 10;
+            GifMaxWidth = 800;
+            GifMaxSeconds = 30;
+            GifDither = true;
         }
 
         public static readonly IReadOnlyDictionary<CaptureAction, string> DefaultHotkeys = new Dictionary<CaptureAction, string>
@@ -115,6 +137,9 @@ namespace NoCap
             [CaptureAction.LastRegion] = "Shift+PrintScreen",
             [CaptureAction.FullScreen] = "Ctrl+PrintScreen",
             [CaptureAction.ActiveWindow] = "Alt+PrintScreen",
+            // recording: no default keys, the user picks them
+            [CaptureAction.RecordVideo] = "",
+            [CaptureAction.RecordGif] = "",
         };
 
         public string EffectiveCaptureFolder => string.IsNullOrWhiteSpace(CaptureFolder) ? AppPaths.DefaultCaptureFolder : CaptureFolder;
