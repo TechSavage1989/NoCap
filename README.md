@@ -18,15 +18,16 @@
 
 NoCap is for anyone who takes a lot of screenshots and wants Snagit-style capture, markup and recording without paying for it.
 
-- **Capture what you mean:** region with a magnifier and arrow-key nudge, the last region, a window or control, full screen, a fixed-size region, a delayed capture, several regions at once, or a scrolling capture of a long page. You can also open an image file or the clipboard in the editor.
-- **Point and click:** while you pick a region, NoCap highlights the window, title bar, menu bar or control under the pointer. Click once to take it, or turn the mouse wheel to step out to the whole window or screen.
-- **Hotkeys you choose:** press a combination to record it. NoCap warns when another app already owns it, including Windows 11's Snipping Tool on PrtScn. Hold the region shortcut for a scrolling capture (or another capture you choose).
-- **Edit straight away:** the editor opens at the capture's real size, or scaled to fit your screen at the same proportions, and follows the window as you resize it. Several captures can open as tabs, and you can drag the tool sidebar and recent captures strip to the size you like.
+- **Capture what you mean:** region with a magnifier and arrow-key nudge, the last region, a window or control, full screen, a fixed-size region, a delayed capture, several regions at once, or a scrolling capture of a long or wide page (NoCap scrolls, or you scroll and it joins). The area keeps an outline while a scrolling capture or recording runs.
+- **Point and click:** while you pick a region, pointing at a title bar highlights the whole window and pointing inside highlights just its content. Click once to take it, or turn the mouse wheel to step to the screen or down to a single panel or button.
+- **Hotkeys you choose:** press a combination to record it. NoCap warns when another app already owns it, including Windows 11's Snipping Tool on PrtScn. Hold the region shortcut for a scrolling capture (or another capture you choose). Your shortcuts keep working inside ScreenConnect, Remote Desktop and other remote-access windows.
+- **NoCap Editor:** open it from the Start menu or the tray, or right-click any picture in File Explorer and pick **Edit with NoCap**. Drag pictures in, paste, save back or as another format, or take a new capture from it.
+- **Edit straight away:** the editor opens at the capture's real size, or scaled to fit your screen at the same proportions, and follows the window as you resize it. Hold Space and drag to move around a zoomed picture. Several captures can open as tabs, and you can drag the tool sidebar and recent captures strip to the size you like.
 - **Mark it up:** arrows, lines, shapes, pen, highlighter, text, callouts, step numbers, stamps, spotlight, magnifier, blur and pixelate, crop and cut out (joined cleanly, or with a torn, wavy or lined seam you can adjust), plus borders, shadows, torn edges, rotate and resize. Every tool has presets with live previews, and you can save your own. Blur, pixelate, spotlight and highlight areas get an editor-only outline so you can see where they are.
 - **Hide private details:** Smart redact finds email addresses, IP and MAC addresses, phone and card numbers, keys and tokens in the picture and covers them for you to check.
 - **Grab text:** copy the text out of any part of the screen (Windows 10 and newer).
 - **Record the screen:** MP4 video with microphone and system sound, or an animated GIF with quality presets (Small, Balanced, Smooth, Best), then trim it, loop it to check the timing, and save a frame as a picture.
-- **Library:** every capture and recording in one searchable place, with the app, window and web address it came from.
+- **Library:** every capture and recording in one searchable place, with the app, window, web address or remote computer it came from. Captures are named after the remote computer or app, or a pattern you choose.
 - **Save and share your way:** PNG, JPG, BMP, TIFF, GIF, WebP or PDF, and Send to print, Outlook, Word, PowerPoint, OneNote or any program you choose, including Microsoft Store apps, each with its own icon. Keep markup editable by saving a `.nocap` project.
 - **Saved and copied:** every capture is saved under `Pictures\NoCap\yyyy-MM` and copied to the clipboard, unless you turn that off. Edits are copied again after every change, so the clipboard always holds the finished picture.
 - **Light, dark or system theme** with a sun and moon toggle.
@@ -63,9 +64,10 @@ Get the latest release, [NoCap v0.1.1](https://github.com/TechSavage1989/NoCap/r
 
 ## How to use
 
-- **Region:** drag a box, or click once to take the highlighted window, part or screen. The mouse wheel steps out and back in. Arrow keys nudge by a pixel, Shift+arrows by ten, Esc cancels.
+- **Region:** drag a box, or click once to take what's highlighted: the title bar takes the whole window, inside takes its content. The mouse wheel steps out and back in. Arrow keys nudge by a pixel, Shift+arrows by ten, Esc cancels.
+- **Scrolling capture:** NoCap scrolls down, right, or both (Settings > Capture), and steps back when it can't line up the next part. With **Scrolling capture: scroll it yourself** (tray menu or a shortcut you set), scroll with the mouse and press Enter when done.
 - **Hold for scrolling:** hold PrtScn instead of tapping it for a scrolling capture of the window under the pointer. Change what holding does in **Settings > Hotkeys > Hold to capture**.
-- **Editor:** pick a tool on the left, choose a preset on the right, draw on the image, then **Save** or **Copy**. Right-click a preset to rename, move or remove it. Ctrl+Z and Ctrl+Y undo and redo, Ctrl+0 fits the picture to the window.
+- **Editor:** pick a tool on the left, choose a preset on the right, draw on the image, then **Save** or **Copy**. Right-click a preset to rename, move or remove it. Ctrl+Z and Ctrl+Y undo and redo, Ctrl+0 fits the picture to the window. Hold Space (or the middle mouse button) and drag to pan.
 - **Tray menu:** right-click the NoCap icon for every capture type, settings, and **Exit NoCap**.
 
 ## Updates and settings
@@ -77,6 +79,7 @@ Settings are in `%APPDATA%\NoCap\settings.json`. Logs and update downloads are i
 ## Troubleshooting
 
 - **PrtScn opens Snipping Tool:** Windows 11 gives PrtScn to Snipping Tool. If NoCap can't get the key at startup it offers to turn that Windows setting off for you; Settings > Hotkeys also has a button that opens the Windows setting.
+- **PrtScn goes to the remote computer:** check **Settings > Hotkeys > Remote sessions** is on and the remote app is in its list.
 - **A shortcut doesn't capture:** another screenshot app may hold it. NoCap retries for about 40 seconds after it starts, then explains which key is taken and lets you try again or pick other keys.
 - **A window captures black:** some protected video and secure windows can't be captured on any app.
 

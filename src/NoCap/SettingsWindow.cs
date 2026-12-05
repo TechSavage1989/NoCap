@@ -422,6 +422,24 @@ namespace NoCap
                 _app.SaveSettingsSoon();
             };
 
+            var nameBox = new TextBox { Text = string.IsNullOrWhiteSpace(S.FileNamePattern) ? ImageFiles.DefaultNamePattern : S.FileNamePattern, MinWidth = 240 };
+            AutomationProperties.SetName(nameBox, "File name pattern");
+            var sample = new NoCap.Capture.CaptureInfo { AppName = "ScreenConnect", Host = "OFFICE-DC1", WindowTitle = "OFFICE-DC1 - ScreenConnect", Mode = "Region" };
+            var nameExample = new TextBlock { Opacity = 0.75, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
+            void ShowExample() => nameExample.Text = "Example: " + ImageFiles.NameFromPattern(nameBox.Text, sample, DateTime.Now) + "." + S.ImageFormat;
+            ShowExample();
+            nameBox.TextChanged += (s, e) => ShowExample();
+            nameBox.LostFocus += (s, e) =>
+            {
+                S.FileNamePattern = string.IsNullOrWhiteSpace(nameBox.Text) ? ImageFiles.DefaultNamePattern : nameBox.Text.Trim();
+                _app.SaveSettingsSoon();
+            };
+            var nameReset = new Button { Content = "Use the default", Style = (Style)Application.Current.Resources["Nc.Link"], HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-6, 2, 0, 0) };
+            nameReset.Click += (s, e) => { nameBox.Text = ImageFiles.DefaultNamePattern; S.FileNamePattern = ImageFiles.DefaultNamePattern; _app.SaveSettingsSoon(); };
+            var nameRow = Row("File names",
+                "{source} is the remote computer (like OFFICE-DC1) or else the app. Also {host}, {app}, {title}, {mode}, {date}, {time}.",
+                new StackPanel { Children = { nameBox, nameExample, nameReset } });
+
             var scope = new WrapPanel();
             scope.Children.Add(Radio("scope", "The screen under the mouse", S.FullScreenScope != "AllMonitors", () => S.FullScreenScope = "CurrentMonitor"));
             scope.Children.Add(Radio("scope", "All screens together", S.FullScreenScope == "AllMonitors", () => S.FullScreenScope = "AllMonitors"));
@@ -429,10 +447,11 @@ namespace NoCap
             return Page("Capture", "Where captures go and how they're taken.",
                 Card("Captures folder", folderRow,
                     Check("Make a folder for each month", "For example " + Path.Combine("NoCap", DateTime.Now.ToString("yyyy-MM")) + ".", S.MonthlySubfolders, v => S.MonthlySubfolders = v)),
-                Card("File type", Row("Save as", null, format), qualityRow, PdfPageRow()),
+                Card("File type", Row("Save as", null, format), qualityRow, PdfPageRow(), nameRow),
                 Card("Taking captures",
                     Check("Show the magnifier while picking a region", "A zoomed view with the exact pixel position and size.", S.ShowMagnifier, v => S.ShowMagnifier = v),
                     Check("Include the mouse pointer", null, S.IncludeCursor, v => S.IncludeCursor = v),
+                    Check("Highlight the smallest part under the pointer", "Off: the title bar takes the whole window and a click inside takes the window's content. On: a click takes the button, panel or control under the pointer. Either way the mouse wheel steps between them.", S.PickSmallestPart, v => S.PickSmallestPart = v),
                     Row("Full screen captures", null, null), scope),
                 CaptureModesCard());   // capture modes area
         }
@@ -457,7 +476,7 @@ namespace NoCap
                 _app.SaveSettingsSoon();
                 Navigate("hotkeys");
             };
-            return Page("Hotkeys", "Keyboard shortcuts work anywhere in Windows while NoCap is running.", _snippingWarning, card, tip, resetAll, BuildHoldCard());
+            return Page("Hotkeys", "Keyboard shortcuts work anywhere in Windows while NoCap is running.", _snippingWarning, card, tip, resetAll, BuildHoldCard(), BuildRemoteCard());
         }
 
         /// <summary>Tap the region shortcut for a region; hold it for another capture (scrolling by default).</summary>
@@ -483,6 +502,38 @@ namespace NoCap
             time.SelectionChanged += (s, e) => { if (time.SelectedItem is ComboBoxItem i) { S.HoldMs = (int)i.Tag; _app.SaveSettingsSoon(); } };
             Sync();
             return Card("Hold to capture", on, actionRow, timeRow);
+        }
+
+        /// <summary>Shortcuts inside Remote Desktop, ScreenConnect and other remote-access apps.</summary>
+        private FrameworkElement BuildRemoteCard()
+        {
+            var list = new TextBox
+            {
+                Text = string.Join(Environment.NewLine, S.RemoteApps ?? new List<string>()), AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
+                Height = 120, Width = 250, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = (FontFamily)Application.Current.Resources["CodeFont"],
+            };
+            AutomationProperties.SetName(list, "Remote-access apps, one program name per line");
+            list.LostKeyboardFocus += (s, e) =>
+            {
+                S.RemoteApps = list.Text.Split(new[] { '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(x => x.Trim()).Select(x => x.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? x.Substring(0, x.Length - 4) : x)
+                    .Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                _app.SaveSettingsSoon();
+                _app.RemoteKeys?.Refresh();
+            };
+            var reset = new Button { Content = "Restore the list", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+            reset.Click += (s, e) =>
+            {
+                S.RemoteApps = new List<string>(NoCap.Capture.RemoteKeyHook.DefaultApps);
+                list.Text = string.Join(Environment.NewLine, S.RemoteApps);
+                _app.SaveSettingsSoon();
+                _app.RemoteKeys?.Refresh();
+            };
+            var listRow = Row("Remote-access apps", "Program names, one per line (mstsc is Remote Desktop, ScreenConnect.WindowsClient is ScreenConnect).", new StackPanel { Children = { list, reset } });
+            var on = Check("Shortcuts work inside remote sessions", "On by default: when Remote Desktop, ScreenConnect or another app below is in front, NoCap takes its shortcuts instead of the remote computer. Other keys still go through.",
+                S.RemoteShortcutsFirst, v => { S.RemoteShortcutsFirst = v; _app.SaveSettingsSoon(); listRow.IsEnabled = v; _app.RemoteKeys?.Refresh(); });
+            listRow.IsEnabled = S.RemoteShortcutsFirst;
+            return Card("Remote sessions", on, listRow);
         }
 
         private Border BuildSnippingWarning()

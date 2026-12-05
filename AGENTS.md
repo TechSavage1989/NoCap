@@ -9,6 +9,8 @@ NoCap is a free Windows screenshot and screen-recording tool in the spirit of Sn
 - The owner never merges or releases by hand. Claude pushes, opens the PR, merges when checks are green, and publishes signed releases.
 - Messages that need the owner start with **⚠️ ACTION NEEDED:**; a published release starts with **🚀 PUBLISHED:**. Every message ends with a short status line.
 - v0.1.0 was published Dec 5 2026 with all of phase 1, v0.1.1 and v0.1.2 the same day. Every later code change bumps the version; docs-only changes don't.
+- Scrolling capture must never append a frame it couldn't line up (`StitchOptions.AppendWithoutOverlap = false` in the live capture); back off and take a smaller step instead. Blank rows are not evidence of overlap.
+- The remote-window keyboard hook may only be set while a listed remote-access app is in front, and may only take NoCap's own shortcuts. Never log or keep other keys.
 
 ## Rules
 - Never re-run checks that already passed on unchanged code. Record what was verified, at which commit, in DEVELOPMENT_HANDOFF.md.
@@ -26,6 +28,8 @@ NoCap is a free Windows screenshot and screen-recording tool in the spirit of Sn
 - Root allowlist: README.md, AGENTS.md, CLAUDE.md, DEVELOPMENT_HANDOFF.md, LICENSE, .gitignore, .gitattributes, .github, assets, docs, installer, scripts, src. A new root entry needs a reason here and an update to `scripts/check-root.sh` in the same PR.
 
 ## Gotchas
+
+- Builds and signed releases run on SERVER2025, the owner's self-hosted runner (`[self-hosted, server2025]`). It runs as a service account with no admin rights, no desktop, no PowerShell 7, no `gh` and no Azure CLI: Windows steps use `shell: powershell`, `scripts/ci/tools.ps1` (Inno Setup per-user, the signing client per job, OIDC workload-identity sign-in) and `actions/github-script` for GitHub API calls. Pull requests from forks must never get that runner; keep the `runs-on` guard in checks.yml. The self-test needs a desktop, so `windows-self-test` stays on `windows-latest`.
 - Builds on Linux too (`dotnet build -c Release` with `EnableWindowsTargeting`) but WPF can't run there; the self-test runs on the Windows CI runner.
 - `System.IO.Path` vs `System.Windows.Shapes.Path`, and WPF vs WinForms `Button`, `Keys`, `Application`: qualify the type.
 - The .NET SDK appends `+<commit>` to ProductVersion; compare only the part before `+`.

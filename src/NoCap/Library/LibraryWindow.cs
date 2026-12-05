@@ -896,6 +896,7 @@ namespace NoCap.Library
             Fact(item.CapturedUtcTicks > 0 ? "Captured" : "Modified", item.Time.ToString("f"));
             Fact("App", item.App);
             Fact("Window", item.WindowTitle);
+            Fact("Remote computer", item.Host);
             Fact("Web page", item.Url);
             Fact("Folder", Path.GetDirectoryName(item.Path));
             _details.Children.Add(facts);

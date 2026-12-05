@@ -108,8 +108,11 @@ namespace NoCap
                     picker.TestMove(C(at));
                     var h = picker.Highlighted;
                     string chain = string.Join(" > ", picker.Chain.Select(t => t.IsScreen ? "Screen" : t.IsTopLevel ? "Window" : t.Label));
+                    Check(h != null && !h.IsTopLevel && !h.IsScreen && h.Bounds.Contains(at) && h.Bounds.Width >= 300, "hovering inside the editor highlights its content first: " + (h?.Label ?? "nothing") + " " + h?.Bounds + " (" + chain + ")");
+                    for (int i = 0; i < 10 && picker.Highlighted != null && picker.Highlighted.Bounds.Width >= 300; i++) picker.TestWheel(-1);
+                    h = picker.Highlighted;
                     Check(h != null && h.IsOwn && !h.IsTopLevel && h.Bounds.Contains(at) && h.Bounds.Width < 300 && h.Bounds.Height < 80,
-                        "hovering the editor's Copy button highlights the button: " + (h?.Label ?? "nothing") + " " + h?.Bounds + " (" + chain + ")");
+                        "wheel down reaches the editor's Copy button: " + (h?.Label ?? "nothing") + " " + h?.Bounds + " (" + chain + ")");
                     Check(picker.Chain.Any(t => t.IsTopLevel && t.Handle == hwnd) && picker.Chain.Count >= 4, "the editor window and its parts are levels under the pointer: " + chain);
                     for (int i = 0; i < 10 && picker.Highlighted != null && !picker.Highlighted.IsTopLevel; i++) picker.TestWheel(+1);
                     Check(picker.Highlighted != null && picker.Highlighted.IsTopLevel && picker.Highlighted.Handle == hwnd, "wheel up reaches the whole editor window");

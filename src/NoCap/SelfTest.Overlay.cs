@@ -114,6 +114,20 @@ namespace NoCap
             var content = new SnapTarget { Handle = win.Handle, Bounds = new Rectangle(100, 130, 800, 570), Label = "Window content" };
             var inContent = RegionSelector.BuildChain(new Point(120, 150), screen, win, new List<ElementHit> { hits[0], hits[2], hits[3] }, null, content, false);
             Check(string.Join(" > ", inContent.Skip(2).Select(c => c.Label)) == "Window content > Tool bar: Formatting > Button: Save", "the content area sits between the window and its controls");
+
+            // what's highlighted first: the title bar takes the window, inside takes the content, the setting takes the control
+            int D(List<SnapTarget> c, bool smallest = false) => RegionSelector.DefaultIndex(c, smallest);
+            Check(withTitle[D(withTitle)] == win && uiaTitle[D(uiaTitle)] == win, "pointing at the title bar highlights the whole window");
+            Check(inContent[D(inContent)].Label == "Window content", "pointing inside highlights the window's content");
+            Check(inContent[D(inContent, true)].Label == "Button: Save", "with the smallest-part setting, the control under the pointer");
+            Check(chain[D(chain)].Label == "Pane: Main", "without a content area, the first part below the window's top edge is its content");
+            var menu = RegionSelector.BuildChain(new Point(300, 135), screen, win, new List<ElementHit> { hits[0], H("menu bar", "Application", 100, 130, 800, 20) }, null, null, false);
+            Check(menu[D(menu)] == win, "the menu bar also takes the whole window");
+            var tabs = RegionSelector.BuildChain(new Point(300, 110), screen, win, new List<ElementHit> { hits[0], H("pane", "Browser", 100, 100, 800, 600), H("tab", "Tabs", 100, 100, 800, 36) }, null, null, false);
+            Check(tabs[D(tabs)] == win, "an app's own bar at the top (a browser's tabs) takes the whole window");
+            var page = RegionSelector.BuildChain(new Point(300, 400), screen, win, new List<ElementHit> { hits[0], H("pane", "Browser", 100, 100, 800, 600), H("document", "Page", 100, 180, 800, 520), H("link", "More", 280, 390, 60, 20) }, null, null, false);
+            Check(page[D(page)].Label == "Document: Page", "inside a browser, its page is the content (" + page[D(page)].Label + ")");
+            Check(desk[D(desk)].IsScreen, "over the desktop, the screen");
             var stray = RegionSelector.BuildChain(new Point(120, 150), screen, win, new List<ElementHit> { hits[0], H("pane", "Popup", 50, 50, 2000, 2000), hits[3] }, null, null, false);
             Check(stray.Last().Label == "Button: Save", "an element larger than its window is clipped to the window");
             var kids = new[] { new SnapTarget { Handle = new IntPtr(5), Bounds = new Rectangle(100, 130, 200, 570), Title = "Report" }, new SnapTarget { Handle = new IntPtr(6), Bounds = new Rectangle(110, 140, 100, 100), Title = "Report" } };
@@ -175,6 +189,8 @@ namespace NoCap
                     sw.Restart();
                     while (sw.ElapsedMilliseconds < 5000 && (picker.Highlighted?.Label ?? "").IndexOf("Window content", StringComparison.Ordinal) >= 0 == false && picker.Chain.Count < 4) Pump();
                     var deep = picker.Highlighted;
+                    Check(deep != null && !deep.IsTopLevel && Rectangle.Intersect(deep.Bounds, client).Width * Rectangle.Intersect(deep.Bounds, client).Height * 10L >= (long)client.Width * client.Height * 8,
+                        "pointing inside Notepad highlights its content area: " + (deep?.Label ?? "") + " " + deep?.Bounds + " vs " + client);
                     Check(deep != null && Rectangle.Intersect(deep.Bounds, win) == deep.Bounds && (long)deep.Bounds.Width * deep.Bounds.Height < (long)win.Width * win.Height,
                         "the text area is highlighted, inside the window: " + (deep?.Label ?? "") + " " + deep?.Bounds + " (chain: " + string.Join(" > ", picker.Chain.Select(c => c.IsTopLevel ? "Window" : c.Label)) + ")");
 
@@ -185,6 +201,7 @@ namespace NoCap
                     while (sw.ElapsedMilliseconds < 3000) { Pump(); if (picker.Chain.Count >= 3) break; }
                     string captionLabels = string.Join(" > ", picker.Chain.Select(c => c.IsTopLevel ? "Window" : c.Label));
                     Check(picker.Chain.Any(c => !c.IsTopLevel && !c.IsScreen && c.Bounds.Contains(caption) && c.Bounds.Height < win.Height / 2), "the title bar is detected as its own part: " + captionLabels);
+                    Check(picker.Highlighted != null && picker.Highlighted.IsTopLevel && picker.Highlighted.Handle == hwnd, "pointing at the title bar highlights the whole window: " + (picker.Highlighted?.Label ?? picker.Highlighted?.Title ?? "nothing"));
 
                     // the wheel steps out to the window, then the screen, and back in
                     picker.TestMove(C(inside.X, inside.Y));

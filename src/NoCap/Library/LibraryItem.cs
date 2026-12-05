@@ -28,6 +28,8 @@ namespace NoCap.Library
         [DataMember(Order = 15)] public int Height { get; set; }
         /// <summary>Saved outside the captures folder (from the editor's Save as); kept while the file exists.</summary>
         [DataMember(Order = 16)] public bool External { get; set; }
+        /// <summary>Remote computer or session (Remote Desktop, ScreenConnect...) the capture shows.</summary>
+        [DataMember(Order = 17)] public string Host { get; set; }
 
         public ExtensionDataObject ExtensionData { get; set; }
 

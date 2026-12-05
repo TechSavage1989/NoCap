@@ -14,5 +14,9 @@ namespace NoCap.Capture
         public Rectangle Bounds;          // screen coordinates of the captured area
         public string Monitor = "";       // device name of the monitor that holds most of Bounds
         public string Mode = "";          // CaptureAction name or "Scrolling", "Recording", ...
+        public string Host = "";          // remote computer or session for Remote Desktop, ScreenConnect and the like (from the window title)
+
+        /// <summary>What the capture is of, for file names: the remote host, else the app, else empty.</summary>
+        public string Source => !string.IsNullOrWhiteSpace(Host) ? Host : AppName ?? "";
     }
 }

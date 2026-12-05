@@ -33,7 +33,41 @@ jobs:
       - name: Shared standards file matches the other app repos
         run: echo "fc003720358f1119d48029c9f6596063bffc2d055173a29080b94eced5ecf98e  docs/REPOSITORY_STANDARDS.md" | sha256sum -c -   # identical in every app repo; change it everywhere or nowhere
 
-  windows:
+  # Build and installer: on SERVER2025 (self-hosted, label server2025) for this
+  # repository's own pushes, branches and manual runs. A pull request from a fork
+  # never runs there: it gets a GitHub-hosted runner instead.
+  windows-build:
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","server2025"]') || 'windows-latest' }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}\dotnet   # no admin rights needed
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build
+        run: |
+          dotnet build src/NoCap/NoCap.csproj -c Release -nologo -warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+
+      - name: Build the installer
+        run: |
+          . scripts/ci/tools.ps1
+          $iscc = Get-Iscc
+          & $iscc /Q /DAppVersion=0.0.0 installer\NoCap.iss
+          if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
+
+  # The self-test opens windows and captures the screen, so it needs a signed-in
+  # desktop. SERVER2025's runner is a background service with no desktop, so this
+  # one stays on GitHub's runners.
+  windows-self-test:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -74,14 +108,6 @@ jobs:
           Write-Host 'NOCAP-SCREENSHOTS-BEGIN'
           [Convert]::ToBase64String([IO.File]::ReadAllBytes($zip)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Host $_ }
           Write-Host 'NOCAP-SCREENSHOTS-END'
-
-      - name: Build the installer
-        shell: pwsh
-        run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
-          & $iscc /Q /DAppVersion=0.0.0 installer\NoCap.iss
-          if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
 
       - uses: actions/upload-artifact@v4
         if: always()

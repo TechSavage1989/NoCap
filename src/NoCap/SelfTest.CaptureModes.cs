@@ -122,6 +122,8 @@ namespace NoCap
             var rc = ScrollStitcher.Stitch(caret, W, H);
             Check(rc.Shifts.SequenceEqual(new[] { 60, 60 }) && rc.Height == 220 && SameRows(rc.Pixels, Rows(page, W, 0, 220)), "stitch: a small change in the overlap still matches");
 
+            TestStitchingChatPages(W, H);
+
             // horizontal: a 300-column strip seen through a 100-column window
             const int HW = 100, HH = 40;
             var wide = new int[300 * HH];
@@ -134,6 +136,67 @@ namespace NoCap
             }).ToList();
             var rh = ScrollStitcher.Stitch(hFrames, HW, HH, null, horizontal: true);
             Check(rh.Width == 300 && rh.Height == HH && SameRows(rh.Pixels, wide), "stitch: horizontal scrolling joins left to right (" + rh.Width + " x " + rh.Height + ")");
+        }
+
+        /// <summary>
+        /// The v0.1.2 bug: a chat page came out with the same messages over and over. Chat pages have wide blank gaps
+        /// between messages and a message box floating over the bottom of the conversation, with messages still visible
+        /// beside it. Blank rows used to count as matching rows, and the floating box broke every overlap, so whole
+        /// frames were appended again and again.
+        /// </summary>
+        private static void TestStitchingChatPages(int W, int H)
+        {
+            const int Plain = unchecked((int)0xFF202020);
+            // messages: 12 rows of "text" every 40 rows, blank between
+            int[] ChatPage(int rows)
+            {
+                var px = new int[W * rows];
+                for (int y = 0; y < rows; y++) for (int x = 0; x < W; x++) px[y * W + x] = (y % 40) < 12 ? ScrollPx(x, y) : Plain;
+                return px;
+            }
+            int[] WithBox(int[] frame)
+            {
+                // the message box: rows 80..94, columns 4..35; the conversation shows beside and below it
+                var f = (int[])frame.Clone();
+                for (int y = 80; y < 95; y++) for (int x = 4; x < 36; x++) f[y * W + x] = (y == 80 || y == 94) ? unchecked((int)0xFF707070) : unchecked((int)0xFFF0F0F0);
+                return f;
+            }
+
+            var chat = ChatPage(400);
+            var offsets = new[] { 0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 300 };
+            var plainFrames = offsets.Select(o => Rows(chat, W, o, H)).ToList();
+            var rp = ScrollStitcher.Stitch(plainFrames, W, H);
+            Check(rp.Height == 400 && SameRows(rp.Pixels, chat) && rp.Shifts.All(v => v == 30), "stitch: blank gaps between messages don't confuse the match (" + rp.Height + " rows, shifts " + string.Join(",", rp.Shifts) + ")");
+
+            var boxed = offsets.Select(o => WithBox(Rows(chat, W, o, H))).ToList();
+            var rbox = ScrollStitcher.Stitch(boxed, W, H);
+            bool contentOk = rbox.Height == 400 && SameRows(Rows(rbox.Pixels, W, 0, 380), Rows(chat, W, 0, 380));
+            bool boxOnce = contentOk && SameRows(Rows(rbox.Pixels, W, 380, 20), Rows(boxed.Last(), W, 80, 20));
+            Check(contentOk && boxOnce && rbox.NoOverlapCount == 0 && rbox.Footer == 20, "stitch: a floating message box is kept once at the bottom, nothing repeated (" + rbox.Height + " rows, footer " + rbox.Footer + ", no-overlap " + rbox.NoOverlapCount + ")");
+
+            // same box at the top of the conversation (a floating date chip): counted with the header, nothing repeated
+            int[] WithChip(int[] frame)
+            {
+                var f = (int[])frame.Clone();
+                for (int y = 2; y < 9; y++) for (int x = 12; x < 28; x++) f[y * W + x] = unchecked((int)0xFF3060C0);
+                return f;
+            }
+            var chipped = offsets.Select(o => WithChip(Rows(chat, W, o, H))).ToList();
+            var rchip = ScrollStitcher.Stitch(chipped, W, H);
+            Check(rchip.Height == 400 && rchip.NoOverlapCount == 0 && SameRows(Rows(rchip.Pixels, W, 100, 300), Rows(chat, W, 100, 300)), "stitch: a floating chip at the top doesn't repeat (" + rchip.Height + " rows, header " + rchip.Header + ")");
+
+            // blank space alone can't prove where a frame belongs: a live capture rejects it instead of guessing
+            var sparse = new int[W * 400];
+            for (int y = 0; y < 400; y++) for (int x = 0; x < W; x++) sparse[y * W + x] = (y % 120) < 6 ? ScrollPx(x, y) : Plain;
+            var live = new ScrollStitcher(W, H, new StitchOptions { AppendWithoutOverlap = false });
+            live.Add(Rows(sparse, W, 0, H));
+            var guess = live.Add(Rows(sparse, W, 30, H));
+            Check(guess.Rejected && guess.NoOverlap && live.Frames == 1 && live.Length == H, "stitch: a frame only blank space could place is rejected, not guessed");
+
+            // the old fallback still exists for callers that ask for it: no overlap appends the frame whole
+            var rnd = ScrollPage(W, 300);
+            var keep = ScrollStitcher.Stitch(new[] { Rows(rnd, W, 0, H), Rows(rnd, W, 100, H) }, W, H);
+            Check(keep.NoOverlapCount == 1 && keep.Height == 200, "stitch: AppendWithoutOverlap keeps the old behaviour (" + keep.Height + ")");
         }
 
         // ---------------- multi-area ----------------

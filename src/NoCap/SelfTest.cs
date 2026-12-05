@@ -69,6 +69,7 @@ namespace NoCap
             Section("Output formats and destinations", () => TestOutputs(settings));
             Section("Library and text recognition", () => TestLibrary(settings));
             Section("Recording", () => TestRecording(settings));
+            Section("Editor app, remote windows and scrolling", () => TestNextRelease(settings));
             Section("Windows and screenshots", () => TestWindows(app, settings, updates));
 
             Line("");

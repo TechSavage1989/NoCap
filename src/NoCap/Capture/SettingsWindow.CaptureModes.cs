@@ -67,8 +67,8 @@ namespace NoCap
 
             var delay = Combo("Countdown before a delayed capture", Enumerable.Range(1, 10).Select(n => (n == 1 ? "1 second" : n + " seconds", n)),
                 CaptureModes.DelaySeconds(S), v => S.CaptureDelaySeconds = v);
-            var direction = Combo("Scrolling capture direction", new[] { ("Down (vertical)", false), ("Right (horizontal)", true) },
-                S.ScrollHorizontal, v => S.ScrollHorizontal = v);
+            var direction = Combo("Scrolling capture direction", new[] { ("Down", "Down"), ("Right", "Right"), ("Down and right (wide pages)", "Both") },
+                S.EffectiveScrollDirection, v => { S.ScrollDirection = v; S.ScrollHorizontal = v == "Right"; });
             var lengths = new[] { 10000, 20000, 30000, 50000 };
             var maxLength = Combo("Longest scrolling capture", lengths.Select(n => (n.ToString("N0") + " pixels", n)),
                 lengths.Contains(S.ScrollMaxLength) ? S.ScrollMaxLength : 20000, v => S.ScrollMaxLength = v);
@@ -81,9 +81,10 @@ namespace NoCap
                 customRow,
                 Row("Delayed capture", "Time to open a menu or show a tooltip before the screen is captured. Esc cancels the countdown.", delay),
                 Check("Leave the gaps transparent in multi-area captures", "Only PNG keeps transparency; other formats get white gaps.", S.MultiRegionTransparent, v => S.MultiRegionTransparent = v),
-                Row("Scrolling capture", "NoCap scrolls the window for you and joins the pieces. Esc stops it.", direction),
+                Row("Scrolling capture", "NoCap scrolls the window for you and joins the pieces. Esc stops it. With \"scroll it yourself\", you scroll and NoCap joins as you go; Enter finishes.", direction),
                 Row("Longest scrolling capture", null, maxLength),
-                Row("Wait after each scroll", "Give slow pages time to draw before each piece is taken.", stepWait));
+                Row("Wait after each scroll", "Give slow pages time to draw before each piece is taken.", stepWait),
+                Check("Dim the screen outside the area", "While a scrolling capture, video or GIF runs, the area keeps a coloured outline. This also shades everything else. Neither shows in the capture.", S.DimOutsideCaptureArea, v => S.DimOutsideCaptureArea = v));
         }
 
         private ComboBox Combo<T>(string name, IEnumerable<(string Text, T Value)> items, T current, Action<T> set)

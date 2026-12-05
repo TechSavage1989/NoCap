@@ -183,6 +183,13 @@ namespace NoCap.Editor
                 var r = Section("Recent colours");
                 foreach (var c in recent) r.Children.Add(Swatch(c, "Recent colour " + ImageOps.Hex(c), c == current, () => SetColour(c)));
             }
+            foreach (var c in (_settings.EditorSavedColours ?? new List<string>()).Select(x => ImageOps.ParseColour(x, Colors.Transparent)).Where(c => c.A > 0).Take(12))
+                p.Children.Add(Swatch(c, "Saved colour " + ImageOps.Hex(c), c == current, () => SetColour(c)));
+            Button more = null;
+            more = new Button { Content = Icons.Make(EditorIcons.Plus), ToolTip = "More colours: colour square, opacity, hex and RGB, saved colours", Padding = new Thickness(3), MinWidth = 28, MinHeight = 28, Margin = new Thickness(0, 0, 2, 2) };
+            AutomationName(more, "More colours");
+            more.Click += (s, e) => OpenColourPicker(more, current);
+            p.Children.Add(more);
             var row = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
             var screen = new Button { Content = Icons.Make(EditorIcons.Screen), ToolTip = "Pick a colour from anywhere on the screen", MinWidth = 32, Margin = new Thickness(4, 0, 0, 0) };
             AutomationName(screen, "Pick a colour from the screen");
@@ -205,8 +212,34 @@ namespace NoCap.Editor
             _props.Children.Add(row);
         }
 
+        private Dictionary<Annotation, Color> _colourPreview;
+
+        /// <summary>The full colour picker: changes show on the selection live, and only a finished pick becomes an undo step.</summary>
+        internal void OpenColourPicker(FrameworkElement anchor, Color current)
+        {
+            if (_settings.EditorSavedColours == null) _settings.EditorSavedColours = new List<string>();
+            ColourPickerPopup.Show(anchor, current, _settings.EditorSavedColours, () => _saveSettings?.Invoke(),
+                c =>
+                {
+                    if (_colourPreview == null) _colourPreview = _selection.Where(a => HasColour(a.Kind)).ToDictionary(a => a, a => a.Colour);
+                    foreach (var a in _colourPreview.Keys) a.Colour = c;
+                    Redraw();
+                },
+                c => { EndColourPreview(); SetColour(c, refresh: false); },
+                () => { EndColourPreview(); Redraw(); RefreshProperties(); });
+        }
+
+        private void EndColourPreview()
+        {
+            if (_colourPreview == null) return;
+            foreach (var kv in _colourPreview) kv.Key.Colour = kv.Value;
+            _colourPreview = null;
+        }
+
         /// <summary>Sets the current colour (and the selected items' colour) and remembers it in the recent row.</summary>
-        public void SetColour(Color c)
+        public void SetColour(Color c) => SetColour(c, true);
+
+        private void SetColour(Color c, bool refresh)
         {
             _colour = c;
             _settings.EditorColor = ImageOps.Hex(c);
@@ -217,7 +250,7 @@ namespace NoCap.Editor
             _settings.EditorRecentColors = list;
             SaveToolStyle();
             ApplyToSelection(a => HasColour(a.Kind), a => a.Colour = c);
-            RefreshProperties();
+            if (refresh) RefreshProperties(); else Redraw();
         }
 
         private void FillSection(Annotation first)
