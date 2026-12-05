@@ -18,7 +18,7 @@ using WinForms = System.Windows.Forms;
 namespace NoCap
 {
     /// <summary>Settings: General, Capture, Hotkeys, App updates and About. Side navigation that moves to the top on narrow windows.</summary>
-    internal sealed class SettingsWindow : Window
+    internal sealed partial class SettingsWindow : Window
     {
         public const string RepoUrl = "https://github.com/TechSavage1989/NoCap";
         private const double NarrowWidth = 720;
@@ -53,6 +53,7 @@ namespace NoCap
             _pages["general"] = BuildGeneral;
             _pages["capture"] = BuildCapture;
             _pages["hotkeys"] = BuildHotkeys;
+            _pages["presets"] = BuildPresets;   // capture modes area (Capture/SettingsWindow.CaptureModes.cs)
             _pages["updates"] = BuildUpdates;
             _pages["about"] = BuildAbout;
 
@@ -95,6 +96,7 @@ namespace NoCap
             AddNav("general", Icons.Gear, "General");
             AddNav("capture", Icons.Camera, "Capture");
             AddNav("hotkeys", Icons.Text, "Hotkeys");
+            AddNav("presets", Icons.Camera, "Presets");   // capture modes area
             AddNav("updates", Icons.Refresh, "App updates");
             AddNav("about", Icons.Check, "About");
 
@@ -423,7 +425,8 @@ namespace NoCap
                 Card("Taking captures",
                     Check("Show the magnifier while picking a region", "A zoomed view with the exact pixel position and size.", S.ShowMagnifier, v => S.ShowMagnifier = v),
                     Check("Include the mouse pointer", null, S.IncludeCursor, v => S.IncludeCursor = v),
-                    Row("Full screen captures", null, null), scope));
+                    Row("Full screen captures", null, null), scope),
+                CaptureModesCard());   // capture modes area
         }
 
         // ---------------- Hotkeys ----------------
@@ -432,7 +435,8 @@ namespace NoCap
         {
             _snippingWarning = BuildSnippingWarning();
             var rows = new List<UIElement>();
-            foreach (CaptureAction a in Enum.GetValues(typeof(CaptureAction))) rows.Add(HotkeyRow(a));
+            foreach (CaptureAction a in Enum.GetValues(typeof(CaptureAction)))
+                if (HotkeyManager.Describe(a) != a.ToString()) rows.Add(HotkeyRow(a)); // actions without a description aren't built yet
             var reg = _app.TryRegisterHotkeys();
             ShowHotkeyProblems(reg);
             var card = Card(null, rows.ToArray());
@@ -487,7 +491,7 @@ namespace NoCap
             _hotkeyBoxes[action] = box;
 
             var reset = new Button { Content = "Reset", Style = (Style)Application.Current.Resources["Nc.Link"], ToolTip = "Back to " + DefaultDisplay(action) };
-            reset.Click += (s, e) => ApplyHotkey(action, AppSettings.DefaultHotkeys[action]);
+            reset.Click += (s, e) => ApplyHotkey(action, AppSettings.DefaultHotkeys.TryGetValue(action, out var d) ? d : "");
             var clear = new Button { Content = "Clear", Style = (Style)Application.Current.Resources["Nc.Link"], ToolTip = "No shortcut for this" };
             clear.Click += (s, e) => ApplyHotkey(action, "");
 
@@ -502,7 +506,7 @@ namespace NoCap
         }
 
         private static string DefaultDisplay(CaptureAction a) =>
-            HotkeyGesture.TryParse(AppSettings.DefaultHotkeys[a], out var g) ? g.DisplayText : AppSettings.DefaultHotkeys[a];
+            !AppSettings.DefaultHotkeys.TryGetValue(a, out var d) ? "none" : HotkeyGesture.TryParse(d, out var g) ? g.DisplayText : d;
 
         private void StartRecording(TextBox box)
         {
@@ -566,15 +570,12 @@ namespace NoCap
             HotkeyGesture.TryParse(gestureText, out var g);
             if (!g.IsEmpty)
             {
-                foreach (CaptureAction other in Enum.GetValues(typeof(CaptureAction)))
+                string usedBy = NoCap.Capture.CapturePresets.FindConflict(S, g, action, null); // actions and capture presets
+                if (usedBy != null)
                 {
-                    if (other == action) continue;
-                    if (HotkeyGesture.TryParse(S.GetHotkey(other), out var og) && og.Equals(g))
-                    {
-                        ShowStatus(action, g.DisplayText + " is already used for \"" + HotkeyManager.Describe(other) + "\". Pick other keys or change that one first.", warning: true);
-                        if (_hotkeyBoxes.TryGetValue(action, out var bx) && _recording) bx.Text = "Press keys...";
-                        return;
-                    }
+                    ShowStatus(action, g.DisplayText + " is already used for " + usedBy + ". Pick other keys or change that one first.", warning: true);
+                    if (_hotkeyBoxes.TryGetValue(action, out var bx) && _recording) bx.Text = "Press keys...";
+                    return;
                 }
                 if (_recording && !_app.IsHotkeyAvailable(g))
                 {

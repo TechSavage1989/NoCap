@@ -71,8 +71,12 @@ namespace NoCap.Editor
         public BitmapSource CurrentImage => _image;
         public IReadOnlyList<Annotation> Items => _items;
 
-        public EditorWindow(BitmapSource image, string savedPath, string title, AppSettings settings, Action saveSettings)
+        /// <summary>Where the capture came from (null when unknown). Set by the capture pipeline.</summary>
+        public NoCap.Capture.CaptureInfo Info { get; }
+
+        public EditorWindow(BitmapSource image, string savedPath, string title, AppSettings settings, Action saveSettings, NoCap.Capture.CaptureInfo info = null)
         {
+            Info = info;
             _image = image ?? throw new ArgumentNullException(nameof(image));
             _savedPath = savedPath;
             _settings = settings;

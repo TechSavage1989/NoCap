@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Media;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
+using NoCap.Capture;
 using NoCap.Editor;
 using NoCap.Ui;
 
@@ -15,6 +16,7 @@ namespace NoCap
         public string Title;
         public string SavedPath;
         public bool Copied;
+        public CaptureInfo Info;    // where the capture came from (filled for every capture)
     }
 
     /// <summary>Takes a capture, then auto-saves, copies and opens the editor as the settings say.</summary>
@@ -26,16 +28,19 @@ namespace NoCap
 
         public CapturePipeline(NoCapApp app) { _app = app; }
 
-        public async void Run(CaptureAction action, int delaySeconds = 0)
+        public async void Run(CaptureAction action, int delaySeconds = 0, CapturePreset preset = null)
         {
             if (_busy) return;          // a second hotkey press while the picker is open does nothing
             _busy = true;
+            _effective = preset?.ApplyTo(_app.Settings);   // a preset changes these settings for this capture only
             try
             {
-                if (delaySeconds > 0) await Task.Delay(delaySeconds * 1000);
+                int delay = CaptureModes.EffectiveDelay(action, delaySeconds, Effective);
+                if (delay > 0) { if (!await DelayCountdown.WaitAsync(delay)) return; }
                 else await Task.Delay(120); // let a menu or the tray balloon disappear first
-                var result = Capture(action);
+                var result = CaptureModes.Handles(action) ? await CaptureModes.CaptureAsync(action, Effective) : Capture(CaptureModes.PipelineAction(action));
                 if (result == null) return;
+                if (result.Info == null) result.Info = CaptureInfoBuilder.ForResult(action, result);
                 Deliver(result);
             }
             catch (Exception ex)
@@ -43,12 +48,20 @@ namespace NoCap
                 Log.Error("Capture failed", ex);
                 NcDialog.Error(null, "Capture failed", "NoCap couldn't take that screenshot. The details below are also in the log.", ex);
             }
-            finally { _busy = false; }
+            finally
+            {
+                if (_effective?.LastRegion != null) _app.Settings.LastRegion = _effective.LastRegion;
+                _effective = null;
+                _busy = false;
+            }
         }
+
+        private AppSettings _effective;
+        private AppSettings Effective => _effective ?? _app.Settings;
 
         private CaptureResult Capture(CaptureAction action)
         {
-            var s = _app.Settings;
+            var s = Effective;
             Bitmap bmp = null; Rectangle region = Rectangle.Empty; string title = "";
             switch (action)
             {
@@ -95,7 +108,7 @@ namespace NoCap
 
         private void Deliver(CaptureResult r)
         {
-            var s = _app.Settings;
+            var s = Effective;
             if (s.AutoSave)
             {
                 try

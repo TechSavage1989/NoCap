@@ -31,6 +31,9 @@ namespace NoCap
                 new ToolStripSeparator(),
                 Item("Exit NoCap", app.Quit),
             });
+            // ---- capture modes area: fixed, multi-area, scrolling, open image, presets ----
+            NoCap.Capture.CaptureModesTray.Install(menu, app, menu.Items.IndexOf(delayed) + 1);
+            // ---- end capture modes ----
             menu.Opening += (s, e) => RefreshShortcuts();
 
             _icon = new NotifyIcon
