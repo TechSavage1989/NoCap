@@ -177,7 +177,7 @@ namespace NoCap
                         var relIds = new HashSet<string>(XDocument.Parse(rels).Root.Elements().Select(e => (string)e.Attribute("Id")));
                         XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
                         var embeds = xdoc.Descendants().Attributes(r + "embed").Select(a => a.Value).ToList();
-                        Check(embeds.Count == steps.Count(s => s.Png != null) && embeds.All(relIds.Contains) && embeds.All(id => zip.GetEntry("word/media/step" + id.Substring(5) + ".png") != null), name + " .docx embeds each picture once and every picture is in the file");
+                        Check(embeds.Count == steps.Count(s => s.Png != null) && embeds.All(relIds.Contains) && embeds.All(id => zip.GetEntry("word/media/step" + id.Substring("rIdImg".Length) + ".png") != null), name + " .docx embeds each picture once and every picture is in the file");
                         Check(xdoc.Descendants(w + "pStyle").Count(p => (string)p.Attribute(w + "val") == "NcCode") == steps.Count(s => s.Step.ShowsCommand(variant)), name + " .docx puts each command in a shaded Consolas block");
                     }
                 }
