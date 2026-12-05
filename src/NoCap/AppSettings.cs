@@ -114,6 +114,13 @@ namespace NoCap
         [DataMember(Order = 203)] public bool AfterCapturePrint { get; set; }
         /// <summary>Name of an Open with program to run on every capture, or empty.</summary>
         [DataMember(Order = 204)] public string AfterCaptureOpenWith { get; set; }
+        // ---- library and text recognition (250-299) ----
+        [DataMember(Order = 250)] public bool GrabTextKeepLineBreaks { get; set; }
+        [DataMember(Order = 251)] public bool LibraryReadText { get; set; }
+        [DataMember(Order = 252)] public int LibraryTileSize { get; set; }
+        [DataMember(Order = 253)] public string LibrarySort { get; set; }
+        [DataMember(Order = 254)] public string OcrLanguage { get; set; }
+        // ---- end library ----
 
         public ExtensionDataObject ExtensionData { get; set; }
 
@@ -153,6 +160,12 @@ namespace NoCap
             EditorFill = "";
             EditorRedactStyle = "Pixelate";
             PdfPageSize = "image"; // output
+            // library and text recognition
+            GrabTextKeepLineBreaks = true;
+            LibraryReadText = true;
+            LibraryTileSize = 180;
+            LibrarySort = "Newest";
+            OcrLanguage = "";
         }
 
         public static readonly IReadOnlyDictionary<CaptureAction, string> DefaultHotkeys = new Dictionary<CaptureAction, string>
@@ -164,6 +177,8 @@ namespace NoCap
             // capture modes
             [CaptureAction.DelayedRegion] = "Ctrl+Shift+PrintScreen",
             [CaptureAction.Scrolling] = "Ctrl+Alt+PrintScreen",
+            [CaptureAction.GrabText] = "",      // library area: no default, pick one in Settings > Hotkeys
+            [CaptureAction.OpenLibrary] = "",
         };
 
         public string EffectiveCaptureFolder => string.IsNullOrWhiteSpace(CaptureFolder) ? AppPaths.DefaultCaptureFolder : CaptureFolder;

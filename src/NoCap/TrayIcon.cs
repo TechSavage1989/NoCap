@@ -36,6 +36,19 @@ namespace NoCap
             // ---- end capture modes ----
             menu.Opening += (s, e) => RefreshShortcuts();
 
+            // ---- library and text recognition (library area) ----
+            var grabText = Item("Grab text from a region", () => app.Capture(CaptureAction.GrabText));
+            var library = Item("Library", () => app.Capture(CaptureAction.OpenLibrary));
+            menu.Items.Insert(menu.Items.IndexOf(delayed) + 1, grabText);
+            menu.Items.Insert(menu.Items.IndexOf(grabText) + 2, library); // first item after the capture section
+            menu.Opening += (s, e) =>
+            {
+                grabText.Visible = app.ActionHandlers.ContainsKey(CaptureAction.GrabText);
+                grabText.ShortcutKeyDisplayString = Display(app.Settings.GetHotkey(CaptureAction.GrabText));
+                library.ShortcutKeyDisplayString = Display(app.Settings.GetHotkey(CaptureAction.OpenLibrary));
+            };
+            // ---- end library ----
+
             _icon = new NotifyIcon
             {
                 Icon = LoadIcon(),

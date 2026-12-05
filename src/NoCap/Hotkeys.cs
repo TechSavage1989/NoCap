@@ -199,6 +199,9 @@ namespace NoCap
                 case CaptureAction.Scrolling: return "Scrolling capture";
                 case CaptureAction.OpenFile: return "Open an image file in the editor";
                 case CaptureAction.OpenClipboard: return "Open the clipboard image in the editor";
+                // library area (grab text only where Windows can recognise text)
+                case CaptureAction.GrabText: return NoCap.Text.TextRecognizer.IsAvailable ? "Grab text from a region" : a.ToString();
+                case CaptureAction.OpenLibrary: return "Open the library";
                 default: return a.ToString();
             }
         }

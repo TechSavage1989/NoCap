@@ -1,0 +1,508 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Threading;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using NoCap.Capture;
+using NoCap.Editor;
+using NoCap.Library;
+using NoCap.Text;
+using NoCap.Themes;
+
+namespace NoCap
+{
+    internal static partial class SelfTest
+    {
+        static partial void TestLibrary(AppSettings settings)
+        {
+            string work = WorkDir("library");
+            TestLibrarySettings();
+            TestRedactionPatterns();
+            TestRedactionRects();
+            TestIndexStore(work);
+            TestRescan(work);
+            var query = TestQueries(work);
+            TestRename(query.Item1, query.Item2);
+            TestThumbnails(work);
+            TestRecycleBin(work);
+            TestCaptureHooks(settings);
+            TestGrabTextWindow(settings);
+            TestLibraryWindow(settings, query.Item1, query.Item2, work);
+            TestOcr();
+        }
+
+        private static void TestLibrarySettings()
+        {
+            var d = new AppSettings();
+            Check(d.GrabTextKeepLineBreaks && d.LibraryReadText && d.LibraryTileSize == 180 && d.LibrarySort == "Newest" && d.OcrLanguage == "", "library defaults: line breaks kept, text read while open, medium tiles, newest first");
+            d.OcrLanguage = "en-US"; d.LibraryTileSize = 240;
+            var c = d.Clone();
+            Check(c.OcrLanguage == "en-US" && c.LibraryTileSize == 240, "library settings survive Clone (serialised)");
+            Check(d.GetHotkey(CaptureAction.OpenLibrary) == "" && d.GetHotkey(CaptureAction.GrabText) == "", "library and grab text have no default hotkey");
+            var app = (NoCapApp)Application.Current;
+            Check(app.ActionHandlers.ContainsKey(CaptureAction.OpenLibrary), "Open library action is registered");
+            Check(app.ActionHandlers.ContainsKey(CaptureAction.GrabText) == TextRecognizer.IsAvailable, "Grab text is registered only where text recognition works (" + (TextRecognizer.IsAvailable ? "available" : TextRecognizer.UnavailableReason) + ")");
+            Check((EditorExtensions.GrabText != null) == TextRecognizer.IsAvailable && (EditorExtensions.SmartRedact != null) == TextRecognizer.IsAvailable, "editor GrabText and SmartRedact hooks follow availability");
+            Check(HotkeyManager.Describe(CaptureAction.OpenLibrary) == "Open the library", "Open library has a hotkey description");
+        }
+
+        // ---------------- smart redact patterns ----------------
+
+        private static void TestRedactionPatterns()
+        {
+            var positives = new (string Text, SensitiveKind Kind)[]
+            {
+                ("test@example.com", SensitiveKind.Email), ("192.0.2.10", SensitiveKind.IPv4), ("10.1.1.1/24", SensitiveKind.IPv4), ("IP: 192.168.1.20,", SensitiveKind.IPv4),
+                ("2001:db8::1", SensitiveKind.IPv6), ("fe80::1ff:fe23:4567:890a", SensitiveKind.IPv6),
+                ("00:1A:2B:3C:4D:5E", SensitiveKind.MacAddress), ("00-1a-2b-3c-4d-5e", SensitiveKind.MacAddress), ("001a.2b3c.4d5e", SensitiveKind.MacAddress),
+                ("https://x.example/cb?token=abc123", SensitiveKind.UrlWithToken), ("https://h.example/a?sig=Zm9vYmFy", SensitiveKind.UrlWithToken), ("https://user:pw@host.example/x", SensitiveKind.UrlWithToken),
+                ("+1 (555) 010-0199", SensitiveKind.Phone), ("555-010-0199", SensitiveKind.Phone), ("+44 20 7946 0958", SensitiveKind.Phone),
+                ("4111 1111 1111 1111", SensitiveKind.CardNumber), ("4111111111111111", SensitiveKind.CardNumber),
+                ("3f2504e0-4f89-11d3-9a0c-0305e82c3301", SensitiveKind.Guid), ("ABCD1-EF2GH-3IJK4-LM5NO-P6QRS", SensitiveKind.ProductKey),
+                ("5CG1234XYZ", SensitiveKind.KeyLike), ("C02XK1ZTJGH5", SensitiveKind.KeyLike), ("ghp_aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z", SensitiveKind.KeyLike),
+                ("AKIAIOSFODNN7EXAMPLE", SensitiveKind.KeyLike), ("e3b0c44298fc1c149afbfc8996fb92427ae41e4649b934ca495991b7852b855", SensitiveKind.KeyLike),
+            };
+            int hits = 0;
+            foreach (var p in positives)
+            {
+                var m = SmartRedactor.FindMatches(p.Text);
+                bool ok = m.Any(x => x.Kind == p.Kind);
+                if (ok) hits++; else Fail("smart redact finds " + p.Kind + " in \"" + p.Text + "\" (got " + string.Join(", ", m) + ")");
+            }
+            Check(hits == positives.Length, "smart redact: " + hits + " of " + positives.Length + " sensitive samples found with the right kind");
+
+            var negatives = new[]
+            {
+                "1.2.3", "v2.4.1", "10.0.19041.1", "Version 1.2.3.4", "v1.2.3.4", "build 22621.2715", "12:30:45", "10:30 AM", "2026-12-05", "NoCap 2026-12-05 13.45.10",
+                "NoCap", "Windows11", "x86_64", "HelloWorld", "SomeVeryLongCamelCaseIdentifierName", "MicrosoftWindows10Enterprise", "999.999.999.999", "ISO-8601", "SHA256",
+                "std::vector", "a::b", "$1,234.56", "Total: 1,234,567", "https://example.com/docs/page", "4111 1111 1111 1112", "port 8080", "utf8mb4_unicode_ci", "Order 12345678",
+                "The quick brown fox", "Copyright 2026",
+            };
+            var fps = negatives.Where(SmartRedactor.IsSensitive).ToList();
+            Check(fps.Count == 0, "smart redact ignores " + negatives.Length + " look-alikes (versions, times, dates, words)" + (fps.Count > 0 ? ": false positives " + string.Join(" | ", fps) : ""));
+
+            var line = SmartRedactor.FindMatches("Reach admin@corp.example from 10.0.0.5 (MAC 00:1A:2B:3C:4D:5E) version 1.2.3.4");
+            Check(line.Select(x => x.Kind).SequenceEqual(new[] { SensitiveKind.Email, SensitiveKind.IPv4, SensitiveKind.MacAddress }) && line[1].Value == "10.0.0.5",
+                "one line: email, IP and MAC found in order, version skipped (" + string.Join(", ", line) + ")");
+
+            Check(SmartRedactor.Luhn("79927398713") && !SmartRedactor.Luhn("79927398710") && SmartRedactor.Luhn("4111111111111111") && !SmartRedactor.Luhn("4111111111111112") && !SmartRedactor.Luhn("12a4"),
+                "Luhn checksum accepts valid and rejects invalid numbers");
+        }
+
+        private static void TestRedactionRects()
+        {
+            var r = new OcrResult();
+            var l1 = new OcrLine { Text = "NoCap 192.0.2.10 test@example.com" };
+            l1.Words.Add(new OcrWord("NoCap", new Rect(10, 10, 80, 20)));
+            l1.Words.Add(new OcrWord("192.0.2.10", new Rect(100, 10, 120, 20)));
+            l1.Words.Add(new OcrWord("test@example.com", new Rect(230, 10, 200, 20)));
+            r.Lines.Add(l1);
+            var l2 = new OcrLine { Text = "Call +1 (555) 010-0199 now" };
+            foreach (var (t, x) in new[] { ("Call", 10.0), ("+1", 60.0), ("(555)", 90.0), ("010-0199", 150.0), ("now", 260.0) }) l2.Words.Add(new OcrWord(t, new Rect(x, 50, 40, 20)));
+            r.Lines.Add(l2);
+            var rects = SmartRedactor.FindRects(r, 3, 300, 100);
+            var expected = new[] { new Rect(97, 7, 126, 26), new Rect(227, 7, 73, 26), new Rect(57, 47, 136, 26) };
+            Check(rects.Count == 3 && expected.All(e => rects.Any(x => Close(x, e))),
+                "redact rectangles: padded word boxes, a phone number split over three words becomes one box, clamped to the image (" + string.Join("; ", rects) + ")");
+            var merged = SmartRedactor.FindRects(new OcrResult { Lines = { new OcrLine { Words = { new OcrWord("10.0.0.1", new Rect(0, 0, 50, 10)), new OcrWord("10.0.0.2", new Rect(52, 0, 50, 10)) } } } }, 3);
+            Check(merged.Count == 1 && Close(merged[0], new Rect(-3, -3, 108, 16)), "touching boxes merge into one");
+
+            Check(Math.Abs(TextRecognizer.ChooseScale(800, 600, 2600) - 2) < 1e-9 && Math.Abs(TextRecognizer.ChooseScale(5200, 1000, 2600) - 0.5) < 1e-9 && Math.Abs(TextRecognizer.ChooseScale(2000, 100, 2600) - 1) < 1e-9,
+                "OCR scale: small captures enlarged 2x, huge ones shrunk to the engine's limit");
+        }
+
+        private static string ImagesDir() { string d = Path.Combine(_dir, "images"); Directory.CreateDirectory(d); return d; }
+
+        private static bool Close(Rect a, Rect b) => Math.Abs(a.X - b.X) < 0.01 && Math.Abs(a.Y - b.Y) < 0.01 && Math.Abs(a.Width - b.Width) < 0.01 && Math.Abs(a.Height - b.Height) < 0.01;
+
+        // ---------------- index store ----------------
+
+        private static void TestIndexStore(string work)
+        {
+            string root = Path.Combine(work, "store-root");
+            string dir = Path.Combine(work, "store");
+            Directory.CreateDirectory(root);
+            for (int i = 0; i < 3; i++) Save(SampleImage(40 + i, 30), Path.Combine(root, "s" + i + ".png"));
+
+            var store = new LibraryStore(dir);
+            var index = new LibraryIndex(store);
+            Check(index.Count == 0 && store.LastRecovery == "", "a new library starts empty without recovery");
+            index.Rescan(root);
+            var s0 = index.Find(Path.Combine(root, "s0.png"));
+            index.AddTag(s0, "  Network   gear ");
+            index.AddTag(s0, "network GEAR");          // same tag, other case: ignored
+            index.SetFavourite(s0, true);
+            index.SetText(s0, "line one\r\nüñíçødé");
+            index.Flush();
+            Check(File.Exists(store.IndexFile) && !File.Exists(store.TempFile), "index written atomically (no temporary file left)");
+
+            var again = new LibraryIndex(new LibraryStore(dir));
+            var b0 = again.Find(Path.Combine(root, "s0.png"));
+            Check(again.Count == 3 && b0 != null && b0.TagList.SequenceEqual(new[] { "Network gear" }) && b0.Favourite && b0.OcrText == "line one\r\nüñíçødé" && b0.OcrDone,
+                "index round trip keeps items, tags (normalised, no duplicates), favourite and Unicode text");
+
+            // a crash mid-write leaves a stale temporary file: it is ignored and the next save replaces it
+            File.WriteAllText(store.TempFile, "{ half written");
+            var afterCrash = new LibraryIndex(new LibraryStore(dir));
+            afterCrash.AddTag(afterCrash.Find(Path.Combine(root, "s1.png")), "second");
+            afterCrash.Flush();
+            Check(afterCrash.Store.LastRecovery == "" && !File.Exists(store.TempFile) && File.Exists(store.BackupFile), "stale temp file ignored; the next save replaces it and keeps a .bak");
+
+            // corrupted index: recovered from the backup
+            File.WriteAllText(store.IndexFile, "{\"Version\":1,\"Items\":[{\"Path\":");
+            var recovered = new LibraryIndex(new LibraryStore(dir));
+            Check(recovered.Store.LastRecovery == "backup" && recovered.Count == 3 && recovered.Find(Path.Combine(root, "s0.png"))?.Favourite == true && File.Exists(store.IndexFile + ".corrupt"),
+                "a corrupted index is set aside (.corrupt) and the backup is used");
+
+            // both unreadable: start empty, a rescan fills it again
+            File.WriteAllText(store.IndexFile, "garbage");
+            File.WriteAllText(store.BackupFile, "garbage too");
+            var empty = new LibraryIndex(new LibraryStore(dir));
+            Check(empty.Store.LastRecovery == "empty" && empty.Count == 0, "with index and backup unreadable the library starts empty instead of failing");
+            var refilled = empty.Rescan(root);
+            empty.Flush();
+            Check(refilled.Added.Count == 3 && new LibraryIndex(new LibraryStore(dir)).Count == 3, "a rescan rebuilds it and it saves cleanly again");
+        }
+
+        // ---------------- rescan ----------------
+
+        private static void TestRescan(string work)
+        {
+            string root = Path.Combine(work, "rescan");
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            string month = Path.Combine(root, "2026-12");
+            Directory.CreateDirectory(month);
+            string a = Path.Combine(month, "a.png"), b = Path.Combine(month, "b.png"), c = Path.Combine(root, "c.mp4"), d = Path.Combine(month, "d.gif");
+            Save(SampleImage(64, 40), a);
+            Save(SampleImage(64, 40), b);
+            File.WriteAllBytes(c, new byte[] { 0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70 });
+            File.WriteAllText(Path.Combine(root, "notes.txt"), "not a capture");
+            File.WriteAllText(Path.Combine(month, "e.png.partial"), "half");
+            var index = new LibraryIndex(new LibraryStore(Path.Combine(work, "rescan-store")));
+
+            var r1 = index.Rescan(root);
+            Check(Names(r1.Added).SequenceEqual(new[] { "a.png", "b.png", "c.mp4" }) && r1.Removed.Count == 0 && r1.Changed.Count == 0,
+                "first rescan adds exactly the captures (ignores .txt and .partial): " + string.Join(", ", Names(r1.Added)));
+            index.AddTag(index.Find(a), "keep me");
+            var r2 = index.Rescan(root);
+            Check(!r2.Any, "a rescan with nothing changed reports nothing");
+
+            WriteGif(d);
+            File.Delete(b);
+            Save(SampleImage(80, 50), a);
+            File.SetLastWriteTimeUtc(a, DateTime.UtcNow.AddMinutes(5));
+            var r3 = index.Rescan(root);
+            Check(Names(r3.Added).SequenceEqual(new[] { "d.gif" }) && Names(r3.Removed).SequenceEqual(new[] { "b.png" }) && Names(r3.Changed).SequenceEqual(new[] { "a.png" }),
+                "rescan detects added, removed and changed files exactly (" + r3 + ")");
+            var ai = index.Find(a);
+            Check(ai.TagList.Contains("keep me") && ai.Size == new FileInfo(a).Length && !ai.OcrDone, "a changed file keeps its tags; size updated, text to be read again");
+            Check(index.Find(c).Kind == LibraryKind.Video && index.Find(d).Kind == LibraryKind.Gif && ai.Kind == LibraryKind.Image, "file kinds: image, video, GIF");
+
+            // a capture saved outside the folder (editor Save as) stays while it exists
+            string outside = Path.Combine(work, "elsewhere", "saved.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(outside));
+            Save(SampleImage(30, 30), outside);
+            var ext = index.Record(outside, new CaptureInfo { AppName = "Notepad" }, root);
+            Check(ext != null && ext.External && !index.Rescan(root).Removed.Any(), "a file saved outside the captures folder is kept by a rescan");
+            File.Delete(outside);
+            Check(Names(index.Rescan(root).Removed).SequenceEqual(new[] { "saved.png" }), "and forgotten once it's deleted");
+        }
+
+        private static List<string> Names(IEnumerable<string> paths) => paths.Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToList();
+
+        private static void WriteGif(string path)
+        {
+            var enc = new GifBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(SampleImage(48, 32)));
+            using (var fs = File.Create(path)) enc.Save(fs);
+        }
+
+        // ---------------- queries ----------------
+
+        private static Tuple<LibraryIndex, string> TestQueries(string work)
+        {
+            string root = Path.Combine(work, "query");
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            Directory.CreateDirectory(root);
+            var now = new DateTime(2026, 12, 9, 15, 0, 0); // a Wednesday
+            var index = new LibraryIndex(new LibraryStore(Path.Combine(work, "query-store")));
+            LibraryItem Add(string name, string app, string title, string url, DateTime time)
+            {
+                string p = Path.Combine(root, name);
+                if (name.EndsWith(".png")) Save(SampleImage(120 + name.Length, 80), p);
+                else if (name.EndsWith(".gif")) WriteGif(p);
+                else File.WriteAllBytes(p, new byte[] { 1, 2, 3, (byte)name.Length });
+                return index.Record(p, new CaptureInfo { AppName = app, WindowTitle = title, Url = url, Time = time }, root);
+            }
+            var shot1 = Add("shot1.png", "Microsoft Edge", "Fleet status - Edge", "https://example.com/fleet", new DateTime(2026, 12, 9, 10, 0, 0));
+            var anim = Add("anim.gif", "", "", "", new DateTime(2026, 12, 8, 12, 0, 0));
+            var shot2 = Add("shot2.png", "Windows Terminal", "ssh admin@core", "", new DateTime(2026, 12, 7, 9, 0, 0));
+            var clip = Add("clip.mp4", "", "", "", new DateTime(2026, 12, 1, 8, 0, 0));
+            var proj = Add("proj.nocap", "", "", "", new DateTime(2026, 11, 29, 8, 0, 0));
+            var shot3 = Add("shot3.png", "Microsoft Edge", "Docs", "", new DateTime(2026, 10, 30, 8, 0, 0));
+            index.AddTag(shot1, "network"); index.AddTag(shot2, "network"); index.AddTag(shot2, "ssh");
+            index.SetFavourite(shot1, true);
+            index.SetText(shot1, "core switch 192.0.2.10");
+            Check(index.Count == 6 && shot1.App == "Microsoft Edge" && shot1.Url == "https://example.com/fleet" && shot1.Time == new DateTime(2026, 12, 9, 10, 0, 0),
+                "Record stores app, window, web address and capture time");
+
+            void Q(string what, Action<LibraryQuery> set, params string[] expected)
+            {
+                var q = new LibraryQuery();
+                set(q);
+                var got = index.Query(q, now, DayOfWeek.Monday).Select(i => i.Name).OrderBy(n => n, StringComparer.Ordinal).ToList();
+                var want = expected.OrderBy(n => n, StringComparer.Ordinal).ToList();
+                Check(got.SequenceEqual(want), "query " + what + " -> " + (got.Count == 0 ? "(none)" : string.Join(", ", got)) + (got.SequenceEqual(want) ? "" : " (expected " + string.Join(", ", want) + ")"));
+            }
+            Q("text 'edge' (app)", q => q.Text = "edge", "shot1.png", "shot3.png");
+            Q("text '192.0.2.10' (recognised text)", q => q.Text = "192.0.2.10", "shot1.png");
+            Q("text 'SSH' (title and tag, any case)", q => q.Text = "SSH", "shot2.png");
+            Q("text 'network core' (all words)", q => q.Text = "network core", "shot1.png", "shot2.png");
+            Q("text 'fleet' (web address)", q => q.Text = "example.com/fleet", "shot1.png");
+            Q("text 'clip' (file name)", q => q.Text = "clip", "clip.mp4");
+            Q("type video", q => q.Kind = LibraryKind.Video, "clip.mp4");
+            Q("type GIF", q => q.Kind = LibraryKind.Gif, "anim.gif");
+            Q("type project", q => q.Kind = LibraryKind.Project, "proj.nocap");
+            Q("today", q => q.Date = DatePreset.Today, "shot1.png");
+            Q("this week (Monday start)", q => q.Date = DatePreset.ThisWeek, "shot1.png", "anim.gif", "shot2.png");
+            Q("this month", q => q.Date = DatePreset.ThisMonth, "shot1.png", "anim.gif", "shot2.png", "clip.mp4");
+            Q("custom 1-30 Nov", q => { q.Date = DatePreset.Custom; q.From = new DateTime(2026, 11, 1); q.To = new DateTime(2026, 11, 30); }, "proj.nocap");
+            Q("app Microsoft Edge", q => q.App = "microsoft edge", "shot1.png", "shot3.png");
+            Q("tag network", q => q.Tags.Add("network"), "shot1.png", "shot2.png");
+            Q("tags network + ssh", q => { q.Tags.Add("network"); q.Tags.Add("SSH"); }, "shot2.png");
+            Q("favourites", q => q.FavouritesOnly = true, "shot1.png");
+            Q("images from Edge this week", q => { q.Kind = LibraryKind.Image; q.App = "Microsoft Edge"; q.Date = DatePreset.ThisWeek; }, "shot1.png");
+
+            var newest = index.Query(new LibraryQuery(), now, DayOfWeek.Monday).Select(i => i.Name).ToList();
+            Check(newest.SequenceEqual(new[] { "shot1.png", "anim.gif", "shot2.png", "clip.mp4", "proj.nocap", "shot3.png" }), "sorted newest first: " + string.Join(", ", newest));
+            var byName = index.Query(new LibraryQuery { Sort = LibrarySort.Name }, now).Select(i => i.Name).ToList();
+            Check(byName.SequenceEqual(new[] { "anim.gif", "clip.mp4", "proj.nocap", "shot1.png", "shot2.png", "shot3.png" }), "sorted by name");
+            var tags = index.TagCounts();
+            Check(tags.Count == 2 && tags[0].Key == "network" && tags[0].Value == 2 && tags[1].Key == "ssh" && tags[1].Value == 1, "tag cloud counts: network 2, ssh 1");
+            Check(index.Apps().SequenceEqual(new[] { "Microsoft Edge", "Windows Terminal" }), "app filter lists each app once");
+            Check(index.RemoveTag(shot2, "SSH") && !index.Query(new LibraryQuery { Tags = { "ssh" } }, now).Any(), "removing a tag takes it out of tag queries");
+            index.AddTag(shot2, "ssh");
+            return Tuple.Create(index, root);
+        }
+
+        private static void TestRename(LibraryIndex index, string root)
+        {
+            var item = index.Find(Path.Combine(root, "shot3.png"));
+            index.AddTag(item, "renamed");
+            string err = index.Rename(item, "Edge docs.png");
+            Check(err == null && File.Exists(Path.Combine(root, "Edge docs.png")) && !File.Exists(Path.Combine(root, "shot3.png")) && ReferenceEquals(index.Find(Path.Combine(root, "Edge docs.png")), item) && item.TagList.Contains("renamed"),
+                "rename moves the file, keeps the extension and keeps its tags");
+            Check(index.Rename(item, "a/b")?.Contains("can't contain") == true, "rename refuses invalid characters");
+            Check(index.Rename(item, "shot1")?.Contains("already a file") == true, "rename refuses to overwrite another file");
+            Check(index.Rename(item, "EDGE DOCS") == null && File.Exists(Path.Combine(root, "EDGE DOCS.png")) && item.Name == "EDGE DOCS.png", "rename can change only the letter case");
+        }
+
+        // ---------------- thumbnails ----------------
+
+        private static void TestThumbnails(string work)
+        {
+            string dir = Path.Combine(work, "thumbs-src");
+            Directory.CreateDirectory(dir);
+            var cache = new ThumbnailCache(Path.Combine(work, "thumbs"));
+            int reportedW = 0, reportedH = 0;
+            cache.SizeFound = (i, w, h) => { reportedW = w; reportedH = h; };
+
+            LibraryItem Item(string name, BitmapSource img)
+            {
+                string p = Path.Combine(dir, name);
+                if (img != null) Save(img, p);
+                return LibraryItem.FromFile(new FileInfo(p));
+            }
+            var wide = Item("wide.png", SampleImage(1000, 500));
+            var t = cache.GetOrCreate(wide);
+            Check(t != null && t.PixelWidth == 320 && t.PixelHeight == 160 && reportedW == 1000 && reportedH == 500, "landscape 1000x500 -> 320x160 thumbnail; source size reported");
+            Check(File.Exists(cache.PathFor(wide)), "thumbnail cached on disk");
+            var fresh = new ThumbnailCache(cache.Directory).GetOrCreate(wide);
+            Check(fresh.PixelWidth == 320 && fresh.PixelHeight == 160, "cached thumbnail loads back at the same size");
+            var tall = cache.GetOrCreate(Item("tall.png", SampleImage(300, 900)));
+            Check(tall.PixelHeight == 320 && Math.Abs(tall.PixelWidth - 107) <= 1, "portrait 300x900 -> about 107x320 (" + tall.PixelWidth + "x" + tall.PixelHeight + ")");
+            var small = cache.GetOrCreate(Item("small.png", SampleImage(100, 50)));
+            Check(small.PixelWidth == 100 && small.PixelHeight == 50, "a small image is never enlarged");
+
+            string gif = Path.Combine(dir, "anim.gif");
+            WriteGif(gif);
+            var g = cache.GetOrCreate(LibraryItem.FromFile(new FileInfo(gif)));
+            Check(g != null && g.PixelWidth == 48 && g.PixelHeight == 32, "GIF thumbnail from its first frame");
+
+            string proj = Path.Combine(dir, "drawing.nocap");
+            using (var zip = ZipFile.Open(proj, ZipArchiveMode.Create))
+            {
+                zip.CreateEntryFromFile(Path.Combine(dir, "wide.png"), "preview.png");
+                var e = zip.CreateEntry("document.json");
+                using (var w = new StreamWriter(e.Open())) w.Write("{}");
+            }
+            var pt = cache.GetOrCreate(LibraryItem.FromFile(new FileInfo(proj)));
+            Check(pt != null && pt.PixelWidth == 320 && pt.PixelHeight == 160, "NoCap project thumbnail from its preview picture");
+
+            // changing the file changes the key, so a stale thumbnail is never shown
+            string oldKey = ThumbnailCache.KeyFor(wide);
+            Save(SampleImage(600, 600), wide.Path);
+            var changed = LibraryItem.FromFile(new FileInfo(wide.Path));
+            Check(ThumbnailCache.KeyFor(changed) != oldKey && cache.GetOrCreate(changed).PixelWidth == 320 && cache.GetOrCreate(changed).PixelHeight == 320, "a changed file gets a new thumbnail");
+            int pruned = cache.Prune(new[] { changed });
+            Check(pruned >= 4 && File.Exists(cache.PathFor(changed)) && Directory.EnumerateFiles(cache.Directory, "*.png", SearchOption.AllDirectories).Count() == 1, "prune removes thumbnails of files no longer in the library (" + pruned + ")");
+
+            var ph = ThumbnailCache.Placeholder(LibraryKind.Video, true);
+            Check(ph.PixelWidth == 160 && ph.PixelHeight == 100, "placeholder tile renders");
+        }
+
+        private static void TestRecycleBin(string work)
+        {
+            string f1 = Path.Combine(work, "recycle-me 1.png"), f2 = Path.Combine(work, "recycle-me 2.png");
+            Save(SampleImage(20, 20), f1);
+            Save(SampleImage(20, 20), f2);
+            bool ok = LibraryNative.DeleteToRecycleBin(new[] { f1, f2 }, IntPtr.Zero, false, out var error);
+            Check(ok && !File.Exists(f1) && !File.Exists(f2), "two files moved to the Recycle Bin in one call" + (error != null ? " (" + error + ")" : ""));
+            Check(LibraryNative.DeleteToRecycleBin(new[] { f1 }, IntPtr.Zero, false, out _), "deleting a file that's already gone is fine");
+        }
+
+        // ---------------- hooks ----------------
+
+        private static void TestCaptureHooks(AppSettings settings)
+        {
+            Check(CapturePipeline.Captured != null && EditorExtensions.Saved != null, "capture and editor-save hooks are set");
+            string inside = Path.Combine(settings.EffectiveCaptureFolder, "2026-12", "hooked.png");
+            string outside = Path.Combine(WorkDir("library"), "saved-elsewhere.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(inside));
+            Save(SampleImage(50, 40), inside);
+            Save(SampleImage(50, 40), outside);
+            var t = new DateTime(2026, 12, 5, 13, 45, 10);
+            CapturePipeline.Captured(inside, new CaptureInfo { AppName = "Test App", WindowTitle = "Router config", Url = "https://192.0.2.1/", Time = t, Mode = "Region" });
+            EditorExtensions.Saved(outside, null);
+            var sw = Stopwatch.StartNew();
+            LibraryItem a = null, b = null;
+            while (sw.ElapsedMilliseconds < 10000 && (a == null || b == null))
+            {
+                Pump(); Thread.Sleep(20);
+                a = LibraryService.Index.Find(inside); b = LibraryService.Index.Find(outside);
+            }
+            Check(a != null && a.App == "Test App" && a.WindowTitle == "Router config" && a.Url == "https://192.0.2.1/" && a.Mode == "Region" && a.Time == t && !a.External,
+                "a saved capture is indexed with what it came from");
+            Check(b != null && b.External, "an editor save outside the captures folder is indexed as external");
+            LibraryService.Flush();
+            Check(File.Exists(Path.Combine(LibraryService.Folder, "index.json")), "the app's index lives in %LOCALAPPDATA%\\NoCap\\library");
+        }
+
+        // ---------------- windows ----------------
+
+        private static void TestGrabTextWindow(AppSettings settings)
+        {
+            var result = new OcrResult();
+            result.Lines.Add(new OcrLine { Text = "line one", Words = { new OcrWord("line", new Rect(0, 0, 10, 10)), new OcrWord("one", new Rect(12, 0, 10, 10)) } });
+            result.Lines.Add(new OcrLine { Text = "line two", Words = { new OcrWord("line", new Rect(0, 12, 10, 10)), new OcrWord("two", new Rect(12, 12, 10, 10)) } });
+            var s = settings.Clone();
+            s.GrabTextKeepLineBreaks = true;
+            var w = new GrabTextWindow(result, s, null, new System.Drawing.Rectangle(100, 100, 200, 80), true) { ShowActivated = false };
+            w.Left = -20000; w.Show(); w.Left = -20000; Pump();
+            Check(w.CurrentText == "line one\r\nline two", "grab text window shows one line per line");
+            w.KeepLineBreaks = false; Pump();
+            Check(w.CurrentText == "line one line two" && !s.GrabTextKeepLineBreaks, "turning line breaks off joins the lines and is remembered");
+            var shot = Render(w);
+            Check(shot.PixelWidth >= 300, "grab text window renders");
+            Save(shot, Path.Combine(ImagesDir(), "grab-text.png"));
+            w.Close();
+        }
+
+        private static void TestLibraryWindow(AppSettings settings, LibraryIndex index, string root, string work)
+        {
+            var s = settings.Clone();
+            s.LibraryReadText = false;
+            var thumbs = new ThumbnailCache(Path.Combine(work, "window-thumbs"));
+            foreach (var theme in new[] { ThemeManager.Dark, ThemeManager.Light })
+            {
+                ThemeManager.Apply(theme);
+                var w = new LibraryWindow(s, null, index, thumbs, () => root, false)
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Width = 1200, Height = 760, ShowActivated = false,
+                };
+                w.Show(); w.Left = -20000;
+                Wait(w.Ready);
+                Pump();
+                Check(LibraryWindow.Instance == w && w.Results.Count == index.Count && index.Count == 6, theme + " library window opens and lists every capture (" + w.Results.Count + ")");
+                Check(w.Columns >= 3 && w.RowCount == (w.Results.Count + w.Columns - 1) / w.Columns, theme + " grid lays out " + w.Columns + " per row in " + w.RowCount + " rows");
+                w.SetSearch("edge");
+                Check(w.Results.Count == 2, theme + " search narrows the grid");
+                w.SetSearch("");
+                w.Select(w.Results[0], false, false);
+                w.Select(w.Results[2], false, true);
+                Check(w.Selection.Count == 3, theme + " Shift-click selects a range");
+                w.Select(w.Results[0], false, false);
+                var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < 3000) { Pump(); Thread.Sleep(15); }
+                var shot = Render(w);
+                Check(shot.PixelWidth >= 1000, theme + " library window renders");
+                if (theme == ThemeManager.Dark) Save(shot, Path.Combine(ImagesDir(), "library.png"));
+                w.Close(); Pump();
+                Check(LibraryWindow.Instance == null, theme + " library window closes");
+            }
+            ThemeManager.Apply(ThemeManager.Dark);
+
+            var app = (NoCapApp)Application.Current;
+            var sw2 = new SettingsWindow(app) { Width = 960, Height = 700, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, ShowActivated = false };
+            sw2.Show();
+            sw2.Navigate("library");
+            Pump();
+            Check(Render(sw2).PixelWidth > 400, "settings page 'library' renders");
+            sw2.Close();
+        }
+
+        // ---------------- text recognition ----------------
+
+        private static void TestOcr()
+        {
+            if (!TextRecognizer.IsAvailable) { Skip("text recognition: " + TextRecognizer.UnavailableReason); return; }
+            Line("  info OCR languages: " + string.Join(", ", TextRecognizer.Languages().Select(kv => kv.Key)));
+            var image = RenderText("NoCap 192.0.2.10 test@example.com", 1000, 120, 36);
+            Save(image, Path.Combine(WorkDir("library"), "ocr-sample.png"));
+            var task = TextRecognizer.RecognizeAsync(image);
+            Wait(task, 30000);
+            var result = task.Result;
+            var words = result.Words.Select(x => x.Text).ToList();
+            Line("  info recognised: " + string.Join(" | ", words));
+            string joined = string.Concat(result.ToText(false).Where(ch => !char.IsWhiteSpace(ch)));
+            var ip = result.Words.FirstOrDefault(x => x.Text.Contains("192.0.2.10")) ?? result.Words.FirstOrDefault(x => x.Text.Contains("192"));
+            var mail = result.Words.FirstOrDefault(x => x.Text.IndexOf("test@example.com", StringComparison.OrdinalIgnoreCase) >= 0) ?? result.Words.FirstOrDefault(x => x.Text.Contains("@"));
+            Check(words.Any(x => x.Equals("NoCap", StringComparison.OrdinalIgnoreCase)) && joined.Contains("192.0.2.10") && joined.IndexOf("test@example.com", StringComparison.OrdinalIgnoreCase) >= 0 && ip != null && mail != null,
+                "OCR reads NoCap, the IP address and the email");
+            Check(result.Words.All(x => x.Bounds.Left >= -1 && x.Bounds.Top >= -1 && x.Bounds.Right <= image.PixelWidth + 1 && x.Bounds.Bottom <= image.PixelHeight + 1) && ip != null && ip.Bounds.Left > 100 && ip.Bounds.Height > 15 && ip.Bounds.Height < 80,
+                "word rectangles are in the image's pixels (scale undone)");
+
+            var redact = EditorExtensions.SmartRedact(image);
+            Wait(redact, 30000);
+            var rects = redact.Result;
+            bool Covers(OcrWord w) => w != null && rects.Any(r => r.Contains(new Point(w.Bounds.Left + w.Bounds.Width / 2, w.Bounds.Top + w.Bounds.Height / 2)));
+            var nocap = result.Words.FirstOrDefault(x => x.Text.Equals("NoCap", StringComparison.OrdinalIgnoreCase));
+            Check(Covers(ip) && Covers(mail) && !Covers(nocap), "Smart redact covers the IP and the email but not the word NoCap (" + rects.Count + " boxes)");
+
+            var grab = EditorExtensions.GrabText(image);
+            Wait(grab, 30000);
+            Check(grab.Result.Contains("192.0.2.10"), "editor Grab text returns the text");
+        }
+
+        private static BitmapSource RenderText(string text, int width, int height, double size)
+        {
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, width, height));
+                var ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), size, Brushes.Black, 1.0);
+                dc.DrawText(ft, new Point(24, (height - ft.Height) / 2));
+            }
+            var rtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(dv);
+            rtb.Freeze();
+            return rtb;
+        }
+    }
+}

@@ -28,6 +28,9 @@ namespace NoCap
 
         public CapturePipeline(NoCapApp app) { _app = app; }
 
+        /// <summary>Called after a capture is auto-saved (file path, what it came from). The library indexes it.</summary>
+        public static Action<string, CaptureInfo> Captured { get; set; }
+
         public async void Run(CaptureAction action, int delaySeconds = 0, CapturePreset preset = null)
         {
             if (_busy) return;          // a second hotkey press while the picker is open does nothing
@@ -123,6 +126,11 @@ namespace NoCap
                     r.SavedPath = null;
                     _app.Tray?.Balloon("Couldn't save the capture", "Check the capture folder in Settings. The image is still in the editor and clipboard.", true);
                 }
+            }
+            if (r.SavedPath != null)
+            {
+                try { Captured?.Invoke(r.SavedPath, new CaptureInfo { Bounds = r.Region, WindowTitle = r.Title ?? "" }); }
+                catch (Exception ex) { Log.Warn("Capture hook failed: " + ex.Message); }
             }
             if (s.CopyToClipboard) r.Copied = ClipboardHelper.TrySetImage(r.Image);
             _app.SaveSettingsSoon();
