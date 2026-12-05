@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Windows.Automation;
 using NoCap.Capture;
 
 namespace NoCap
@@ -13,6 +14,8 @@ namespace NoCap
     // v0.1.8: window vs content checked against a real Microsoft Edge window with two tabs, through the real picker.
     internal static partial class SelfTest
     {
+
+        private static IntPtr Pages0(IntPtr win) { var p = ChromiumAccess.Pages(win); return p.Count > 0 ? p[0] : IntPtr.Zero; }
 
         private static void TestRealEdge()
         {
@@ -62,6 +65,20 @@ namespace NoCap
                 var content = ContentAreas.Find(win, bounds);
                 Line("  info content area found from child windows: " + content);
                 Check(!content.IsEmpty && content.Top > bounds.Top + 40 && content.Height > bounds.Height / 2, "Edge's page is found below its tabs and address bar (" + content + ")");
+
+                // what UI Automation reports before any pick, while NoCap listens and has asked the page for its parts
+                {
+                    AutomationFocusChangedEventHandler listen = (o, e) => { };
+                    System.Windows.Automation.Automation.AddAutomationFocusChangedEventHandler(listen);
+                    ChromiumAccess.Wake(win);
+                    var probeAt = new Point(bounds.Left + bounds.Width / 2, bounds.Top + (int)(bounds.Height * 0.7));
+                    for (int t = 0; t < 3; t++)
+                    {
+                        Thread.Sleep(1000); Pump();
+                        Line("  info after " + (t + 1) + " s: UI Automation " + string.Join(" > ", ElementProbe.Chain(win, probeAt, 2000).Select(e => e.Label + " " + e.Bounds)) + "; page hit test " + ChromiumAccess.HitChain(Pages0(win), probeAt).Count + " parts");
+                    }
+                    System.Windows.Automation.Automation.RemoveAutomationFocusChangedEventHandler(listen);
+                }
 
                 var vs = ScreenCapture.VirtualScreen;
                 var inPage = new Point(bounds.Left + bounds.Width / 2, bounds.Top + (int)(bounds.Height * 0.7));
