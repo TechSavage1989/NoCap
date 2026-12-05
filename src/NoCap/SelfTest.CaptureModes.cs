@@ -357,15 +357,15 @@ namespace NoCap
                 var scrollTask = Task.Run(() =>
                 {
                     var c = ElementProbe.Chain(hwnd, sp, 8000);
-                    var pattern = ElementProbe.FindScrollable(c, false, out _);
-                    if (pattern == null) return -1.0;
+                    var pattern = ElementProbe.FindScrollable(c, false, out var owner);
+                    if (pattern == null) return "";
                     pattern.ScrollVertical(ScrollAmount.LargeIncrement);
-                    return pattern.Current.VerticalScrollPercent;
+                    return owner.Label;
                 });
                 Wait(scrollTask, 30000);
-                Check(scrollTask.Result > 0, "scrolling: finds the scrollable element and scrolls it (" + scrollTask.Result.ToString("0.0") + "%)");
-                Pump();
-                Check(scroller.VerticalOffset > 0, "scrolling: the window really moved (" + scroller.VerticalOffset + ")");
+                Check(scrollTask.Result.Length > 0, "scrolling: finds the scrollable element under the point (" + scrollTask.Result + ")");
+                for (int i = 0; i < 20 && scroller.VerticalOffset <= 0; i++) { Pump(); scroller.UpdateLayout(); System.Threading.Thread.Sleep(10); }
+                Check(scroller.VerticalOffset > 0, "scrolling: its scroll pattern really moves it (" + scroller.VerticalOffset + ")");
             }
             finally { w.Close(); }
         }

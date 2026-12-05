@@ -385,9 +385,25 @@ namespace NoCap
                 var screenPoint = ToScreen(p);
                 // keep the chain (and an element walked to) while the pointer stays inside the same innermost element
                 var inner = _chain.Count > 0 ? _chain[_chain.Count - 1] : null;
-                bool sameSpot = !force && inner != null && inner.Bounds.Contains(screenPoint) && TopAt(screenPoint) == _chain[0];
-                if (!sameSpot) RebuildChain(screenPoint);
-                else if (_probe != null && !_windowMode) { _chainPoint = screenPoint; _probe.Request(_chain[0].Handle, screenPoint); }
+                var top = TopAt(screenPoint);
+                bool sameWindow = !force && inner != null && top == _chain[0];
+                if (!sameWindow) RebuildChain(screenPoint);
+                else if (!_windowMode)
+                {
+                    if (!inner.Bounds.Contains(screenPoint))
+                    {
+                        if (_probe == null) RebuildChain(screenPoint);
+                        else
+                        {
+                            // left an element but not the window: keep the ancestors that still hold the pointer until the lookup answers
+                            int keep = _chain.FindLastIndex(c => c.Bounds.Contains(screenPoint));
+                            _chain = _chain.Take(Math.Max(1, keep + 1)).ToList();
+                            _chainIndex = _chain.Count - 1;
+                            _walked = false;
+                        }
+                    }
+                    if (_probe != null) { _chainPoint = screenPoint; _probe.Request(_chain[0].Handle, screenPoint); }
+                }
             }
             RefreshOverlay();
             // Crosshair lines span the whole overlay: repaint their old and new strips.

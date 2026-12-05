@@ -144,6 +144,8 @@ namespace NoCap.Capture
                 }
                 using (var bmp = System.Windows.Forms.Clipboard.GetImage() as Bitmap)
                     if (bmp != null) return ImageFiles.ToBitmapSource(bmp);
+                var wpf = System.Windows.Clipboard.ContainsImage() ? System.Windows.Clipboard.GetImage() : null;
+                if (wpf != null) return CaptureGeometry.Normalize(wpf);
             }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException || ex is NotSupportedException || ex is IOException || ex is ArgumentException || ex is FileFormatException)
             {
