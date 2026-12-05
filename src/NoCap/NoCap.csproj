@@ -10,7 +10,7 @@
     <RootNamespace>NoCap</RootNamespace>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
-    <Version>0.1.7</Version>
+    <Version>0.1.8</Version>
     <Product>NoCap</Product>
     <AssemblyTitle>NoCap</AssemblyTitle>
     <Description>Free Windows screen capture and annotation tool</Description>
@@ -36,6 +36,7 @@
     <Reference Include="System.Runtime.Serialization" />
     <Reference Include="System.Security" />
     <!-- capture modes: UI Automation client (part of .NET Framework, nothing to ship) -->
+    <Reference Include="Accessibility" />
     <Reference Include="UIAutomationClient" />
     <Reference Include="UIAutomationTypes" />
     <!-- printing (Output area): PrintTicket and PrintQueue -->

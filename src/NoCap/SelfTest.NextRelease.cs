@@ -222,9 +222,8 @@ namespace NoCap
             try
             {
                 var work = SystemParameters.WorkArea;
-                double wantW = Math.Min(work.Width - 48, 1000), wantH = Math.Min(work.Height - 48, 660);
-                Check(editor.Width >= Math.Max(editor.MinWidth, wantW) - 1 && editor.Height >= Math.Max(editor.MinHeight, wantH) - 1,
-                    "a small capture still opens a roomy editor (" + Math.Round(editor.Width) + " x " + Math.Round(editor.Height) + ")");
+                Check(Math.Abs(editor.Width - editor.MinWidth) < 1 && Math.Abs(editor.Height - editor.MinHeight) < 1,
+                    "a small capture opens the editor at its minimum size, not a wide empty window (" + Math.Round(editor.Width) + " x " + Math.Round(editor.Height) + ")");
                 Check(editor.MinWidth >= 560 && editor.MinHeight >= 460, "the editor can't be shrunk past its minimum size");
                 editor.Show();
                 editor.Width = editor.MinWidth;

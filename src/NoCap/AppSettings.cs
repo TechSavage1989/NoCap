@@ -104,6 +104,7 @@ namespace NoCap
         [DataMember(Order = 115)] public string ScrollDirection { get; set; }       // "Down", "Right" or "Both"; null = from ScrollHorizontal
         [DataMember(Order = 116)] public bool DimOutsideCaptureArea { get; set; }   // scrolling, video and GIF: dim the rest of the screen
         [DataMember(Order = 117)] public bool PickSmallestPart { get; set; }        // picker: highlight the control under the pointer instead of the window's content
+        [DataMember(Order = 118)] public bool HoldTipShown { get; set; }            // "holding PrtScn can't work on this keyboard" was shown once
         // ---- end capture modes ----
         // editor (150-199)
         [DataMember(Order = 150)] public bool EditorOpenInTabs { get; set; }

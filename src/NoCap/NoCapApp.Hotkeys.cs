@@ -22,7 +22,16 @@ namespace NoCap
                 && HotkeyGesture.TryParse(Settings.GetHotkey(a), out var g) && !g.IsEmpty)
             {
                 if (_hold != null && _hold.Running) return; // the key is still being watched from the first press
-                _hold = new HoldWatcher(Settings.HoldMs, () => HoldWatcher.KeyDown(g.Key) || (RemoteKeys?.IsHeld(g.Key) ?? false)); // a key taken from a remote window isn't seen as down
+                if (HoldKeys != null && HoldKeys.Hooked && !HoldKeys.IsDown((int)g.Key) && HeldBeforeRelease(HoldKeys.LastPressMs, HoldKeys.SinceReleaseMs, Settings.HoldMs))
+                {
+                    // Windows sent the shortcut only when the key was let go, after a long press: that was a hold
+                    Log.Info("Region shortcut held (reported on release, " + HoldKeys.LastPressMs + " ms): " + target);
+                    Capture(target);
+                    return;
+                }
+                // GetAsyncKeyState may miss a held PrtScn, so the hook's view of the key decides; a key taken from a remote window counts too
+                _hold = new HoldWatcher(Settings.HoldMs, () => (HoldKeys?.IsDown((int)g.Key) ?? false) || HoldWatcher.KeyDown(g.Key) || (RemoteKeys?.IsHeld(g.Key) ?? false));
+                NoteReleaseOnlyKey(g);
                 _hold.Start(outcome =>
                 {
                     if (outcome == HoldWatcher.Outcome.Hold) Log.Info("Region shortcut held: " + target);
@@ -31,6 +40,46 @@ namespace NoCap
                 return;
             }
             Capture(a);
+        }
+
+        /// <summary>A shortcut that arrives just after the key was let go from a press at least as long as a hold.</summary>
+        internal static bool HeldBeforeRelease(int lastPressMs, int sinceReleaseMs, int holdMs) =>
+            lastPressMs >= Math.Max(150, Math.Min(3000, holdMs)) && sinceReleaseMs >= 0 && sinceReleaseMs < 1000;
+
+        internal KeyHoldHook HoldKeys { get; private set; }
+        private int _releaseOnlyPresses;
+
+        /// <summary>Starts watching the region shortcut's key for hold to capture.</summary>
+        private void StartHoldKeys()
+        {
+            HoldKeys = new KeyHoldHook();
+            HoldKeys.Start();
+            UpdateHoldKey();
+        }
+
+        /// <summary>The key the hold hook watches follows the region shortcut.</summary>
+        internal void UpdateHoldKey()
+        {
+            if (HoldKeys == null) return;
+            HoldKeys.Key = HotkeyGesture.TryParse(Settings.GetHotkey(CaptureAction.Region), out var g) && !g.IsEmpty ? (int)g.Key : 0;
+        }
+
+        /// <summary>
+        /// Some keyboards (many laptops) send PrtScn's press and release together when the key is let go, so a hold can't be seen.
+        /// After a few such presses NoCap says once which shortcut to use instead.
+        /// </summary>
+        private void NoteReleaseOnlyKey(HotkeyGesture g)
+        {
+            if (HoldKeys == null || !HoldKeys.Hooked || Settings.HoldTipShown) return;
+            bool releaseOnly = !HoldKeys.IsDown((int)g.Key) && HoldKeys.LastPressMs >= 0 && HoldKeys.LastPressMs < 25 && HoldKeys.SinceReleaseMs < 500;
+            if (!releaseOnly) { _releaseOnlyPresses = 0; return; }
+            if (++_releaseOnlyPresses < 3) return;
+            Settings.HoldTipShown = true;
+            SaveSettingsSoon();
+            string scroll = HotkeyGesture.TryParse(Settings.GetHotkey(CaptureAction.Scrolling), out var sg) && !sg.IsEmpty ? sg.DisplayText : null;
+            Log.Info("The region key arrives only when it's let go, so holding it can't be told from a tap");
+            Tray?.Balloon("Holding " + g.DisplayText + " can't work on this keyboard",
+                "It only tells Windows about the key when you let go. " + (scroll != null ? "Press " + scroll + " for a scrolling capture instead." : "Set a scrolling capture shortcut in Settings > Hotkeys."), false);
         }
 
         /// <summary>

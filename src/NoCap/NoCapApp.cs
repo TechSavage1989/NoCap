@@ -91,6 +91,7 @@ namespace NoCap
             _hotkeys.Pressed += OnHotkey;
             RetryHotkeysAfterStartup(RegisterHotkeys(showProblems: true));
             StartRemoteKeys();
+            StartHoldKeys();
             StartupRegistration.Sync(Settings.StartWithWindows);
             NoCap.Editor.ExplorerVerb.RefreshIcon(AppPaths.ExecutablePath); // an entry from an earlier NoCap gets the editor icon
 
@@ -144,6 +145,7 @@ namespace NoCap
         public Dictionary<CaptureAction, string> RegisterHotkeys(bool showProblems)
         {
             var failures = _hotkeys.RegisterAll(Settings);
+            UpdateHoldKey();
             var presetProblems = PresetHotkeyProblems(); // capture modes
             if (showProblems && (failures.Count > 0 || presetProblems.Count > 0))
             {
@@ -153,7 +155,7 @@ namespace NoCap
             return failures;
         }
 
-        public System.Collections.Generic.Dictionary<CaptureAction, string> TryRegisterHotkeys() => _hotkeys.RegisterAll(Settings);
+        public System.Collections.Generic.Dictionary<CaptureAction, string> TryRegisterHotkeys() { var r = _hotkeys.RegisterAll(Settings); UpdateHoldKey(); return r; }
         public bool IsHotkeyAvailable(HotkeyGesture g) => _hotkeys.IsAvailable(g);
         public void SuspendHotkeys() => _hotkeys.UnregisterAll();
 
@@ -273,7 +275,7 @@ namespace NoCap
 
         protected override void OnExit(ExitEventArgs e)
         {
-            try { RemoteKeys?.Dispose(); _hotkeys?.Dispose(); Tray?.Dispose(); Updates?.Dispose(); } catch { }
+            try { HoldKeys?.Dispose(); RemoteKeys?.Dispose(); _hotkeys?.Dispose(); Tray?.Dispose(); Updates?.Dispose(); } catch { }
             base.OnExit(e);
         }
     }

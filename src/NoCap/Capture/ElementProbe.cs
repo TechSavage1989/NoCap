@@ -153,18 +153,32 @@ namespace NoCap.Capture
             public AutomationElement Element;      // worker thread only
             public bool ChildrenCached;            // worker thread only
             public List<Node> Children;            // null until loaded
+            public long EmptySince = -1, LastTry;  // worker thread only: when the children first came back empty, and the last try
         }
+
+        /// <summary>
+        /// How long an empty element is asked again for its children. Chromium (Edge, Chrome, Electron apps) builds its
+        /// page's accessibility tree only after the first UI Automation client asks, so the first answer is an empty page.
+        /// </summary>
+        internal const int EmptyRetryMs = 4000, EmptyRetryEveryMs = 250;
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+
+        /// <summary>Set by the last Walk when it stopped at an element that may still fill in: worth walking again shortly.</summary>
+        public bool WalkAgain { get; private set; }
 
         private readonly object _gate = new object();
         private readonly Dictionary<IntPtr, Node> _roots = new Dictionary<IntPtr, Node>();
         private CacheRequest _request;
 
         public int LoadedNodes { get; private set; }
+        /// <summary>Chromium windows asked to turn on their page tree during this pick.</summary>
+        public int WokeChromium { get; private set; }
 
         /// <summary>The chain from the window down to the deepest element under the point, loading what's missing. Worker thread.</summary>
         public List<ElementHit> Walk(IntPtr window, Point p, int timeBudgetMs = 800)
         {
             var hits = new List<ElementHit>();
+            WalkAgain = false;
             if (window == IntPtr.Zero) return hits;
             var sw = Stopwatch.StartNew();
             try
@@ -180,6 +194,7 @@ namespace NoCap.Capture
                 lock (_gate) _roots.TryGetValue(window, out node);
                 if (node == null)
                 {
+                    if (ChromiumAccess.Wake(window) > 0) WokeChromium++;
                     using (_request.Activate())
                     {
                         node = Make(AutomationElement.FromHandle(window).GetUpdatedCache(_request));
@@ -192,10 +207,21 @@ namespace NoCap.Capture
                 {
                     List<Node> kids;
                     lock (_gate) kids = node.Children;
+                    long now = _clock.ElapsedMilliseconds;
+                    if (kids != null && kids.Count == 0 && !node.Leafish && node.EmptySince >= 0 && now - node.EmptySince < EmptyRetryMs)
+                    {
+                        if (now - node.LastTry < EmptyRetryEveryMs) { WalkAgain = true; break; }
+                        node.ChildrenCached = false;   // ask again: the app may have filled it in by now
+                        kids = null;
+                    }
                     if (kids == null)
                     {
+                        node.LastTry = now;
                         kids = Load(node);
+                        if (kids.Count == 0) { if (node.EmptySince < 0) node.EmptySince = now; }
+                        else if (node.EmptySince >= 0) Log.Info("Element lookup: " + (node.Kind.Length > 0 ? node.Kind : "element") + " filled in after " + (now - node.EmptySince) + " ms (" + kids.Count + " parts)");
                         lock (_gate) { node.Children = kids; LoadedNodes += kids.Count; }
+                        if (kids.Count == 0 && !node.Leafish && now - node.EmptySince < EmptyRetryMs) WalkAgain = true;
                     }
                     var best = Best(node, kids, p);
                     if (best == null) break;
@@ -205,7 +231,37 @@ namespace NoCap.Capture
             }
             catch (ElementNotAvailableException) { }
             catch (Exception ex) { Log.Warn("Element lookup stopped: " + ex.GetType().Name + ": " + ex.Message); }
+            AddPageParts(window, p, hits, Math.Max(200, timeBudgetMs - (int)sw.ElapsedMilliseconds));
             return hits;
+        }
+
+        /// <summary>
+        /// Chromium pages whose UI Automation tree is still empty: find the parts under the point by hit testing the
+        /// page itself, and add those deeper than what UI Automation gave.
+        /// </summary>
+        private static void AddPageParts(IntPtr window, Point p, List<ElementHit> hits, int budgetMs)
+        {
+            if (hits.Count == 0 || !ChromiumAccess.IsChromium(window)) return;
+            foreach (var page in ChromiumAccess.Pages(window))
+            {
+                if (!Native.GetWindowRect(page, out var wr)) continue;
+                var pr = wr.ToRectangle();
+                if (!pr.Contains(p)) continue;
+                var last = hits[hits.Count - 1].Bounds;
+                long lastArea = (long)last.Width * last.Height;
+                foreach (var h in ChromiumAccess.HitChain(page, p, budgetMs))
+                {
+                    var r = Rectangle.Intersect(h.Bounds, pr);
+                    if (r.Width < 4 || r.Height < 4 || !r.Contains(p)) continue;
+                    long area = (long)r.Width * r.Height;
+                    if (area > lastArea) continue;
+                    if (r == last) continue;
+                    h.Bounds = r;
+                    hits.Add(h);
+                    last = r; lastArea = area;
+                }
+                break;
+            }
         }
 
         /// <summary>The same walk over what is already loaded, without touching UI Automation. Any thread; instant.</summary>
@@ -338,6 +394,10 @@ namespace NoCap.Capture
                 catch (Exception ex) { Log.Warn("Element lookup failed: " + ex.Message); chain = new List<ElementHit>(); }
                 lock (_gate) { if (_stopped) return; }
                 try { _done(w, p, chain); } catch (Exception ex) { Log.Warn("Element lookup result dropped: " + ex.Message); }
+                // a page that's still being built (Chromium): look again in a moment even if the pointer stays put
+                if (Tree.WalkAgain && !_wake.WaitOne(ElementTree.EmptyRetryEveryMs))
+                    lock (_gate) { if (!_pending && !_stopped) { _window = w; _point = p; _pending = true; _wake.Set(); } }
+                else if (Tree.WalkAgain) _wake.Set();   // woken by a newer request: handle it next
             }
         }
 

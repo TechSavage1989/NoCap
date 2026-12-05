@@ -19,6 +19,7 @@ namespace NoCap
         public bool IsScreen;  // a whole monitor (the outermost level of the picker's chain)
         public bool IsDesktop; // the desktop window: the picker offers the monitor instead
         public bool IsOwn;     // one of NoCap's own windows (its parts come from WPF, not UI Automation)
+        public bool IsPopup;   // an open menu, drop-down list or tooltip (read before the picker covers the screen)
     }
 
     /// <summary>GDI screen capture. Works from Windows 7 onwards on every monitor.</summary>
@@ -134,6 +135,7 @@ namespace NoCap
             var result = new List<SnapTarget>();
             uint ownPid = (uint)Process.GetCurrentProcess().Id;
             var screen = VirtualScreen;
+            var popupBudget = Stopwatch.StartNew();
             Native.EnumWindows((h, l) =>
             {
                 if (!Native.IsWindowVisible(h) || Native.IsIconic(h) || Native.IsCloaked(h)) return true;
@@ -142,6 +144,18 @@ namespace NoCap
                 var r = Rectangle.Intersect(Native.VisibleBounds(h), screen);
                 if (r.Width < 8 || r.Height < 8) return true;
                 string title = Native.WindowText(h);
+                if (pid == ownPid && Control.FromHandle(h) is ToolStripDropDown dd && dd.Visible)
+                {
+                    result.AddRange(NoCap.Capture.PopupTargets.OwnMenu(dd, h, r)); // NoCap's own tray menu
+                    return true;
+                }
+                if (pid == ownPid && Native.ClassName(h) == "#32768")
+                {
+                    // a Windows menu NoCap itself opened (a window's system menu, or a menu in the self-test)
+                    string ownKind = NoCap.Capture.PopupTargets.Kind("#32768", NoCap.Capture.PopupTargets.Style(h), ex, r, Screen.FromRectangle(r).Bounds);
+                    if (ownKind != null) result.AddRange(NoCap.Capture.PopupTargets.Read(h, "#32768", title, r, ownKind));
+                    return true;
+                }
                 if (pid == ownPid)
                 {
                     if (!IsCapturableOwnWindow(h, title)) return true;
@@ -154,7 +168,18 @@ namespace NoCap
                 }
                 string cls = Native.ClassName(h);
                 if (cls == "Progman" || cls == "WorkerW") { result.Add(new SnapTarget { Handle = h, Bounds = r, Title = "Desktop", IsTopLevel = true, IsDesktop = true }); return true; }
-                if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && string.IsNullOrEmpty(title) && cls != "Shell_TrayWnd") return true;
+                bool untitledTool = (ex & Native.WS_EX_TOOLWINDOW) != 0 && string.IsNullOrEmpty(title) && cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd";
+                if (untitledTool || cls == "#32768" || cls == "tooltips_class32" || cls == "ComboLBox")
+                {
+                    // open menus, submenus, drop-down lists and tooltips: offered with their items
+                    string kind = NoCap.Capture.PopupTargets.Kind(cls, NoCap.Capture.PopupTargets.Style(h), ex, r, Screen.FromRectangle(r).Bounds);
+                    if (kind != null && !NoCap.Capture.PopupTargets.IsInvisibleLayered(h, ex))
+                    {
+                        result.AddRange(NoCap.Capture.PopupTargets.Read(h, cls, title, r, kind, popupBudget.ElapsedMilliseconds < 700));
+                        return true;
+                    }
+                }
+                if (untitledTool) return true;
                 var top = new SnapTarget { Handle = h, Bounds = r, Title = title, IsTopLevel = true };
                 var children = new List<SnapTarget>();
                 Native.EnumChildWindows(h, (c, _) =>
