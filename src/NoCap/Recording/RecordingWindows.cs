@@ -58,8 +58,9 @@ namespace NoCap.Recording
     /// </summary>
     internal sealed class RecordingBorder : Form
     {
-        private const int Thickness = 3;
+        public const int Thickness = 4;
         private bool _paused;
+        public Rectangle Area { get; }
 
         public bool Excluded { get; private set; }
 
@@ -72,6 +73,7 @@ namespace NoCap.Recording
             TopMost = true;
             BackColor = Color.FromArgb(255, 0, 255);
             TransparencyKey = BackColor;
+            Area = area;
             Bounds = Rectangle.Inflate(area, Thickness, Thickness);
             Text = "NoCap recording area";
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
@@ -114,12 +116,20 @@ namespace NoCap.Recording
         {
             var g = e.Graphics;
             g.Clear(BackColor);
-            var r = new Rectangle(1, 1, Width - 3, Height - 3);
-            using (var under = new Pen(Color.White, 2))
-            using (var dash = new Pen(_paused ? Color.FromArgb(0xF0, 0xB5, 0x4A) : Color.FromArgb(0xE5, 0x39, 0x35), 2) { DashStyle = DashStyle.Dash })
+            // a solid band of the accent colour with a thin white edge on each side, readable on light and dark screens
+            var accent = _paused ? Color.FromArgb(0xF0, 0xB5, 0x4A) : Color.FromArgb(0xE5, 0x39, 0x35);
+            using (var white = new SolidBrush(Color.White))
+            using (var band = new SolidBrush(accent))
             {
-                g.DrawRectangle(under, r);
-                g.DrawRectangle(dash, r);
+                g.FillRectangle(white, 0, 0, Width, Thickness);
+                g.FillRectangle(white, 0, Height - Thickness, Width, Thickness);
+                g.FillRectangle(white, 0, 0, Thickness, Height);
+                g.FillRectangle(white, Width - Thickness, 0, Thickness, Height);
+                int t = Thickness - 2;
+                g.FillRectangle(band, 1, 1, Width - 2, t);
+                g.FillRectangle(band, 1, Height - 1 - t, Width - 2, t);
+                g.FillRectangle(band, 1, 1, t, Height - 2);
+                g.FillRectangle(band, Width - 1 - t, 1, t, Height - 2);
             }
         }
     }

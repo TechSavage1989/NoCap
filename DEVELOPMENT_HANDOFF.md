@@ -1,7 +1,8 @@
 # Development handoff
 
 ## Current state
-- Latest release: **v0.1.2** (Dec 5 2026): own-window picking, GIF loop and quality presets, copy after every change, resizable editor sidebar and recent strip. v0.1.1 was from PR #4 (Send to apps and icons, smooth capture overlay, window/part picking, hold-to-scroll, tool presets, effect outlines, editor fit on resize, startup hotkey retry and fix notice). v0.1.0 was from main at 98061b0. Next code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
+- Next release: **v0.1.4** (0.1.3 is held by PR #6, the TechSavageWorks move bridge). See `docs/releases/v0.1.4.md`.
+- Latest release: **v0.1.2** (Dec 5 2026, built and signed on the SERVER2025 runner): own-window picking, GIF loop and quality presets, copy after every change, resizable editor sidebar and recent strip. v0.1.1 was from PR #4 (Send to apps and icons, smooth capture overlay, window/part picking, hold-to-scroll, tool presets, effect outlines, editor fit on resize, startup hotkey retry and fix notice). v0.1.0 was from main at 98061b0. Next code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
 - Release assets: `NoCap.exe` (portable), `NoCap-Setup.exe` (per-user installer), `SHA256SUMS`; both programs signed by Azure Artifact Signing (CN=James Paull).
 - Repository: https://github.com/TechSavage1989/NoCap (public). Update feed: this repo's GitHub Releases.
 - Spec and feature matrix: the "Screenshot app spec and build plan" Claude Doc in the owner's no-cap channel.
@@ -12,8 +13,8 @@ Everything planned for phase 1 (the owner moved all of phase 2 in on Dec 5 2026)
 | Area | Folder | Settings `Order` | What it does |
 | --- | --- | --- | --- |
 | Core | root, `Capture/`, `Editor/`, `Updates/`, `Themes/`, `Ui/` | 1–99 | Tray app, single instance, hotkeys, region/last/window/full screen, editor basics, auto-save and copy, updater |
-| Capture modes | `Capture/` | 100–149 (100–111 used) | Fixed, delayed, multi-region, scrolling capture, window child elements, open file or clipboard, presets, capture info |
-| Editor tools | `Editor/` | 150–199 (150–170 used) | Pen, callouts, blur, spotlight, magnifier, stamps, cut out, border/shadow/torn edge, rotate/resize/auto-crop, colour picker, per-tool presets (`ToolPresets.cs`, `EditorWindow.Presets.cs`), effect outlines, quick styles for mixed selections, smart redact button, tabs, `.nocap` projects |
+| Capture modes | `Capture/` | 100–149 (100–116 used) | Fixed, delayed, multi-region, scrolling capture, window child elements, open file or clipboard, presets, capture info |
+| Editor tools | `Editor/` | 150–199 (150–171 used) | Pen, callouts, blur, spotlight, magnifier, stamps, cut out, border/shadow/torn edge, rotate/resize/auto-crop, colour picker, per-tool presets (`ToolPresets.cs`, `EditorWindow.Presets.cs`), effect outlines, quick styles for mixed selections, smart redact button, tabs, `.nocap` projects |
 | Outputs | `Output/` | 200–249 | TIFF, GIF, WebP (lossless), PDF; Send to print, Outlook (MAPI), Word, PowerPoint, OneNote, Open with, copy as file |
 | Library and text | `Library/`, `Text/` | 250–299 | Library window with search, tags and filters; grab text and smart redact via Windows OCR (Windows 10+, hidden on Windows 7) |
 | Recording | `Recording/` | 300–349 (300–312 used) | MP4 (Media Foundation, WASAPI mic and system audio) and GIF recording, review and trim window, save a frame |
@@ -57,7 +58,16 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 - Cut out seams: `SeamOptions` in `Editor/ImageOps.cs` (shape, depth, size, optional line with colour and width), settings 165–170; no line is the default. The magnifier drag preview runs `PlaceMagnifier` on a copy (`DraftPreview`), so release changes nothing.
 - Resizable panes: `EditorWindow.Layout.cs` (sidebar 200–520 px, recent strip 44–240 px), saved in settings 163–164.
 
+## v0.1.4 notes
+- Scrolling capture (`Capture/ScrollingCapture.cs`, `ScrollStitcher.cs`): frames are grabbed only once two grabs match (`GrabSettledAsync`). The stitcher matches the moving band only (floating bars like a chat's message box are found and kept once, `OverlayRows`), ignores blank rows as evidence, and with `AppendWithoutOverlap = false` rejects a frame it can't line up; the capture then scrolls back and halves the step. Directions: Down, Right, Both (columns: `JoinColumns`, lined up by a horizontal stitch of each column's top view) in setting 115; `CaptureAction.ScrollingManual` lets the user scroll (Enter or Esc finishes).
+- Capture outline: `Capture/AreaMarker.cs` (the recording border plus optional dim panels, all click-through and excluded from capture), used by scrolling, video and GIF; dimming is setting 116.
+- Panning: `Editor/EditorWindow.Pan.cs`. Space+drag or middle-drag on the scroller, handled in Preview events so tools never see the press.
+- NoCap Editor: `Editor/EditorWindow.Standalone.cs` (blank picture, drop, paste, Capture menu), `--editor [file]`, tray "Open editor", Start menu "NoCap Editor". "Edit with NoCap" is `HKCU\Software\Classes\SystemFileAssociations\image\shell\NoCap.Edit` (installer, or Settings > Editor via `Editor/ExplorerVerb.cs`).
+- Remote windows: `Capture/RemoteKeyHook.cs` sets a low-level keyboard hook only while a listed remote-access app is in front and takes only NoCap's own shortcuts (press and release); settings 112–113.
+- Naming: `ImageFiles.NameFromPattern` (setting 114, default `{source} {date} {time}`); `CaptureInfo.Host` comes from the remote client's title (`CaptureInfoBuilder.RemoteHost`) and is stored and searched in the library (`LibraryItem` 17).
+
 ## Not yet verified
+- v0.1.4: the remote-window hook inside a real ScreenConnect or RDP session; scrolling capture on real chat pages and in the Both and manual modes (the stitcher and column joining are tested with synthetic pages); Space panning with a real key press (the pan itself is tested); Edit with NoCap from Explorer.
 - v0.1.1 hold-to-scroll with a real PrtScn key (CI can't press keys); the timer logic is tested with a fake key and clock.
 - The Snipping Tool fix button on a real Windows 11 desktop.
 - Running on real Windows 7 SP1 and on Windows 11 hardware (CI runs Windows Server).

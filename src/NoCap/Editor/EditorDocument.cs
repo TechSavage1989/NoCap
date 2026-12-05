@@ -24,6 +24,7 @@ namespace NoCap.Editor
         public string Title;
         public CaptureInfo Info;
         public bool Dirty;
+        public bool Blank;            // the white "New image" the standalone editor starts with
         public double Zoom = -1;      // remembered per tab; -1 = not shown yet
         public bool FitMode = true;   // follows the window size (never above 100%) until the user zooms by hand
 

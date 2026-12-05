@@ -17,7 +17,7 @@ namespace NoCap.Capture
         public const string ImageFilter = "Images|*.png;*.jpg;*.jpeg;*.jpe;*.bmp;*.dib;*.gif;*.tif;*.tiff;*.ico;*.jxr;*.wdp;*.webp;*.heic|All files|*.*";
 
         /// <summary>Actions this area captures itself (the pipeline still delays, delivers and saves them).</summary>
-        public static bool Handles(CaptureAction a) => a == CaptureAction.FixedRegion || a == CaptureAction.MultiRegion || a == CaptureAction.Scrolling;
+        public static bool Handles(CaptureAction a) => a == CaptureAction.FixedRegion || a == CaptureAction.MultiRegion || a == CaptureAction.Scrolling || a == CaptureAction.ScrollingManual;
 
         /// <summary>The action the pipeline's own switch runs for an action of this area (a delayed region is a region).</summary>
         public static CaptureAction PipelineAction(CaptureAction a) => a == CaptureAction.DelayedRegion ? CaptureAction.Region : a;
@@ -42,7 +42,8 @@ namespace NoCap.Capture
                     bool transparent = s.MultiRegionTransparent && ImageFiles.Extension(s.ImageFormat) == "png";
                     return Pick(action, s, p => { p.Mode = PickerMode.Multi; p.MultiTransparent = transparent; });
                 }
-                case CaptureAction.Scrolling: return await ScrollAsync(s);
+                case CaptureAction.Scrolling: return await ScrollAsync(s, false);
+                case CaptureAction.ScrollingManual: return await ScrollAsync(s, true);
                 default: return null;
             }
         }
@@ -72,23 +73,24 @@ namespace NoCap.Capture
             }
         }
 
-        private static async Task<CaptureResult> ScrollAsync(AppSettings s)
+        private static async Task<CaptureResult> ScrollAsync(AppSettings s, bool manual)
         {
             Rectangle area; IntPtr window; string title;
             using (var frozen = ScreenCapture.CaptureVirtualScreen(out var vb, false))
             using (var picker = new RegionSelector(frozen, vb, s.ShowMagnifier))
             {
                 picker.AllowMulti = false;
-                picker.Prompt = "Scrolling capture: click what should scroll, or drag around it · Esc cancels";
+                picker.Prompt = manual ? "Scrolling capture: click what you'll scroll, or drag around it · Esc cancels"
+                    : "Scrolling capture: click what should scroll, or drag around it · Esc cancels";
                 if (picker.ShowDialog() != System.Windows.Forms.DialogResult.OK) return null;
                 area = picker.SelectedRegion; window = picker.SelectedWindow; title = picker.SelectedTitle;
             }
             if (area.Width < 16 || area.Height < 16) return null;
             CaptureNative.FlushComposition();
             await Task.Delay(200); // the picker must be gone from the screen before the first frame
-            var outcome = await ScrollingCapture.RunAsync(area, window, s);
+            var outcome = await ScrollingCapture.RunAsync(area, window, s, manual);
             Sound(s);
-            var info = CaptureInfoBuilder.ForWindow(window, area, CaptureAction.Scrolling.ToString(), title);
+            var info = CaptureInfoBuilder.ForWindow(window, area, (manual ? CaptureAction.ScrollingManual : CaptureAction.Scrolling).ToString(), title);
             return new CaptureResult
             {
                 Image = outcome.Image,

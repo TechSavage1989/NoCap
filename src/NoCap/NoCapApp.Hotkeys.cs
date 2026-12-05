@@ -22,7 +22,7 @@ namespace NoCap
                 && HotkeyGesture.TryParse(Settings.GetHotkey(a), out var g) && !g.IsEmpty)
             {
                 if (_hold != null && _hold.Running) return; // the key is still being watched from the first press
-                _hold = new HoldWatcher(Settings.HoldMs, () => HoldWatcher.KeyDown(g.Key));
+                _hold = new HoldWatcher(Settings.HoldMs, () => HoldWatcher.KeyDown(g.Key) || (RemoteKeys?.IsHeld(g.Key) ?? false)); // a key taken from a remote window isn't seen as down
                 _hold.Start(outcome =>
                 {
                     if (outcome == HoldWatcher.Outcome.Hold) Log.Info("Region shortcut held: " + target);

@@ -122,7 +122,7 @@ namespace NoCap
             {
                 try
                 {
-                    r.SavedPath = ImageFiles.NextCapturePath(s, DateTime.Now);
+                    r.SavedPath = ImageFiles.NextCapturePath(s, DateTime.Now, r.Info);
                     ImageFiles.Write(r.Image, r.SavedPath, s.JpegQuality);
                     Log.Info("Saved capture " + r.Image.PixelWidth + "x" + r.Image.PixelHeight + " to " + r.SavedPath);
                 }
