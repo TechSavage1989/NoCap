@@ -80,6 +80,7 @@ namespace NoCap
 
             bool firstRun = !File.Exists(AppPaths.SettingsFile);
             Settings = AppSettings.Load();
+            NoCap.Ui.AppIcons.SetStyle(Settings.AppIcon);   // before the tray and any window take their icon
             LoadThemeResources(this);
             ThemeManager.Apply(Settings.Theme);
             ThemeManager.WatchSystemTheme();

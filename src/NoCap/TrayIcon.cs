@@ -85,6 +85,7 @@ namespace NoCap
                 Visible = true,
             };
             _icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) app.Capture(CaptureAction.Region); };
+            NoCap.Ui.AppIcons.Changed += OnIconChanged;
             _icon.BalloonTipClicked += (s, e) => app.OpenCaptureFolder();
         }
 
@@ -108,18 +109,26 @@ namespace NoCap
 
         private static Icon LoadIcon()
         {
-            try
-            {
-                var stream = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/NoCap;component/Assets/NoCap.ico"))?.Stream;
-                if (stream != null) using (stream) return new Icon(stream, SystemInformation.SmallIconSize);
-            }
-            catch (Exception ex) { Log.Warn("Tray icon fallback: " + ex.Message); }
-            return Icon.ExtractAssociatedIcon(AppPaths.ExecutablePath) ?? SystemIcons.Application;
+            var size = SystemInformation.SmallIconSize;
+            var chosen = NoCap.Ui.AppIcons.TrayIcon(Math.Max(size.Width, size.Height));
+            if (chosen != null) return chosen;
+            try { return Icon.ExtractAssociatedIcon(AppPaths.ExecutablePath) ?? SystemIcons.Application; }
+            catch { return SystemIcons.Application; }
         }
+
+        private void OnIconChanged()
+        {
+            var old = _icon.Icon;
+            _icon.Icon = LoadIcon();
+            if (old != null && !ReferenceEquals(old, SystemIcons.Application)) old.Dispose();
+        }
+
+        /// <summary>Self-test: the icon the notification area shows now.</summary>
+        internal Icon CurrentIcon => _icon.Icon;
 
         public void Balloon(string title, string text, bool warning) =>
             _icon.ShowBalloonTip(4000, title, text, warning ? ToolTipIcon.Warning : ToolTipIcon.Info);
 
-        public void Dispose() { _icon.Visible = false; _icon.Dispose(); }
+        public void Dispose() { NoCap.Ui.AppIcons.Changed -= OnIconChanged; _icon.Visible = false; _icon.Dispose(); }
     }
 }

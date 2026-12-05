@@ -84,6 +84,7 @@ namespace NoCap
         [DataMember(Order = 19)] public int JpegQuality { get; set; }
         [DataMember(Order = 20)] public bool PlayCaptureSound { get; set; }
         [DataMember(Order = 21)] public bool ShowMagnifier { get; set; }
+        [DataMember(Order = 22)] public string AppIcon { get; set; }       // "A", "B" or "C": the tray and window icon (the EXE keeps A)
 
         // ---- capture modes (100-149) ----
         [DataMember(Order = 100)] public int FixedRegionWidth { get; set; }
@@ -175,6 +176,7 @@ namespace NoCap
         {
             SchemaVersion = CurrentSchema;
             Theme = "Dark";
+            AppIcon = "A";
             MonthlySubfolders = true;
             ImageFormat = "png";
             AutoSave = true;
@@ -301,6 +303,7 @@ namespace NoCap
         private void OnDeserialized(StreamingContext context)
         {
             if (string.IsNullOrWhiteSpace(Theme)) Theme = "Dark";
+            AppIcon = NoCap.Ui.AppIcons.Normalize(AppIcon);
             if (string.IsNullOrWhiteSpace(ImageFormat)) ImageFormat = "png";
             if (string.IsNullOrWhiteSpace(FullScreenScope)) FullScreenScope = "CurrentMonitor";
             if (EditorStroke <= 0) EditorStroke = 4;

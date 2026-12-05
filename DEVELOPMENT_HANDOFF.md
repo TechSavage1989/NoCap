@@ -1,7 +1,7 @@
 # Development handoff
 
 ## Current state
-- Next release: **v0.1.9** (steady hover: no flicker while picking parts in browsers and apps; new main icon once James picks one). See `docs/releases/v0.1.9.md`.
+- Next release: **v0.1.9** (steady hover: no flicker while picking parts in browsers and apps; app icon choice A/B/C, A default). See `docs/releases/v0.1.9.md`.
 - Latest release: **v0.1.8** (Dec 5 2026, SERVER2025, PR #11): hold PrtScn via a key hook, editor fits each capture, open menus as capture targets, window vs content, plus the v0.1.7 items (v0.1.7 itself never published: SERVER2025 lost GitHub twice). Before that v0.1.6. v0.1.6: the editor's own icon and taskbar identity, drag and drop toolbar, Open from clipboard, Select at open. v0.1.5 was the TechSavageWorks move bridge (PR #6). Earlier: v0.1.4, v0.1.2, v0.1.1 (PR #4), v0.1.0 (98061b0). Every code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
 - Release assets: `NoCap.exe` (portable), `NoCap-Setup.exe` (per-user installer), `SHA256SUMS`; both programs signed by Azure Artifact Signing (CN=James Paull).
 - Repository: https://github.com/TechSavage1989/NoCap (public). Update feed: this repo's GitHub Releases.
@@ -93,6 +93,7 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 
 ## v0.1.9 notes (branch fix/steady-hover)
 - Hover flicker (James, on v0.1.8): every move rebuilt the chain from the cached tree, which can stop above a part the probe found a moment earlier (always for Chromium page parts found by MSAA hit testing, which aren't in the tree), so the outline jumped to the page and back. `RegionSelector` now keeps every chain the probe returned during the pick (`_seen`, 400 per window) and answers a move from the deepest one that still holds the point (`DeepestKnown`); a probe answer that ran short of a known deeper chain with the same levels keeps the deeper one. Self-tests: DeepestKnown cases, and a live Notepad pick that moves 20 times inside a found part without leaving it.
+- App icon (James: "add them all as configurable in the app, and use a as the default"): `assets/NoCap.ico` is A (viewfinder on navy, also the EXE/installer/shortcut icon), `NoCap-B.ico` (blue tile), `NoCap-C.ico` (window with lifted part); PNGs beside them. Setting 22 `AppIcon` ("A"/"B"/"C"). `AppIcons.SetStyle` swaps the icon on every open window still showing the old one and raises `AppIcons.Changed`, which the tray follows. Editor windows keep `NoCapEditor.ico`. Icons are drawn by script in Slate colours (#151d29 tile, #1765c5 blue, #e6edf8 white).
 
 ## v0.1.8 notes (branch feat/menu-targets)
 - `Capture/PopupTargets.cs`: open menus (#32768, Windows 11 XAML, Office, browser, Qt), drop-down lists and tooltips become top-level `SnapTarget`s with `IsPopup`, read in `ScreenCapture.SnapTargets` before the picker covers the screen (the frozen picture keeps them after they close). Win32 menu items come from MN_GETHMENU + GetMenuItemRect; other pop-ups from UI Automation with a 350 ms limit (700 ms in total); NoCap's own tray menu from its ToolStrip items.
