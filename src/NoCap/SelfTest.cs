@@ -71,6 +71,7 @@ namespace NoCap
             Section("Recording", () => TestRecording(settings));
             Section("Editor app, remote windows and scrolling", () => TestNextRelease(settings));
             Section("Editor icon and toolbar", () => TestToolbarRelease(settings));
+            Section("Open menus and pop-ups", () => TestPopups());
             Section("Windows and screenshots", () => TestWindows(app, settings, updates));
 
             Line("");

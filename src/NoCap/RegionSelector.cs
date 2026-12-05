@@ -397,6 +397,7 @@ namespace NoCap
             int win = -1;
             for (int i = 0; i < chain.Count; i++) if (chain[i].IsTopLevel) { win = i; break; }
             if (win < 0) return chain.Count - 1;
+            if (chain[win].IsPopup) return smallestFirst ? chain.Count - 1 : win;   // an open menu: the whole menu, items one turn of the wheel in
             var top = chain[win].Bounds;
             int topEdge = top.Top + 8;
             for (int i = win + 1; i < chain.Count; i++)
@@ -480,15 +481,15 @@ namespace NoCap
             var keep = _walked ? Hover?.Bounds : null;
             var top = TopAt(screenPoint);
             // NoCap's own windows: their parts were read from WPF up front, and UI Automation isn't asked about them
-            if (hits == null && top != null && !top.IsOwn && !_windowMode && _probe != null) hits = _probe.Tree.Cached(top.Handle, screenPoint);
+            if (hits == null && top != null && !top.IsOwn && !top.IsPopup && !_windowMode && _probe != null) hits = _probe.Tree.Cached(top.Handle, screenPoint);
             var children = top == null || _windowMode ? null : ChildWindowsOf(top);
-            var part = _windowMode ? null : WindowPart(top, screenPoint);
+            var part = _windowMode || (top?.IsPopup ?? false) ? null : WindowPart(top, screenPoint);
             _chainPoint = screenPoint;
             _chain = BuildChain(screenPoint, ScreenAt(screenPoint), top, hits, children, part, _windowMode);
             int idx = keep.HasValue ? _chain.FindLastIndex(c => c.Bounds == keep.Value && c.Bounds.Contains(screenPoint)) : -1;
             if (idx < 0) _walked = false;
             _chainIndex = idx >= 0 ? idx : DefaultIndex(_chain, _smallestFirst);
-            if (lookUp && top != null && !top.IsOwn && !_windowMode) _probe?.Request(top.Handle, screenPoint);
+            if (lookUp && top != null && !top.IsOwn && !top.IsPopup && !_windowMode) _probe?.Request(top.Handle, screenPoint);
         }
 
         private void OnProbeDone(IntPtr window, Point screenPoint, List<ElementHit> hits)
