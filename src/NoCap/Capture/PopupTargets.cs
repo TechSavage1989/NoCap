@@ -76,6 +76,7 @@ namespace NoCap.Capture
             }
             catch (Exception ex) { Log.Warn("Pop-up items: " + ex.Message); }
             var result = items.Where(i => i.Bounds != bounds).OrderBy(i => (long)i.Bounds.Width * i.Bounds.Height).ToList();
+            if (PickerItems.IsTrayHost(cls)) foreach (var i in result) i.IsItem = PickerItems.IsSmall(i.Bounds, rowsToo: false);   // the tray's overflow: each icon on its own
             result.Add(new SnapTarget { Handle = h, Bounds = bounds, Title = string.IsNullOrWhiteSpace(title) ? kind : title, Label = kind, IsTopLevel = true, IsPopup = true });
             return result;
         }
