@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 
 # Inno Setup's compiler. Uses an installed copy, else installs Inno Setup for
 # this account only (no admin) into the runner's tool cache, after checking the
-# download is signed by its author.
+# download is signed by its publisher (Pyrsys B.V., the Inno Setup maintainers).
 function Get-Iscc {
     $known = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
                "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe")
@@ -31,7 +31,7 @@ function Get-Iscc {
     if (-not $got) { throw "Couldn't download Inno Setup" }
     $sig = Get-AuthenticodeSignature $setup
     Write-Host "Inno Setup download signed by: $($sig.SignerCertificate.Subject) ($($sig.Status))"
-    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Jordan Russell|Martijn Laan') { throw "Inno Setup download isn't signed by its author: $($sig.Status) $($sig.SignerCertificate.Subject)" }
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Pyrsys B.V.|Jordan Russell|Martijn Laan') { throw "Inno Setup download isn't signed by its author: $($sig.Status) $($sig.SignerCertificate.Subject)" }
     $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$cache`"" -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Inno Setup install failed ($($p.ExitCode))" }
     $iscc = Join-Path $cache 'ISCC.exe'
