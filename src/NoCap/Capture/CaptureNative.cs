@@ -33,6 +33,44 @@ namespace NoCap.Capture
         }
 
         [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+        [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out Native.RECT rect);
+        [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hWnd, ref Native.POINT pt);
+        [DllImport("user32.dll")] public static extern int GetUpdateRgn(IntPtr hWnd, IntPtr hRgn, bool erase);
+        [DllImport("gdi32.dll")] public static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TITLEBARINFO
+        {
+            public int cbSize;
+            public Native.RECT rcTitleBar;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 6)] public int[] rgstate;
+        }
+
+        [DllImport("user32.dll")] private static extern bool GetTitleBarInfo(IntPtr hwnd, ref TITLEBARINFO info);
+
+        /// <summary>The window's caption (title bar) in screen pixels, or empty when it has none.</summary>
+        public static System.Drawing.Rectangle TitleBarBounds(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return System.Drawing.Rectangle.Empty;
+            var info = new TITLEBARINFO { cbSize = Marshal.SizeOf(typeof(TITLEBARINFO)), rgstate = new int[6] };
+            try
+            {
+                if (!GetTitleBarInfo(hWnd, ref info)) return System.Drawing.Rectangle.Empty;
+                const int STATE_SYSTEM_INVISIBLE = 0x8000, STATE_SYSTEM_OFFSCREEN = 0x10000;
+                if ((info.rgstate[0] & (STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN)) != 0) return System.Drawing.Rectangle.Empty;
+                return info.rcTitleBar.ToRectangle();
+            }
+            catch (Exception) { return System.Drawing.Rectangle.Empty; }
+        }
+
+        /// <summary>A window's client area in screen pixels, or empty.</summary>
+        public static System.Drawing.Rectangle ClientBounds(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero || !GetClientRect(hWnd, out var r)) return System.Drawing.Rectangle.Empty;
+            var p = new Native.POINT { X = 0, Y = 0 };
+            if (!ClientToScreen(hWnd, ref p)) return System.Drawing.Rectangle.Empty;
+            return new System.Drawing.Rectangle(p.X, p.Y, r.Right - r.Left, r.Bottom - r.Top);
+        }
         [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Native.POINT pt);
         [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);

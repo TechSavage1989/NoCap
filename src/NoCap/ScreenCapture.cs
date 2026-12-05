@@ -16,6 +16,8 @@ namespace NoCap
         public string Title;
         public bool IsTopLevel;
         public string Label;   // capture modes: UI Automation element description, e.g. "Button: OK"
+        public bool IsScreen;  // a whole monitor (the outermost level of the picker's chain)
+        public bool IsDesktop; // the desktop window: the picker offers the monitor instead
     }
 
     /// <summary>GDI screen capture. Works from Windows 7 onwards on every monitor.</summary>
@@ -122,7 +124,7 @@ namespace NoCap
                 if (r.Width < 8 || r.Height < 8) return true;
                 string title = Native.WindowText(h);
                 string cls = Native.ClassName(h);
-                if (cls == "Progman" || cls == "WorkerW") { result.Add(new SnapTarget { Handle = h, Bounds = r, Title = "Desktop", IsTopLevel = true }); return true; }
+                if (cls == "Progman" || cls == "WorkerW") { result.Add(new SnapTarget { Handle = h, Bounds = r, Title = "Desktop", IsTopLevel = true, IsDesktop = true }); return true; }
                 if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && string.IsNullOrEmpty(title) && cls != "Shell_TrayWnd") return true;
                 var top = new SnapTarget { Handle = h, Bounds = r, Title = title, IsTopLevel = true };
                 var children = new List<SnapTarget>();
