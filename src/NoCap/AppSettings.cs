@@ -84,6 +84,14 @@ namespace NoCap
         [DataMember(Order = 20)] public bool PlayCaptureSound { get; set; }
         [DataMember(Order = 21)] public bool ShowMagnifier { get; set; }
 
+        // ---- library and text recognition (250-299) ----
+        [DataMember(Order = 250)] public bool GrabTextKeepLineBreaks { get; set; }
+        [DataMember(Order = 251)] public bool LibraryReadText { get; set; }
+        [DataMember(Order = 252)] public int LibraryTileSize { get; set; }
+        [DataMember(Order = 253)] public string LibrarySort { get; set; }
+        [DataMember(Order = 254)] public string OcrLanguage { get; set; }
+        // ---- end library ----
+
         public ExtensionDataObject ExtensionData { get; set; }
 
         public AppSettings() => SetDefaults();
@@ -107,6 +115,12 @@ namespace NoCap
             EditorStroke = 4;
             JpegQuality = 90;
             ShowMagnifier = true;
+            // library and text recognition
+            GrabTextKeepLineBreaks = true;
+            LibraryReadText = true;
+            LibraryTileSize = 180;
+            LibrarySort = "Newest";
+            OcrLanguage = "";
         }
 
         public static readonly IReadOnlyDictionary<CaptureAction, string> DefaultHotkeys = new Dictionary<CaptureAction, string>
@@ -115,6 +129,8 @@ namespace NoCap
             [CaptureAction.LastRegion] = "Shift+PrintScreen",
             [CaptureAction.FullScreen] = "Ctrl+PrintScreen",
             [CaptureAction.ActiveWindow] = "Alt+PrintScreen",
+            [CaptureAction.GrabText] = "",      // library area: no default, pick one in Settings > Hotkeys
+            [CaptureAction.OpenLibrary] = "",
         };
 
         public string EffectiveCaptureFolder => string.IsNullOrWhiteSpace(CaptureFolder) ? AppPaths.DefaultCaptureFolder : CaptureFolder;

@@ -18,7 +18,7 @@ using WinForms = System.Windows.Forms;
 namespace NoCap
 {
     /// <summary>Settings: General, Capture, Hotkeys, App updates and About. Side navigation that moves to the top on narrow windows.</summary>
-    internal sealed class SettingsWindow : Window
+    internal sealed partial class SettingsWindow : Window
     {
         public const string RepoUrl = "https://github.com/TechSavage1989/NoCap";
         private const double NarrowWidth = 720;
@@ -55,6 +55,7 @@ namespace NoCap
             _pages["hotkeys"] = BuildHotkeys;
             _pages["updates"] = BuildUpdates;
             _pages["about"] = BuildAbout;
+            _pages["library"] = BuildLibrary; // library area (SettingsWindow.Library.cs)
 
             BuildShell();
             Content = _root;
@@ -95,6 +96,7 @@ namespace NoCap
             AddNav("general", Icons.Gear, "General");
             AddNav("capture", Icons.Camera, "Capture");
             AddNav("hotkeys", Icons.Text, "Hotkeys");
+            AddNav("library", Icons.Folder, "Library and text"); // library area
             AddNav("updates", Icons.Refresh, "App updates");
             AddNav("about", Icons.Check, "About");
 

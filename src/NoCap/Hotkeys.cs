@@ -156,6 +156,9 @@ namespace NoCap
                 case CaptureAction.LastRegion: return "Capture the last region again";
                 case CaptureAction.FullScreen: return "Capture the full screen";
                 case CaptureAction.ActiveWindow: return "Capture the active window";
+                // library area (grab text only where Windows can recognise text)
+                case CaptureAction.GrabText: return NoCap.Text.TextRecognizer.IsAvailable ? "Grab text from a region" : a.ToString();
+                case CaptureAction.OpenLibrary: return "Open the library";
                 default: return a.ToString();
             }
         }
