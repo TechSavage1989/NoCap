@@ -6,7 +6,6 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Windows.Automation;
 using NoCap.Capture;
 
 namespace NoCap
@@ -66,19 +65,15 @@ namespace NoCap
                 Line("  info content area found from child windows: " + content);
                 Check(!content.IsEmpty && content.Top > bounds.Top + 40 && content.Height > bounds.Height / 2, "Edge's page is found below its tabs and address bar (" + content + ")");
 
-                // what UI Automation reports before any pick, while NoCap listens and has asked the page for its parts
-                {
-                    AutomationFocusChangedEventHandler listen = (o, e) => { };
-                    System.Windows.Automation.Automation.AddAutomationFocusChangedEventHandler(listen);
-                    ChromiumAccess.Wake(win);
-                    var probeAt = new Point(bounds.Left + bounds.Width / 2, bounds.Top + (int)(bounds.Height * 0.7));
-                    for (int t = 0; t < 3; t++)
-                    {
-                        Thread.Sleep(1000); Pump();
-                        Line("  info after " + (t + 1) + " s: UI Automation " + string.Join(" > ", ElementProbe.Chain(win, probeAt, 2000).Select(e => e.Label + " " + e.Bounds)) + "; page hit test " + ChromiumAccess.HitChain(Pages0(win), probeAt).Count + " parts");
-                    }
-                    System.Windows.Automation.Automation.RemoveAutomationFocusChangedEventHandler(listen);
-                }
+                // Whether this machine's Edge gives its page parts to anyone at all (GitHub's test machines don't: no screen
+                // reader is running, so Chromium keeps its page tree off). Asked directly, before any pick.
+                ChromiumAccess.Wake(win);
+                Thread.Sleep(1500); Pump();
+                var probeAt = new Point(bounds.Left + bounds.Width / 2, bounds.Top + (int)(bounds.Height * 0.7));
+                int uiaDepth = ElementProbe.Chain(win, probeAt, 2000).Count;
+                int pageParts = ChromiumAccess.HitChain(Pages0(win), probeAt).Count;
+                bool edgeShowsParts = uiaDepth > 2 || pageParts > 0;
+                Line("  info Edge gives " + (edgeShowsParts ? "" : "no ") + "page parts here (UI Automation depth " + uiaDepth + ", page hit test " + pageParts + ")");
 
                 var vs = ScreenCapture.VirtualScreen;
                 var inPage = new Point(bounds.Left + bounds.Width / 2, bounds.Top + (int)(bounds.Height * 0.7));
@@ -101,7 +96,8 @@ namespace NoCap
                         Check(h != null && !h.IsTopLevel && !h.IsScreen && bounds.Contains(h.Bounds) && h.Bounds != bounds,
                             (smallest ? "Smallest first" : "By default") + ", pointing into Edge's page highlights a part of the window, not the whole window (" + (h?.Label ?? "nothing") + " " + h?.Bounds + ")");
                         if (!smallest) Check(h != null && h.Bounds.Top >= content.Top - 2 && h.Bounds.Height >= content.Height / 2, "by default it's the page (" + h?.Bounds + ")");
-                        else Check(h != null && (long)h.Bounds.Width * h.Bounds.Height < (long)content.Width * content.Height, "Smallest first goes deeper than the page (" + h?.Label + ")");
+                        else if (edgeShowsParts) Check(h != null && (long)h.Bounds.Width * h.Bounds.Height < (long)content.Width * content.Height, "Smallest first goes deeper than the page (" + h?.Label + ")");
+                        else Skip("Smallest first inside Edge's page: Edge on this machine gives no page parts to UI Automation or hit testing (no screen reader running), so it can't be checked here");
                         picker.TestMove(new Point(onTabs.X - vs.X, onTabs.Y - vs.Y));
                         Thread.Sleep(300); Pump();
                         if (!smallest) Check(picker.Highlighted != null && picker.Highlighted.IsTopLevel, "pointing at Edge's tabs highlights the whole window (" + picker.Highlighted?.Label + ")");

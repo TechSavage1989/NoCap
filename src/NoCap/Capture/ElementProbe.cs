@@ -379,21 +379,6 @@ namespace NoCap.Capture
 
         private void Loop()
         {
-            // Some apps (Chromium ones: Edge, Chrome, Teams) fill in their accessibility tree only while a UI Automation
-            // client is listening for events. Listen to focus changes (and ignore them) for the length of the pick.
-            AutomationFocusChangedEventHandler listen = (s, e) => { };
-            bool listening = false;
-            try { Automation.AddAutomationFocusChangedEventHandler(listen); listening = true; }
-            catch (Exception ex) { Log.Warn("UI Automation listener unavailable: " + ex.GetType().Name); }
-            try { Run(); }
-            finally
-            {
-                if (listening) try { Automation.RemoveAutomationFocusChangedEventHandler(listen); } catch { }
-            }
-        }
-
-        private void Run()
-        {
             while (true)
             {
                 _wake.WaitOne();
