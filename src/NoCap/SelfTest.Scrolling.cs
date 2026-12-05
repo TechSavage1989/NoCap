@@ -76,6 +76,30 @@ namespace NoCap
             ScPumpFor(60);
         }
 
+        /// <summary>
+        /// Makes sure the preview's buttons can be clicked: when another program's window sits on top of them (the CI
+        /// machine sometimes leaves a Windows Snipping overlay up), the panel is moved to a clear spot on the screen first.
+        /// </summary>
+        private static void ScClear(ScrollPreview p)
+        {
+            if (p == null || p.IsDisposed) return;
+            bool Clear() => CaptureNative.WindowFromPoint(ToPoint(ScCentre(p.StopButtonOnScreen))) == p.Handle
+                && CaptureNative.WindowFromPoint(ToPoint(ScCentre(p.CancelButtonOnScreen))) == p.Handle;
+            if (Clear()) return;
+            string under = ScWindowAt(ScCentre(p.StopButtonOnScreen));
+            var wa = System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
+            foreach (var at in new[] { new System.Drawing.Point(wa.Left + 8, wa.Top + 8), new System.Drawing.Point(wa.Right - p.Width - 8, wa.Top + 8),
+                new System.Drawing.Point(wa.Left + 8, wa.Bottom - p.Height - 8), new System.Drawing.Point(wa.Right - p.Width - 8, wa.Bottom - p.Height - 8) })
+            {
+                p.Location = at;
+                ScPumpFor(80);
+                if (Clear()) { Line("    note: " + under + " covered the preview's buttons, so the panel was moved to " + at + " to click them"); return; }
+            }
+            Line("    note: " + under + " covers the preview's buttons wherever the panel goes");
+        }
+
+        private static Native.POINT ToPoint(System.Drawing.Point p) => new Native.POINT { X = p.X, Y = p.Y };
+
         /// <summary>What window is on top at a screen point (to explain a click that missed).</summary>
         private static string ScWindowAt(System.Drawing.Point p)
         {
@@ -217,6 +241,7 @@ namespace NoCap
                 Check(pv.ShownImage != null && pv.ShownImage.Width <= pv.Width && pv.ShownImage.Height <= pv.Height, "live preview: the picture is scaled to fit the panel");
                 Save(ScRenderForm(pv), Path.Combine(WorkDir("scrolling"), "preview.png"));
 
+                ScClear(pv);
                 var stopAt = ScCentre(pv.StopButtonOnScreen);
                 string under = ScWindowAt(stopAt);
                 ScClick(stopAt);
@@ -387,7 +412,7 @@ namespace NoCap
                     if (atEnd < 0) { atEnd = now; continue; }
                     if (now - atEnd < 1500) continue;
                     var p = preview();
-                    if (p != null && !p.IsDisposed) ScClick(ScCentre(p.StopButtonOnScreen));
+                    if (p != null && !p.IsDisposed) { ScClear(p); ScClick(ScCentre(p.StopButtonOnScreen)); }
                     else ScPress(0x0D);
                     return;
                 }
@@ -451,9 +476,9 @@ namespace NoCap
                 var enter = Run(false, true, p => ScPress(0x0D), "Enter");
                 Check(enter != null && !enter.Cancelled && enter.Image != null && enter.Stitch.Height >= area.Height && enter.StopReason.Contains("Enter"),
                     "Enter stops a scrolling capture and keeps what's captured (" + (enter?.Stitch?.Height ?? 0) + " rows, " + enter?.StopReason + ")");
-                var cancel = Run(true, true, p => { if (p != null) ScClick(ScCentre(p.CancelButtonOnScreen)); }, "preview Cancel");
+                var cancel = Run(true, true, p => { if (p != null) { ScClear(p); ScClick(ScCentre(p.CancelButtonOnScreen)); } }, "preview Cancel");
                 Check(cancel != null && cancel.Cancelled && cancel.Image == null, "the preview's Cancel button cancels a scroll-it-yourself capture");
-                var stop = Run(false, true, p => { if (p != null) ScClick(ScCentre(p.StopButtonOnScreen)); }, "preview Stop");
+                var stop = Run(false, true, p => { if (p != null) { ScClear(p); ScClick(ScCentre(p.StopButtonOnScreen)); } }, "preview Stop");
                 Check(stop != null && !stop.Cancelled && stop.Image != null && stop.Stitch.Frames >= 2, "the preview's Stop button finishes with what's captured (" + (stop?.Stitch?.Frames ?? 0) + " frames)");
                 var off = Run(false, false, p => ScPress(0x1B), "no preview");
                 Check(off != null && off.Cancelled, "Esc still cancels with the preview turned off (" + off?.StopReason + ")");

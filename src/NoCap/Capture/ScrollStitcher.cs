@@ -495,9 +495,9 @@ namespace NoCap.Capture
                     else { inRun = false; if (once[d + i]) u++; }
                 }
                 if (u > nearU || (u == nearU && m < nearM)) { nearU = u; nearD = d; nearN = n; nearM = m; nearLead = lead; nearTrail = trail; nearRuns = runs; nearBad = firstBad < 0 ? "" : ", differing rows " + firstBad + "-" + lastBad; }
-                // a few rows that changed in one spot (a blinking caret, a spinner, a hover) don't spoil a match that many
-                // rows found only once pin down; scattered differences, or more than a small spot, still do
-                bool spot = runs == 1 && m <= Math.Max(24, body / 8) && u >= 2 * m;
+                // a few rows that changed in one or two spots (a blinking caret, a spinner, a hover outline) don't spoil a
+                // match that many rows found only once pin down; scattered differences, or more than small spots, still do
+                bool spot = runs <= 2 && m <= Math.Max(24, body / 8) && u >= 2 * m * runs;
                 if (n < minEvidence || (m > n * (1 - _o.MinMatch) && !spot) || u < minProof) continue;
                 int score = n - 10 * m - 2 * (lead + trail) + 2 * u;
                 var cand = new Match { Shift = d, Lead = lead, Trail = trail, Evidence = n, Proof = u };
