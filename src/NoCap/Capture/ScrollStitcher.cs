@@ -499,6 +499,25 @@ namespace NoCap.Capture
                     }
                     else { inRun = false; if (once[d + i]) u++; }
                 }
+                // rows that differ only by a slight shade (text part way through a fade, a colour animation) agree
+                if (m > n * (1 - _o.MinMatch) && prevPx != null && n >= minEvidence && m <= n / 2)
+                {
+                    m = 0; runs = 0; inRun = false; firstBad = lastBad = -1;
+                    for (int i = lead; i < overlap - trail; i++)
+                    {
+                        if (plain[i] || same[i]) { if (!plain[i]) inRun = false; continue; }
+                        if (NearRow(prevPx, curPx, left, right, header + d + i, header + i))
+                        {
+                            inRun = false;
+                            if (once[d + i]) u++;   // a row found only once still pins the place, a shade off or not
+                            continue;
+                        }
+                        m++;
+                        if (!inRun) { runs++; inRun = true; }
+                        if (firstBad < 0) firstBad = i;
+                        lastBad = i;
+                    }
+                }
                 if (u > nearU || (u == nearU && m < nearM)) { nearU = u; nearD = d; nearN = n; nearM = m; nearLead = lead; nearTrail = trail; nearRuns = runs; nearBad = firstBad < 0 ? "" : ", differing rows " + firstBad + "-" + lastBad; }
                 // a few rows that changed in a few spots (a blinking caret, a spinner, a hover fading) don't spoil a match
                 // that many rows found only once pin down; widespread differences, or a lot of changed rows, still do
@@ -549,6 +568,20 @@ namespace NoCap.Capture
             }
             if (first < 0 || mismatched < 3) return 0;
             return last + 1;
+        }
+
+        /// <summary>True when two rows differ nowhere by more than a slight shade (each colour channel within 24).</summary>
+        private bool NearRow(int[] a, int[] b, int left, int right, int ya, int yb)
+        {
+            CompareRange(left, right, out int x0, out int x1);
+            int ra = ya * _w, rb = yb * _w;
+            for (int x = x0; x < x1; x++)
+            {
+                int p = a[ra + x], q = b[rb + x];
+                if (p == q) continue;
+                if (Math.Abs((p & 0xFF) - (q & 0xFF)) > 24 || Math.Abs(((p >> 8) & 0xFF) - ((q >> 8) & 0xFF)) > 24 || Math.Abs(((p >> 16) & 0xFF) - ((q >> 16) & 0xFF)) > 24) return false;
+            }
+            return true;
         }
 
         /// <summary>For diagnosis: where the rows that differ at shift d differ (columns and how many pixels), a few of them.</summary>

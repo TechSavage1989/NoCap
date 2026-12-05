@@ -108,6 +108,23 @@ namespace NoCap
 
         private static Native.POINT ToPoint(System.Drawing.Point p) => new Native.POINT { X = p.X, Y = p.Y };
 
+        /// <summary>
+        /// Before a capture: when another program's window lies over the window to be scrolled (the CI machine sometimes
+        /// leaves a Windows Snipping overlay up, which takes the mouse wheel), click it away on the window's title bar.
+        /// </summary>
+        private static void ScUncover(IntPtr hwnd, DRect area)
+        {
+            var centre = new System.Drawing.Point(area.Left + area.Width / 2, area.Top + area.Height / 2);
+            for (int i = 0; i < 2; i++)
+            {
+                var top = CaptureNative.GetAncestor(CaptureNative.WindowFromPoint(ToPoint(centre)), 2 /* GA_ROOT */);
+                if (top == hwnd) return;
+                Line("    note: " + ScWindowAt(centre) + " lay over the window to capture; clicking its title bar");
+                ScClick(new System.Drawing.Point(area.Left + 80, area.Top + 10));
+                ScPumpFor(300);
+            }
+        }
+
         /// <summary>What window is on top at a screen point (to explain a click that missed).</summary>
         private static string ScWindowAt(System.Drawing.Point p)
         {
@@ -356,6 +373,7 @@ namespace NoCap
                 int scrollerLeft = (int)Math.Round(scroller.PointToScreen(new Point(0, 0)).X) - area.X;
                 int expected = area.Height + (int)Math.Round((scroller.ExtentHeight - scroller.ViewportHeight) * dpi);
                 var s = ScSettings(settings);
+                ScUncover(hwnd, area);
                 ScrollPreview seen = null; DRect seenBounds = DRect.Empty; bool seenVisible = false;
                 ScrollingCapture.PreviewShown = p => { seen = p; seenBounds = p.Bounds; seenVisible = p.Visible; };
                 ScrollingCapture.Trace = trace.Add;
@@ -463,6 +481,7 @@ namespace NoCap
                 ScrollingCapture.Outcome Run(bool manual, bool preview, Action<ScrollPreview> during, string what)
                 {
                     sv.ScrollToTop(); ScPumpFor(200);
+                    ScUncover(hwnd, area);
                     ScrollPreview seen = null;
                     ScrollingCapture.PreviewShown = p => seen = p;
                     try

@@ -336,6 +336,12 @@ namespace NoCap.Capture
         private static bool TryAnotherSpot(Pass p, ScrollStitcher stitcher, bool byPattern)
         {
             p.Tried.Add(p.Center);
+            try
+            {
+                var under = CaptureNative.WindowFromPoint(new Native.POINT { X = p.Center.X, Y = p.Center.Y });
+                Note("nothing moved with the wheel at " + p.Center + " (on " + Native.ClassName(under) + " \"" + Native.WindowText(under) + "\")");
+            }
+            catch { }
             if (p.Tried.Count > 3) return false;   // three places moved nothing: the page has ended
             var options = new List<Point>();
             if (stitcher.BandRight - stitcher.BandLeft < stitcher.Width || stitcher.Header > 0 || stitcher.Footer > 0)

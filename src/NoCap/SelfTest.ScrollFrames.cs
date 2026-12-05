@@ -171,6 +171,25 @@ namespace NoCap
             Check(rhv.Height == expectH && rhv.Footer == SfFooter && rhv.Header == SfHeader && hoverSteps.All(b => !b.Rejected),
                 "scroll frames: a hover outline on one frame isn't taken for a floating bar and doesn't stop the capture (" + rhv.Height + " rows, header " + rhv.Header + ", footer " + rhv.Footer + ")");
 
+            // ---- text a shade lighter in one frame (part way through a fade): still lined up, nothing repeated ----
+            var faded = new ScrollStitcher(SfW, SfH, SfOptions());
+            var fadeSteps = new List<StitchStep>();
+            for (int k = 0; k < offsets.Length; k++)
+            {
+                var f = SfWindow(offsets[k]);
+                if (k == 4)
+                    for (int py = 130; py < 150; py++)
+                        for (int x = SfSide; x < SfW - SfBar; x++)
+                        {
+                            int i = (py - offsets[k] + SfHeader) * SfW + x, v = f[i];
+                            if (v != SfWhite) f[i] = unchecked((int)(((uint)v & 0xFF000000u) | (((uint)v & 0x00F0F0F0u) + 0x00060606u)));
+                        }
+                var st = faded.Add(f); fadeSteps.Add(st); if (st.IsEnd) break;
+            }
+            var rfd = faded.Finish();
+            Check(rfd.Height == expectH && fadeSteps.All(b => !b.Rejected) && rfd.NoOverlapCount == 0,
+                "scroll frames: rows a shade off in one frame (a fade part way) still line up (" + rfd.Height + " rows, " + fadeSteps.Count(b => b.Rejected) + " rejected" + string.Concat(fadeSteps.Where(b => b.Rejected).Select(b => "; " + b.Detail)) + ")");
+
             // ---- a frame with no movement ----
             var still = new ScrollStitcher(SfW, SfH, SfOptions());
             still.Add(frames[0]);
