@@ -78,6 +78,7 @@ namespace NoCap
                         var waited = Stopwatch.StartNew();
                         while (waited.ElapsedMilliseconds < 3000) { Thread.Sleep(50); Pump(); picker.TestMove(new Point(inPage.X - vs.X, inPage.Y - vs.Y)); }
                         var chain = picker.Chain.ToList();
+                        Line("  info elements loaded during this pick: " + (picker.ProbeTree?.LoadedNodes ?? -1) + ", Chromium windows asked for their parts: " + (picker.ProbeTree?.WokeChromium ?? -1));
                         Line("  info " + (smallest ? "smallest first" : "default") + " chain in the page: " + string.Join(" > ", chain.Select(c => (c.Label ?? (c.IsTopLevel ? "Window" : "?")) + " " + c.Bounds)) + "; highlighted #" + picker.ChainIndex);
                         var h = picker.Highlighted;
                         Check(h != null && !h.IsTopLevel && !h.IsScreen && bounds.Contains(h.Bounds) && h.Bounds != bounds,
@@ -92,7 +93,6 @@ namespace NoCap
                         picker.TestClick(new Point(inPage.X - vs.X, inPage.Y - vs.Y));
                         Check(picker.SelectedRegion.Width > 0 && picker.SelectedRegion != bounds && bounds.Contains(picker.SelectedRegion),
                             "a click in the page captures " + (smallest ? "the part" : "the page") + ", not the whole window (" + picker.SelectedRegion + ")");
-                        Line("  info elements loaded during this pick: " + (picker.ProbeTree?.LoadedNodes ?? 0));
                     }
                 }
                 // what UI Automation itself reports at the same point, for the log

@@ -36,6 +36,7 @@
     <Reference Include="System.Runtime.Serialization" />
     <Reference Include="System.Security" />
     <!-- capture modes: UI Automation client (part of .NET Framework, nothing to ship) -->
+    <Reference Include="Accessibility" />
     <Reference Include="UIAutomationClient" />
     <Reference Include="UIAutomationTypes" />
     <!-- printing (Output area): PrintTicket and PrintQueue -->

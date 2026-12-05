@@ -171,6 +171,8 @@ namespace NoCap.Capture
         private CacheRequest _request;
 
         public int LoadedNodes { get; private set; }
+        /// <summary>Chromium windows asked to turn on their page tree during this pick.</summary>
+        public int WokeChromium { get; private set; }
 
         /// <summary>The chain from the window down to the deepest element under the point, loading what's missing. Worker thread.</summary>
         public List<ElementHit> Walk(IntPtr window, Point p, int timeBudgetMs = 800)
@@ -192,6 +194,7 @@ namespace NoCap.Capture
                 lock (_gate) _roots.TryGetValue(window, out node);
                 if (node == null)
                 {
+                    if (ChromiumAccess.Wake(window) > 0) WokeChromium++;
                     using (_request.Activate())
                     {
                         node = Make(AutomationElement.FromHandle(window).GetUpdatedCache(_request));
