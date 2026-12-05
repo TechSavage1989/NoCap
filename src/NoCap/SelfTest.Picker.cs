@@ -484,9 +484,15 @@ $f.Add_Shown({
                     var menuHwnd = PickerMenu.WindowOf(menu);
                     if (menuHwnd != IntPtr.Zero && Native.GetWindowRect(menuHwnd, out var mr))
                     {
+                        // walk the z-order down from the menu: the overlay must come after it (another app's window may cover both)
+                        bool above = false;
+                        int steps = 0;
+                        for (var h = Native.GetWindow(menuHwnd, 2 /* GW_HWNDNEXT */); h != IntPtr.Zero && steps < 5000; h = Native.GetWindow(h, 2), steps++)
+                            if (h == picker.Handle) { above = true; break; }
                         var mid = new Native.POINT { X = mr.Left + mr.Width / 3, Y = mr.Top + mr.Height / 2 };
                         var under = CaptureNative.WindowFromPoint(mid);
-                        Check(CaptureNative.GetAncestor(under, CaptureNative.GA_ROOT) == menuHwnd || under == menuHwnd, "the menu shows on top of the overlay");
+                        Line("  info at the menu's middle: " + (under == menuHwnd || CaptureNative.GetAncestor(under, CaptureNative.GA_ROOT) == menuHwnd ? "the menu" : Native.ClassName(under) + " \"" + Native.WindowText(under) + "\""));
+                        Check(above, "the menu shows on top of the overlay (above it in the z-order)");
                         try
                         {
                             using (var shot = ScreenCapture.CaptureRect(Rectangle.Inflate(mr.ToRectangle(), 12, 12), false))

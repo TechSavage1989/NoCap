@@ -136,7 +136,7 @@ namespace NoCap.Capture
             menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
             Note("opening");
             menu.Opened += (s, e) => Note("opened");
-            menu.Closed += (s, e) => Note("closed: " + new System.Diagnostics.StackTrace(1, false).ToString().Replace(Environment.NewLine, " | "));
+            menu.Closed += (s, e) => Note("closed");
             menu.IsOpen = true;
             Note("IsOpen after opening: " + menu.IsOpen);
             try
