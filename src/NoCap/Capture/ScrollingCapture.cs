@@ -261,6 +261,8 @@ namespace NoCap.Capture
             {
                 c.Poll();
                 if (c.Cancel || (c.Stop && stitcher.Frames > 0)) { outcome.StopReason = c.Reason; break; }
+                // Windows may handle the wheel a moment late: give the page a little longer to start moving
+                if (stitcher.Frames > 0 && lastNotches > 0) await WaitForMoveAsync(p, stitcher, c, 600);
                 var px = await GrabSettledAsync(p.Area, p.Horizontal);
                 StitchStep step = null;
                 if (backedOff)
@@ -366,10 +368,14 @@ namespace NoCap.Capture
             if (usePattern && await Task.Run(() => TryScrollPattern(p.Pattern, p.Horizontal, notches))) return true;
             if (byPattern == null) { p.Pattern = null; p.PatternUnproven = false; }   // fall back to the wheel for the rest
             Native.GetCursorPos(out var before);
-            CaptureNative.SetCursorPos(p.Center.X, p.Center.Y);
-            await Task.Delay(30);
-            // wheel: negative is down (or left); scrolling forward means down or right
-            CaptureNative.Wheel(p.Horizontal ? notches : -notches, p.Horizontal);
+            // wheel: negative is down (or left); scrolling forward means down or right. The move and the wheel go
+            // through the input queue together, and so does the move away, so the wheel lands on the spot
+            if (!ScrollInput.WheelAt(p.Center, p.Horizontal ? notches : -notches, p.Horizontal))
+            {
+                CaptureNative.SetCursorPos(p.Center.X, p.Center.Y);
+                await Task.Delay(30);
+                CaptureNative.Wheel(p.Horizontal ? notches : -notches, p.Horizontal);
+            }
             await Task.Delay(40);
             Park(p.Area, before);
             return false;
@@ -524,6 +530,16 @@ namespace NoCap.Capture
         /// Grabs the area once it has stopped changing (smooth scrolling, a page still drawing), so a frame is never
         /// taken halfway through a scroll. Gives up waiting after about 700 ms and uses the latest view.
         /// </summary>
+        /// <summary>Waits up to <paramref name="ms"/> for the view to differ from the last frame added (or for Enter, Esc, Stop, Cancel).</summary>
+        private static async Task WaitForMoveAsync(Pass p, ScrollStitcher stitcher, RunControl c, int ms)
+        {
+            for (int waited = 0; waited < ms; waited += 60)
+            {
+                if (!stitcher.IsUnmoved(Grab(p.Area, p.Horizontal)) || c.Poll()) return;
+                await Task.Delay(60);
+            }
+        }
+
         private static async Task<int[]> GrabSettledAsync(Rectangle area, bool horizontal)
         {
             var prev = Grab(area, horizontal);
@@ -551,11 +567,17 @@ namespace NoCap.Capture
         {
             var p = new Point(preferred.X, preferred.Y);
             var outer = Rectangle.Inflate(area, 8, 8);
-            if (!outer.Contains(p)) { CaptureNative.SetCursorPos(p.X, p.Y); return; }
+            if (!outer.Contains(p)) { MoveTo(p); return; }
             var desk = ScreenCapture.VirtualScreen;
             var spots = new[] { new Point(outer.Right + 4, outer.Top + 4), new Point(outer.Left - 4, outer.Top + 4), new Point(outer.Left + 4, outer.Bottom + 4), new Point(outer.Left + 4, outer.Top - 4) };
             foreach (var s in spots)
-                if (desk.Contains(s)) { CaptureNative.SetCursorPos(s.X, s.Y); return; }
+                if (desk.Contains(s)) { MoveTo(s); return; }
+        }
+
+        /// <summary>Moves the pointer through the input queue (after a wheel still waiting there), or directly if that fails.</summary>
+        private static void MoveTo(Point p)
+        {
+            if (!ScrollInput.MoveTo(p)) CaptureNative.SetCursorPos(p.X, p.Y);
         }
 
         /// <summary>Waits, watching for Enter, Esc and the preview's buttons. True when the person stopped or cancelled.</summary>
