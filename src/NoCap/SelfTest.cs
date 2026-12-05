@@ -26,7 +26,7 @@ namespace NoCap
     /// download verification and the portable update swap with rollback) in a throwaway profile, renders the
     /// README screenshots with fictional sample data, and writes self-test.txt. Exit code 0 means every check passed.
     /// </summary>
-    internal static class SelfTest
+    internal static partial class SelfTest
     {
         private static readonly StringBuilder Report = new StringBuilder();
         private static int _passed, _failed;
@@ -61,6 +61,12 @@ namespace NoCap
             Section("Update checks", () => TestUpdateChecks(settings));
             Section("Download verification", () => TestDownloads(settings));
             Section("Portable update swap", () => TestPortableSwap());
+            // feature areas live in SelfTest.<Area>.cs as partial methods
+            Section("Capture modes", () => TestCaptureModes(settings));
+            Section("Editor tools and effects", () => TestEditorTools(settings));
+            Section("Output formats and destinations", () => TestOutputs(settings));
+            Section("Library and text recognition", () => TestLibrary(settings));
+            Section("Recording", () => TestRecording(settings));
             Section("Windows and screenshots", () => TestWindows(app, settings, updates));
 
             Line("");
@@ -69,6 +75,15 @@ namespace NoCap
             try { updates.Dispose(); } catch { }
             return _failed == 0 ? 0 : 1;
         }
+
+        static partial void TestCaptureModes(AppSettings settings);
+        static partial void TestEditorTools(AppSettings settings);
+        static partial void TestOutputs(AppSettings settings);
+        static partial void TestLibrary(AppSettings settings);
+        static partial void TestRecording(AppSettings settings);
+
+        /// <summary>Folder for files a test writes (inside the self-test folder).</summary>
+        internal static string WorkDir(string area) { string d = Path.Combine(_dir, "work", area); Directory.CreateDirectory(d); return d; }
 
         // ---------------- harness ----------------
 
@@ -89,6 +104,9 @@ namespace NoCap
         }
 
         private static void Fail(string what) { _failed++; Line("  FAIL " + what); }
+
+        /// <summary>Records a check that can't run here (for example no Media Foundation on this Windows edition).</summary>
+        private static void Skip(string what) { Line("  skip " + what); }
 
         private static void Throws(Action a, string contains, string what)
         {
