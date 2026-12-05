@@ -64,29 +64,44 @@ namespace NoCap.Capture
                     await Task.Delay(delay);
                 }
                 Park(area, startCursor);
+                bool patternUnproven = pattern != null;   // until a pattern scroll is seen to move the area
+                int[] last = null;
                 for (int frame = 0; ; frame++)
                 {
                     toast.SetText(null, "Scrolling capture: " + (frame + 1) + " · Esc stops");
                     var px = Grab(area, horizontal);
-                    var step = stitcher.Add(px);
-                    if (step.IsEnd) { outcome.StopReason = "reached the end"; break; }
-                    if (step.Truncated) { outcome.StopReason = "reached the " + maxLength + " pixel limit"; break; }
+                    StitchStep step = null;
+                    if (patternUnproven && last != null && stitcher.IsUnmoved(px))
+                    {
+                        // the element's own scrolling didn't move what was picked: use the mouse wheel instead
+                        Log.Info("Scrolling capture: scroll pattern didn't move the area, using the mouse wheel");
+                        pattern = null; patternUnproven = false;
+                    }
+                    else
+                    {
+                        if (last != null) patternUnproven = false;
+                        step = stitcher.Add(px);
+                        last = px;
+                        if (step.IsEnd) { outcome.StopReason = "reached the end"; break; }
+                        if (step.Truncated) { outcome.StopReason = "reached the " + maxLength + " pixel limit"; break; }
+                    }
                     if (frame + 1 >= MaxFrames) { outcome.StopReason = "took " + MaxFrames + " steps"; break; }
                     if (CaptureNative.EscapePressed()) { outcome.StopReason = "stopped with Esc"; break; }
 
                     // aim for each step to move about half the visible body, so consecutive frames overlap well
-                    if (frame > 0 && step.Shift > 0 && !step.NoOverlap)
+                    if (step != null && step.NoOverlap) notches = Math.Max(1, notches / 2);
+                    else if (step != null && step.Shift > 0)
                     {
                         int body = stitcher.BodyHeight;
                         if (step.Shift < body * 0.3) notches = Math.Min(20, notches + 1);
                         else if (step.Shift > body * 0.75 && notches > 1) notches--;
                     }
-                    else if (step.NoOverlap && notches > 1) notches = Math.Max(1, notches / 2);
 
-                    bool scrolled = pattern != null ? await Task.Run(() => TryScrollPattern(pattern, horizontal, notches)) : false;
+                    bool scrolled = pattern != null && await Task.Run(() => TryScrollPattern(pattern, horizontal, notches));
                     if (!scrolled)
                     {
                         pattern = null; // fall back to the wheel for the rest
+                        patternUnproven = false;
                         Native.GetCursorPos(out var before);
                         CaptureNative.SetCursorPos(center.X, center.Y);
                         await Task.Delay(30);
@@ -165,8 +180,9 @@ namespace NoCap.Capture
                 }
                 return true;
             }
+            catch (ElementNotAvailableException ex) { Log.Warn("Scroll pattern element went away, using the mouse wheel: " + ex.Message); return false; }
             catch (InvalidOperationException) { return true; }   // already at the end: the next frame will match and stop
-            catch (Exception ex) when (ex is ElementNotAvailableException || ex is System.Runtime.InteropServices.COMException)
+            catch (Exception ex)
             {
                 Log.Warn("Scroll pattern failed, using the mouse wheel: " + ex.Message);
                 return false;

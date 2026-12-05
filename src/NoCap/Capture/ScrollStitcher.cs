@@ -79,7 +79,7 @@ namespace NoCap.Capture
                 if (_h > _o.MaxLength) { _r.Truncated = true; step.Truncated = true; }
                 return step;
             }
-            if (Same(hash, _prevHash)) { _r.ReachedEnd = true; step.IsEnd = true; return step; }
+            if (Unmoved(hash)) { _r.ReachedEnd = true; step.IsEnd = true; return step; }
             _r.Frames++;
 
             if (!_layoutKnown) DecideLayout(hash);
@@ -98,6 +98,9 @@ namespace NoCap.Capture
             _prev = frame; _prevHash = hash;
             return step;
         }
+
+        /// <summary>True when this frame would end the capture (nothing moved since the last frame added). Changes nothing.</summary>
+        public bool IsUnmoved(int[] frame) => _prevHash != null && frame != null && frame.Length == _w * _h && Unmoved(RowHashes(frame));
 
         public StitchResult Finish()
         {
@@ -202,9 +205,23 @@ namespace NoCap.Capture
             return hashes;
         }
 
-        private static bool Same(ulong[] a, ulong[] b)
+        /// <summary>
+        /// True when nothing scrolled: the frame equals the previous one, or nearly does (a blinking caret, a ticking
+        /// clock) and no exact shift explains the difference.
+        /// </summary>
+        private bool Unmoved(ulong[] cur)
         {
-            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            int same = 0;
+            for (int i = 0; i < _h; i++) if (cur[i] == _prevHash[i]) same++;
+            if (same == _h) return true;
+            if (same < _h * _o.MinMatch) return false;
+            int header = _layoutKnown ? _r.Header : 0, body = _layoutKnown ? _h - _r.Header - _r.Footer : _h;
+            for (int d = 1; d <= body - _o.MinOverlap; d++)
+            {
+                bool all = true;
+                for (int i = 0; i < body - d && all; i++) all = _prevHash[header + d + i] == cur[header + i];
+                if (all) return false;
+            }
             return true;
         }
 

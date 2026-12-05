@@ -69,17 +69,38 @@ namespace NoCap.Capture
                             if (area < bestArea) { bestArea = area; best = k; }
                         }
                         if (best == null) break;
+                        // a button's caption or icon isn't worth highlighting on its own: stop at the button
+                        if (IsLeafish(el) && IsDecoration(best)) break;
                         el = best.GetUpdatedCache(cr);
                         chain.Add(Hit(el));
                     }
                 }
             }
-            catch (ElementNotAvailableException) { }
-            catch (Exception ex) when (ex is InvalidOperationException || ex is System.Runtime.InteropServices.COMException || ex is ArgumentException || ex is TimeoutException)
+            catch (ElementNotAvailableException) { }   // the element went away: keep what was found
+            catch (Exception ex)
             {
-                Log.Warn("Element lookup stopped: " + ex.Message);
+                // an elevated window refuses access, a hung one times out: keep the part of the chain found so far
+                Log.Warn("Element lookup stopped: " + ex.GetType().Name + ": " + ex.Message);
             }
             return chain;
+        }
+
+        private static readonly HashSet<ControlType> Leafish = new HashSet<ControlType>
+        {
+            ControlType.Button, ControlType.SplitButton, ControlType.MenuItem, ControlType.ListItem, ControlType.TreeItem,
+            ControlType.TabItem, ControlType.Hyperlink, ControlType.CheckBox, ControlType.RadioButton, ControlType.ComboBox,
+            ControlType.Edit, ControlType.DataItem, ControlType.HeaderItem, ControlType.Text, ControlType.Image,
+            ControlType.ProgressBar, ControlType.Slider, ControlType.Spinner, ControlType.Thumb,
+        };
+
+        private static bool IsLeafish(AutomationElement el)
+        {
+            try { var t = el.Cached.ControlType; return t != null && Leafish.Contains(t); } catch { return false; }
+        }
+
+        private static bool IsDecoration(AutomationElement el)
+        {
+            try { var t = el.Cached.ControlType; return t == ControlType.Text || t == ControlType.Image; } catch { return false; }
         }
 
         private static ElementHit Hit(AutomationElement el)
@@ -111,7 +132,7 @@ namespace NoCap.Capture
                     var sp = (ScrollPattern)o;
                     if (horizontal ? sp.Current.HorizontallyScrollable : sp.Current.VerticallyScrollable) { owner = chain[i]; return sp; }
                 }
-                catch (Exception ex) when (ex is ElementNotAvailableException || ex is InvalidOperationException || ex is System.Runtime.InteropServices.COMException) { }
+                catch (Exception ex) { Log.Warn("Scroll pattern unavailable: " + ex.GetType().Name); }
             }
             return null;
         }

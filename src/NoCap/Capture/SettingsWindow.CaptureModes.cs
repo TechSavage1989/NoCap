@@ -15,6 +15,8 @@ namespace NoCap
     internal sealed partial class SettingsWindow
     {
         private bool _presetRecording;
+        /// <summary>Stacked layers: the Presets navigation icon (same 16 x 16 line style as Ui/Icons).</summary>
+        private const string PresetsIcon = "M8,2 L14,5 L8,8 L2,5 Z M2,8 L8,11 L14,8 M2,11 L8,14 L14,11";
 
         // ---------------- Capture page: capture modes card ----------------
 

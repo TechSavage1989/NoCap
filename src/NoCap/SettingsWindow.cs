@@ -96,7 +96,7 @@ namespace NoCap
             AddNav("general", Icons.Gear, "General");
             AddNav("capture", Icons.Camera, "Capture");
             AddNav("hotkeys", Icons.Text, "Hotkeys");
-            AddNav("presets", Icons.Camera, "Presets");   // capture modes area
+            AddNav("presets", PresetsIcon, "Presets");   // capture modes area
             AddNav("updates", Icons.Refresh, "App updates");
             AddNav("about", Icons.Check, "About");
 

@@ -65,6 +65,8 @@ namespace NoCap.Capture
                         Title = picker.SelectedTitle,
                     };
                     result.Info = CaptureInfoBuilder.ForWindow(picker.SelectedWindow, picker.SelectedRegion, action.ToString(), picker.SelectedTitle);
+                    if (action == CaptureAction.FixedRegion) // "Capture last region" repeats the frame
+                        s.LastRegion = new[] { result.Region.X, result.Region.Y, result.Region.Width, result.Region.Height };
                     return result;
                 }
             }
