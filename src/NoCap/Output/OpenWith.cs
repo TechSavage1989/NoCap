@@ -51,127 +51,209 @@ namespace NoCap.Output
         public static void Run(OpenWithProgram program, string file)
         {
             if (program == null || string.IsNullOrWhiteSpace(program.Path)) throw new InvalidOperationException("No program is set for this entry.");
-            string exe = Environment.ExpandEnvironmentVariables(program.Path.Trim().Trim('"'));
+            string target = AppCatalog.StoreTargetFor(program.Path.Trim());
+            if (AppCatalog.IsStoreTarget(target))
+            {
+                Log.Info("Open with " + program.Name + ": " + target + " " + file);
+                AppCatalog.ActivateForFile(target, file);
+                return;
+            }
+            string exe = Environment.ExpandEnvironmentVariables(target.Trim('"'));
             var psi = new ProcessStartInfo(exe, ExpandArguments(program.Arguments, file)) { UseShellExecute = true };
             try { psi.WorkingDirectory = System.IO.Path.GetDirectoryName(file); } catch (ArgumentException) { }
             Log.Info("Open with " + program.Name + ": " + exe + " " + psi.Arguments);
             using (Process.Start(psi)) { }
         }
 
+        /// <summary>A new list entry for an app found on this PC or picked by the user.</summary>
+        public static OpenWithProgram FromApp(InstalledApp app) => new OpenWithProgram
+        {
+            Name = app.Name, Path = AppCatalog.StoreTargetFor(app.Target), Arguments = DefaultArguments,
+        };
+
+        /// <summary>
+        /// Moves entries that point inside a Store app's versioned folder (C:\Program Files\WindowsApps\...) to the
+        /// app itself, so they survive app updates and start properly. Returns true when anything changed.
+        /// </summary>
+        public static bool Migrate(AppSettings s)
+        {
+            bool changed = false;
+            foreach (var p in s.OpenWithPrograms ?? new List<OpenWithProgram>())
+            {
+                string t = AppCatalog.StoreTargetFor(p.Path);
+                if (!string.Equals(t, p.Path, StringComparison.Ordinal)) { Log.Info("Open with " + p.Name + ": " + p.Path + " -> " + t); p.Path = t; changed = true; }
+            }
+            return changed;
+        }
+
         /// <summary>Seeds the list with editors found on this PC the first time (an empty list the user made stays empty).</summary>
         public static void EnsureSeeded(AppSettings s)
         {
-            if (s.OpenWithPrograms != null) return;
+            if (s.OpenWithPrograms != null) { Migrate(s); return; }
             s.OpenWithPrograms = new List<OpenWithProgram>();
-            try { s.OpenWithPrograms.AddRange(Detect()); }
+            try { s.OpenWithPrograms.AddRange(Detect().Select(FromApp)); }
             catch (Exception ex) { Log.Warn("Looking for image editors failed: " + ex.Message); }
         }
 
-        /// <summary>Adds detected editors that aren't in the list yet; returns how many were added.</summary>
-        public static int AddDetected(AppSettings s)
+        /// <summary>What "Find installed editors" did: the editors it added, and the ones already in the list.</summary>
+        internal sealed class DetectResult
+        {
+            public List<string> Added = new List<string>();
+            public List<string> AlreadyListed = new List<string>();
+        }
+
+        /// <summary>Adds detected editors that aren't in the list yet.</summary>
+        public static DetectResult AddDetected(AppSettings s) => AddDetected(s, Detect());
+
+        internal static DetectResult AddDetected(AppSettings s, IEnumerable<InstalledApp> found)
         {
             s.OpenWithPrograms = s.OpenWithPrograms ?? new List<OpenWithProgram>();
-            int added = 0;
-            foreach (var p in Detect())
+            Migrate(s);
+            var r = new DetectResult();
+            foreach (var app in found)
             {
-                if (s.OpenWithPrograms.Any(x => string.Equals(Normalize(x.Path), Normalize(p.Path), StringComparison.OrdinalIgnoreCase))) continue;
-                s.OpenWithPrograms.Add(p);
-                added++;
+                var entry = FromApp(app);
+                var existing = s.OpenWithPrograms.FirstOrDefault(x => SameTarget(x.Path, entry.Path));
+                if (existing != null) { r.AlreadyListed.Add(existing.Name); continue; }
+                s.OpenWithPrograms.Add(entry);
+                r.Added.Add(entry.Name);
             }
-            return added;
+            return r;
         }
 
-        private static string Normalize(string path)
+        internal static bool SameTarget(string a, string b)
         {
-            try { return System.IO.Path.GetFullPath(Environment.ExpandEnvironmentVariables((path ?? "").Trim().Trim('"'))); }
-            catch { return path ?? ""; }
+            a = AppCatalog.StoreTargetFor(a); b = AppCatalog.StoreTargetFor(b);
+            if (AppCatalog.IsStoreTarget(a) || AppCatalog.IsStoreTarget(b)) return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+            return string.Equals(AppCatalog.NormalizePath(a), AppCatalog.NormalizePath(b), StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>Paint, Paint.NET, Photoshop and GIMP, found through the App Paths registry key and their usual folders.</summary>
-        public static List<OpenWithProgram> Detect()
+        /// <summary>An image editor NoCap knows by name (as Windows lists it) and by program file name.</summary>
+        internal sealed class KnownEditor
         {
-            var found = new List<OpenWithProgram>();
-            void Add(string name, string path)
+            public string Name;
+            public Regex Title;
+            public string[] Exes;
+            public KnownEditor(string name, string title, params string[] exes)
             {
-                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
-                if (found.Any(f => string.Equals(f.Path, path, StringComparison.OrdinalIgnoreCase) || f.Name == name)) return;
-                found.Add(new OpenWithProgram { Name = name, Path = path, Arguments = DefaultArguments });
+                Name = name; Exes = exes;
+                Title = new Regex(title, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             }
-
-            string sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
-            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            string pf64 = Environment.GetEnvironmentVariable("ProgramW6432");
-
-            Add("Paint", AppPath("mspaint.exe"));
-            Add("Paint", Path.Combine(sys, "mspaint.exe"));
-            Add("Paint", Path.Combine(local, "Microsoft", "WindowsApps", "mspaint.exe")); // Windows 11 Paint app alias
-            Add("Paint.NET", AppPath("PaintDotNet.exe"));
-            foreach (var root in new[] { pf64, pf }.Where(r => !string.IsNullOrEmpty(r)).Distinct())
-                Add("Paint.NET", Path.Combine(root, "paint.net", "PaintDotNet.exe"));
-            Add("Adobe Photoshop", AppPath("Photoshop.exe"));
-            foreach (var key in AppPathKeys().Where(k => k.StartsWith("gimp", StringComparison.OrdinalIgnoreCase) && k.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)).OrderByDescending(k => k))
-                Add("GIMP", AppPath(key));
-            foreach (var root in new[] { pf64, pf }.Where(r => !string.IsNullOrEmpty(r)).Distinct())
+            public bool MatchesExe(string path)
             {
-                foreach (var dir in SafeDirs(root, "GIMP*"))
-                {
-                    var exe = SafeFiles(Path.Combine(dir, "bin"), "gimp-*.exe").Where(f => !Path.GetFileName(f).StartsWith("gimp-console", StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f).FirstOrDefault();
-                    Add("GIMP", exe);
-                }
+                string f;
+                try { f = System.IO.Path.GetFileName(path ?? ""); } catch (ArgumentException) { return false; }
+                return Exes.Any(e => e.Contains("*") ? Regex.IsMatch(f, "^" + Regex.Escape(e).Replace("\\*", ".*") + "$", RegexOptions.IgnoreCase) : string.Equals(f, e, StringComparison.OrdinalIgnoreCase));
             }
+        }
+
+        internal static readonly KnownEditor[] Editors =
+        {
+            new KnownEditor("Paint", @"^(Microsoft )?Paint$", "mspaint.exe"),
+            new KnownEditor("Paint 3D", @"^Paint 3D$"),
+            new KnownEditor("Paint.NET", @"^paint\.net\b", "PaintDotNet.exe"),
+            new KnownEditor("Adobe Photoshop", @"^Adobe Photoshop(?! (Express|Lightroom|Elements|Camera Raw))\b", "Photoshop.exe"),
+            new KnownEditor("Photoshop Elements", @"^(Adobe )?Photoshop Elements( \d+)?( Editor)?$", "PhotoshopElementsEditor.exe"),
+            new KnownEditor("Photoshop Express", @"^(Adobe )?Photoshop Express$"),
+            new KnownEditor("Adobe Illustrator", @"^Adobe Illustrator\b", "Illustrator.exe"),
+            new KnownEditor("GIMP", @"^GIMP\b", "gimp-*.exe", "gimp.exe"),
+            new KnownEditor("Krita", @"^Krita\b", "krita.exe"),
+            new KnownEditor("Affinity Photo", @"^Affinity Photo\b"),
+            new KnownEditor("Affinity Designer", @"^Affinity Designer\b"),
+            new KnownEditor("Affinity", @"^Affinity$"),
+            new KnownEditor("Snagit Editor", @"^Snagit( \d+)? Editor$", "SnagitEditor.exe"),
+            new KnownEditor("IrfanView", @"^IrfanView\b", "i_view64.exe", "i_view32.exe"),
+            new KnownEditor("XnView MP", @"^XnView( MP)?\b", "xnviewmp.exe", "xnview.exe"),
+            new KnownEditor("FastStone Image Viewer", @"^FastStone Image Viewer\b", "FSViewer.exe"),
+            new KnownEditor("Inkscape", @"^Inkscape\b", "inkscape.exe"),
+            new KnownEditor("PaintShop Pro", @"PaintShop Pro\b", "Corel PaintShop Pro.exe", "Corel PaintShop Pro (64-bit).exe"),
+            new KnownEditor("Pinta", @"^Pinta\b", "Pinta.exe"),
+            new KnownEditor("Photo Pos Pro", @"^Photo Pos Pro\b"),
+            new KnownEditor("Photos", @"^(Microsoft )?Photos$"),
+        };
+
+        /// <summary>Image editors on this PC, from the Start menu and Applications folder, App Paths, the installed programs list and usual folders.</summary>
+        public static List<InstalledApp> Detect()
+        {
+            List<InstalledApp> listed = null, appPaths = null, uninstall = null;
+            try { listed = AppCatalog.ListAll(); } catch (Exception ex) { Log.Warn("App list failed: " + ex.Message); }
+            try { appPaths = AppCatalog.AppPaths(); } catch (Exception ex) { Log.Warn("App Paths failed: " + ex.Message); }
+            try { uninstall = AppCatalog.UninstallEntries(); } catch (Exception ex) { Log.Warn("Installed programs list failed: " + ex.Message); }
+            var found = DetectFrom(listed, appPaths, uninstall, FixedLocations(), AppCatalog.Exists);
+            Log.Info("Image editors found: " + (found.Count == 0 ? "none" : string.Join("; ", found.Select(f => f.Name + " (" + f.Source + ")"))));
             return found;
         }
 
-        private const string AppPathsKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths";
-
-        private static IEnumerable<RegistryKey> AppPathRoots()
+        /// <summary>The matching rules on their own, so the self-test can feed them made-up entries.</summary>
+        internal static List<InstalledApp> DetectFrom(IEnumerable<InstalledApp> listed, IEnumerable<InstalledApp> appPaths, IEnumerable<InstalledApp> uninstall, IEnumerable<InstalledApp> fixedPaths, Func<string, bool> exists)
         {
-            var roots = new List<RegistryKey>();
-            foreach (var hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
-                foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
-                {
-                    try
-                    {
-                        var b = RegistryKey.OpenBaseKey(hive, view);
-                        var k = b.OpenSubKey(AppPathsKey);
-                        if (k != null) roots.Add(k);
-                    }
-                    catch (Exception ex) { Log.Warn("App Paths unreadable: " + ex.Message); }
-                }
-            return roots;
-        }
-
-        private static IEnumerable<string> AppPathKeys()
-        {
-            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var root in AppPathRoots())
-                using (root) { try { foreach (var n in root.GetSubKeyNames()) names.Add(n); } catch { } }
-            return names;
-        }
-
-        /// <summary>The program registered under App Paths for an exe name, or null.</summary>
-        public static string AppPath(string exeName)
-        {
-            foreach (var root in AppPathRoots())
+            var found = new List<InstalledApp>();
+            void Add(string name, string target, string source)
             {
-                using (root)
-                {
-                    try
-                    {
-                        using (var k = root.OpenSubKey(exeName))
-                        {
-                            var v = k?.GetValue(null) as string;
-                            if (string.IsNullOrWhiteSpace(v)) continue;
-                            v = Environment.ExpandEnvironmentVariables(v.Trim().Trim('"'));
-                            if (File.Exists(v)) return v;
-                        }
-                    }
-                    catch { }
-                }
+                if (string.IsNullOrWhiteSpace(target)) return;
+                target = AppCatalog.StoreTargetFor(target.Trim().Trim('"'));
+                if (!exists(target)) return;
+                if (found.Any(f => SameTarget(f.Target, target))) return;
+                if (!AppCatalog.IsStoreTarget(target) && AppCatalog.IsNoise(name, target)) return;
+                found.Add(new InstalledApp { Name = name, Target = target, Source = source });
             }
-            return null;
+
+            foreach (var a in listed ?? Enumerable.Empty<InstalledApp>())
+            {
+                var ed = Editors.FirstOrDefault(e => e.Title.IsMatch(a.Name ?? ""));
+                if (ed != null && !AppCatalog.IsNoise(a.Name, a.Target)) Add(a.Name.Trim(), a.Target, a.Source);
+            }
+            foreach (var a in appPaths ?? Enumerable.Empty<InstalledApp>())
+            {
+                var ed = Editors.FirstOrDefault(e => e.MatchesExe(a.Target));
+                if (ed != null) Add(ed.Name, a.Target, a.Source);
+            }
+            foreach (var a in uninstall ?? Enumerable.Empty<InstalledApp>())
+            {
+                var ed = Editors.FirstOrDefault(e => e.Title.IsMatch(a.Name ?? ""));
+                if (ed == null || AppCatalog.IsNoise(a.Name, "x.exe")) continue;
+                string exe = a.Target != null && ed.MatchesExe(a.Target) ? a.Target : null;
+                if (exe == null && !string.IsNullOrEmpty(a.InstallLocation))
+                    foreach (var e in ed.Exes.Where(x => !x.Contains("*")))
+                    {
+                        string c = System.IO.Path.Combine(a.InstallLocation, e);
+                        if (exists(c)) { exe = c; break; }
+                    }
+                if (exe == null && a.Target != null && !System.IO.Path.GetFileName(a.Target).StartsWith("unins", StringComparison.OrdinalIgnoreCase) && ed.Exes.Length == 0) exe = a.Target;
+                Add(a.Name.Trim(), exe, a.Source);
+            }
+            foreach (var a in fixedPaths ?? Enumerable.Empty<InstalledApp>()) Add(a.Name, a.Target, a.Source);
+            return found;
         }
+
+        /// <summary>Where the classic editors install when nothing else lists them.</summary>
+        private static List<InstalledApp> FixedLocations()
+        {
+            var list = new List<InstalledApp>();
+            string sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            void F(string name, string path) => list.Add(new InstalledApp { Name = name, Target = path, Source = "Usual folder" });
+            F("Paint", System.IO.Path.Combine(local, "Microsoft", "WindowsApps", "mspaint.exe")); // Windows 11 Paint's app alias
+            F("Paint", System.IO.Path.Combine(sys, "mspaint.exe"));
+            foreach (var root in ProgramFilesRoots())
+            {
+                F("Paint.NET", System.IO.Path.Combine(root, "paint.net", "PaintDotNet.exe"));
+                F("Krita", System.IO.Path.Combine(root, "Krita (x64)", "bin", "krita.exe"));
+                F("IrfanView", System.IO.Path.Combine(root, "IrfanView", "i_view64.exe"));
+                foreach (var dir in SafeDirs(root, "GIMP*"))
+                {
+                    var exe = SafeFiles(System.IO.Path.Combine(dir, "bin"), "gimp-*.exe").Where(f => !System.IO.Path.GetFileName(f).StartsWith("gimp-console", StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f).FirstOrDefault();
+                    if (exe != null) F("GIMP", exe);
+                }
+                foreach (var dir in SafeDirs(System.IO.Path.Combine(root, "Adobe"), "Adobe Photoshop*"))
+                    F(System.IO.Path.GetFileName(dir), System.IO.Path.Combine(dir, "Photoshop.exe"));
+            }
+            return list;
+        }
+
+        private static IEnumerable<string> ProgramFilesRoots() =>
+            new[] { Environment.GetEnvironmentVariable("ProgramW6432"), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) }
+                .Where(r => !string.IsNullOrEmpty(r)).Distinct(StringComparer.OrdinalIgnoreCase);
 
         private static IEnumerable<string> SafeDirs(string root, string pattern)
         {

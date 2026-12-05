@@ -54,6 +54,7 @@ namespace NoCap
 
             Section("Settings", () => TestSettings());
             Section("Hotkeys", () => TestHotkeys());
+            Section("Hold to capture", () => TestHold());
             Section("Image files", () => TestImageFiles(settings));
             Section("Editor", () => TestEditor(settings));
             Section("Theme contrast", () => TestContrast());
@@ -63,6 +64,7 @@ namespace NoCap
             Section("Portable update swap", () => TestPortableSwap());
             // feature areas live in SelfTest.<Area>.cs as partial methods
             Section("Capture modes", () => TestCaptureModes(settings));
+            Section("Capture overlay", () => TestOverlay(settings));
             Section("Editor tools and effects", () => TestEditorTools(settings));
             Section("Output formats and destinations", () => TestOutputs(settings));
             Section("Library and text recognition", () => TestLibrary(settings));
@@ -77,6 +79,7 @@ namespace NoCap
         }
 
         static partial void TestCaptureModes(AppSettings settings);
+        static partial void TestOverlay(AppSettings settings);
         static partial void TestEditorTools(AppSettings settings);
         static partial void TestOutputs(AppSettings settings);
         static partial void TestLibrary(AppSettings settings);

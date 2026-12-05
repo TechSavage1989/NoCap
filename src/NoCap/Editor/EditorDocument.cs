@@ -25,6 +25,7 @@ namespace NoCap.Editor
         public CaptureInfo Info;
         public bool Dirty;
         public double Zoom = -1;      // remembered per tab; -1 = not shown yet
+        public bool FitMode = true;   // follows the window size (never above 100%) until the user zooms by hand
 
         public State Snapshot() => new State { Image = Image, Items = Items.Select(i => i.Clone()).ToList() };
 

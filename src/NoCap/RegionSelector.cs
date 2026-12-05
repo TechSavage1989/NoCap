@@ -24,7 +24,18 @@ namespace NoCap
     internal sealed class RegionSelector : Form
     {
         private readonly Bitmap _frozen;
-        private readonly Bitmap _dimmed;
+        // GDI surfaces: a frame copies only the strips that changed (crosshair, outline, label, magnifier) from these
+        private readonly DibSurface _frozenSurface, _dimSurface, _back;
+        private Rectangle[] _paintRects;
+        private List<Rectangle> _drawn = new List<Rectangle>();
+        private Rectangle _drawnSel = Rectangle.Empty;
+        private readonly Font _labelFont = new Font("Segoe UI", 9f, FontStyle.Regular, GraphicsUnit.Point);
+        private readonly Font _badgeFont = new Font("Segoe UI", 9f, FontStyle.Bold, GraphicsUnit.Point);
+        private readonly Font _monoFont = new Font("Consolas", 9f, FontStyle.Regular, GraphicsUnit.Point);
+        private readonly SolidBrush _labelBack = new SolidBrush(LabelBack), _labelFore = new SolidBrush(LabelText);
+        private readonly Pen _accentPen = new Pen(Accent, 2), _accentThin = new Pen(Accent, 1), _gridPen = new Pen(Color.FromArgb(40, 255, 255, 255));
+        private readonly Pen _crossPen = new Pen(Color.FromArgb(180, Accent), 1) { DashStyle = DashStyle.Dash };
+        private bool _pickedScreen;
         private readonly Rectangle _virtual;
         private readonly List<SnapTarget> _targets;
         private readonly bool _magnifier;
@@ -33,7 +44,6 @@ namespace NoCap
         private bool _dragCtrl;
         private Point _dragStart;
         private Point _cursor;
-        private Rectangle _lastDirty = Rectangle.Empty;
 
         // element chain under the pointer: [top-level window, ..., innermost element]; _chainIndex is the highlighted one
         private List<SnapTarget> _chain = new List<SnapTarget>();
@@ -43,6 +53,7 @@ namespace NoCap
         private ElementProbeWorker _probe;
         private readonly List<Rectangle> _multi = new List<Rectangle>();   // client coordinates
         private readonly Rectangle[] _monitors;
+        private readonly List<SnapTarget> _screens;
 
         private static readonly Color Accent = Color.FromArgb(0x08, 0xB9, 0xF2);
         private static readonly Color LabelBack = Color.FromArgb(235, 0x0d, 0x11, 0x19);
@@ -74,8 +85,17 @@ namespace NoCap
             _magnifier = showMagnifier;
             _windowMode = startInWindowMode;
             _targets = ScreenCapture.SnapTargets();
-            _dimmed = MakeDimmed(frozen);
-            _monitors = Screen.AllScreens.Select(s => s.Bounds).ToArray();
+            _frozenSurface = DibSurface.From(frozen);
+            _dimSurface = _frozenSurface.Veiled(Color.FromArgb(0x0d, 0x11, 0x19), 120);
+            _back = new DibSurface(frozen.Width, frozen.Height);
+            var screens = Screen.AllScreens;
+            _monitors = screens.Select(s => s.Bounds).ToArray();
+            _screens = screens.Select((sc, i) => new SnapTarget
+            {
+                Bounds = Rectangle.Intersect(sc.Bounds, virtualBounds), IsScreen = true,
+                Title = screens.Length == 1 ? "Screen" : "Screen " + (i + 1) + (sc.Primary ? " (main)" : ""),
+                Label = screens.Length == 1 ? "Screen" : "Screen " + (i + 1) + (sc.Primary ? " (main)" : ""),
+            }).ToList();
 
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
@@ -85,7 +105,9 @@ namespace NoCap
             KeyPreview = true;
             Cursor = Cursors.Cross;
             Bounds = virtualBounds;
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Opaque, true);
+            // painted from GDI back buffers (see OnPaint), so no WinForms double buffer: that would repaint the whole bounding box
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.Opaque, true);
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.DoubleBuffer, false);
             Text = "NoCap region";
         }
 
@@ -103,12 +125,30 @@ namespace NoCap
         {
             // Spanning monitors with different DPI must not resize the overlay.
             if (m.Msg == Native.WM_DPICHANGED) { m.Result = IntPtr.Zero; return; }
+            if (m.Msg == WM_PAINT) _paintRects = UpdateRects();
             base.WndProc(ref m);
+        }
+
+        private static RegionSelector _open;
+
+        /// <summary>Brings an open picker to the front, if there is one.</summary>
+        public static void BringOpenToFront()
+        {
+            var p = _open;
+            if (p == null || p.IsDisposed || !p.Visible) return;
+            try { p.TopMost = true; p.Activate(); Native.SetForegroundWindow(p.Handle); } catch (Exception ex) { Log.Warn("Couldn't bring the picker forward: " + ex.Message); }
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (_open == this) _open = null;
+            base.OnFormClosed(e);
         }
 
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            _open = this;
             Bounds = _virtual;
             Activate();
             Native.SetForegroundWindow(Handle);
@@ -116,18 +156,6 @@ namespace NoCap
             var p = PointToClient(Cursor.Position);
             UpdateCursor(p, force: true);
             Invalidate();
-        }
-
-        private static Bitmap MakeDimmed(Bitmap src)
-        {
-            var dim = new Bitmap(src.Width, src.Height, PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(dim))
-            using (var veil = new SolidBrush(Color.FromArgb(120, 0x0d, 0x11, 0x19)))
-            {
-                g.DrawImageUnscaled(src, 0, 0);
-                g.FillRectangle(veil, 0, 0, src.Width, src.Height);
-            }
-            return dim;
         }
 
         // ---------- input ----------
@@ -230,7 +258,7 @@ namespace NoCap
                 if (hover == null) { UpdateCursor(p, force: true); Invalidate(); return; }
                 rect = ToClient(hover.Bounds);
                 title = hover.Title ?? "";
-                if (!Collecting) SelectedWindow = TopOf(hover);
+                if (!Collecting) { SelectedWindow = TopOf(hover); _pickedScreen = hover.IsScreen; }
             }
             rect.Intersect(new Rectangle(0, 0, _frozen.Width, _frozen.Height));
             if (Collecting)
@@ -252,7 +280,7 @@ namespace NoCap
             SelectedRegion = ToScreen(clientRect);
             SelectedRegions.Clear();
             SelectedRegions.Add(SelectedRegion);
-            if (SelectedWindow == IntPtr.Zero) SelectedWindow = WindowAt(Center(SelectedRegion), out _);
+            if (SelectedWindow == IntPtr.Zero && !_pickedScreen) SelectedWindow = WindowAt(Center(SelectedRegion), out _);
             if (string.IsNullOrEmpty(SelectedTitle) && SelectedWindow != IntPtr.Zero) SelectedTitle = Native.WindowText(SelectedWindow);
             DialogResult = DialogResult.OK;
             Close();
@@ -292,15 +320,26 @@ namespace NoCap
 
         private SnapTarget Hover => _chainIndex >= 0 && _chainIndex < _chain.Count ? _chain[_chainIndex] : null;
 
+        /// <summary>The window in the chain (the level below the screen), or null over the desktop.</summary>
+        private SnapTarget ChainTop => _chain.FirstOrDefault(t => t.IsTopLevel);
+
         private static IntPtr TopOf(SnapTarget t)
         {
-            if (t == null) return IntPtr.Zero;
+            if (t == null || t.IsScreen) return IntPtr.Zero;
             if (t.IsTopLevel) return t.Handle;
             IntPtr root = CaptureNative.GetAncestor(t.Handle, CaptureNative.GA_ROOT);
             return root != IntPtr.Zero ? root : t.Handle;
         }
 
-        private SnapTarget TopAt(Point screen) => _targets.FirstOrDefault(t => t.IsTopLevel && t.Bounds.Contains(screen));
+        /// <summary>The topmost window under the point; null over the desktop.</summary>
+        private SnapTarget TopAt(Point screen)
+        {
+            var t = _targets.FirstOrDefault(x => x.IsTopLevel && x.Bounds.Contains(screen));
+            return t == null || t.IsDesktop ? null : t;
+        }
+
+        private SnapTarget ScreenAt(Point screen) =>
+            _screens.FirstOrDefault(s => s.Bounds.Contains(screen)) ?? _screens.FirstOrDefault() ?? new SnapTarget { Bounds = _virtual, IsScreen = true, Title = "Screen", Label = "Screen" };
 
         private IntPtr WindowAt(Point screen, out string title)
         {
@@ -309,24 +348,115 @@ namespace NoCap
             return top?.Handle ?? IntPtr.Zero;
         }
 
-        /// <summary>Builds the chain from window handles right away, then asks UI Automation for the finer one.</summary>
-        private void RebuildChain(Point screenPoint)
+        /// <summary>
+        /// The levels under the pointer, outermost first: the screen, the window, its title bar or content area,
+        /// then panes and controls (UI Automation when it answered, child windows otherwise). Levels that would select
+        /// the same pixels are merged.
+        /// </summary>
+        internal static List<SnapTarget> BuildChain(Point p, SnapTarget screen, SnapTarget top, IList<ElementHit> hits, IEnumerable<SnapTarget> childWindows, SnapTarget part, bool windowMode)
         {
-            _chainPoint = screenPoint;
-            _chain = new List<SnapTarget>();
-            _chainIndex = -1;
-            _walked = false;
-            var top = TopAt(screenPoint);
-            if (top == null) return;
-            _chain.Add(top);
-            if (!_windowMode)
+            var chain = new List<SnapTarget>();
+            if (top == null || !Near(top.Bounds, screen.Bounds)) chain.Add(screen);
+            if (top == null) return chain;
+            chain.Add(top);
+            if (windowMode) return chain;
+            if (hits != null && hits.Count >= 2)
             {
-                var children = _targets.Where(t => !t.IsTopLevel && t.Bounds.Contains(screenPoint) && TopOf(t) == top.Handle)
-                                       .OrderByDescending(t => (long)t.Bounds.Width * t.Bounds.Height);
-                foreach (var c in children) if (c.Bounds != _chain[_chain.Count - 1].Bounds) _chain.Add(c);
-                _probe?.Request(top.Handle, screenPoint);
+                for (int i = 1; i < hits.Count; i++)
+                {
+                    var r = Rectangle.Intersect(hits[i].Bounds, top.Bounds);
+                    if (r.Width < 4 || r.Height < 4 || !r.Contains(p)) continue;
+                    AddNested(chain, new SnapTarget { Handle = top.Handle, Bounds = r, Title = top.Title, Label = hits[i].Label });
+                }
             }
-            _chainIndex = _chain.Count - 1;
+            else
+            {
+                foreach (var c in (childWindows ?? Enumerable.Empty<SnapTarget>()).Where(c => c.Bounds.Contains(p)).OrderByDescending(c => (long)c.Bounds.Width * c.Bounds.Height))
+                    AddNested(chain, c);
+            }
+            if (part != null && part.Bounds.Contains(p)) InsertNested(chain, part);
+            return chain;
+        }
+
+        /// <summary>Two boxes that select practically the same pixels.</summary>
+        internal static bool Near(Rectangle a, Rectangle b, int slack = 3) =>
+            Math.Abs(a.Left - b.Left) <= slack && Math.Abs(a.Top - b.Top) <= slack && Math.Abs(a.Right - b.Right) <= slack && Math.Abs(a.Bottom - b.Bottom) <= slack;
+
+        private static bool Inside(Rectangle inner, Rectangle outer, int slack = 3) =>
+            inner.Left >= outer.Left - slack && inner.Top >= outer.Top - slack && inner.Right <= outer.Right + slack && inner.Bottom <= outer.Bottom + slack;
+
+        private static void AddNested(List<SnapTarget> chain, SnapTarget t)
+        {
+            var last = chain[chain.Count - 1];
+            if (Near(t.Bounds, last.Bounds))
+            {
+                // the same box: keep the more specific name, never replace the window or screen
+                if (!last.IsTopLevel && !last.IsScreen) chain[chain.Count - 1] = t;
+                return;
+            }
+            if (!Inside(t.Bounds, last.Bounds)) return; // not inside its parent: an off-screen or overlapping element
+            chain.Add(t);
+        }
+
+        /// <summary>Puts the title bar or content area between the window and the elements inside it.</summary>
+        private static void InsertNested(List<SnapTarget> chain, SnapTarget part)
+        {
+            int at = chain.FindLastIndex(c => Inside(part.Bounds, c.Bounds));
+            if (at < 0) return;
+            if (Near(part.Bounds, chain[at].Bounds)) return;
+            if (at + 1 < chain.Count)
+            {
+                var next = chain[at + 1];
+                if (Near(next.Bounds, part.Bounds)) return;          // UI Automation already has it (e.g. a TitleBar element)
+                if (!Inside(next.Bounds, part.Bounds)) return;       // the elements don't fit inside it: theirs is the better picture
+            }
+            chain.Insert(at + 1, part);
+        }
+
+        /// <summary>The title bar, menu bar (between the title bar and the client area) or content area of a window, whichever holds the point.</summary>
+        private static SnapTarget WindowPart(SnapTarget top, Point p)
+        {
+            if (top == null) return null;
+            var tb = top.Bounds;
+            var client = Rectangle.Intersect(CaptureNative.ClientBounds(top.Handle), tb);
+            if (client.Width < 8 || client.Height < 8 || Near(client, tb, 2)) return null;
+            if (client.Contains(p)) return new SnapTarget { Handle = top.Handle, Bounds = client, Title = top.Title, Label = "Window content" };
+            if (p.Y >= client.Top || p.X < tb.Left || p.X >= tb.Right) return null; // a side or bottom border
+            // above the client area: the caption, and a classic menu bar under it
+            var caption = CaptureNative.TitleBarBounds(top.Handle);
+            int captionBottom = caption.Height > 0 ? Math.Min(Math.Max(caption.Bottom, tb.Top), client.Top) : client.Top;
+            if (p.Y < captionBottom)
+            {
+                var bar = Rectangle.FromLTRB(tb.Left, tb.Top, tb.Right, captionBottom);
+                return bar.Height >= 8 ? new SnapTarget { Handle = top.Handle, Bounds = bar, Title = top.Title, Label = "Title bar" } : null;
+            }
+            var menu = Rectangle.FromLTRB(client.Left, captionBottom, client.Right, client.Top);
+            return menu.Height >= 8 ? new SnapTarget { Handle = top.Handle, Bounds = menu, Title = top.Title, Label = "Menu bar" } : null;
+        }
+
+        private readonly Dictionary<IntPtr, List<SnapTarget>> _childWindows = new Dictionary<IntPtr, List<SnapTarget>>();
+
+        private List<SnapTarget> ChildWindowsOf(SnapTarget top)
+        {
+            if (!_childWindows.TryGetValue(top.Handle, out var list))
+                _childWindows[top.Handle] = list = _targets.Where(t => !t.IsTopLevel && TopOf(t) == top.Handle).ToList();
+            return list;
+        }
+
+        /// <summary>Rebuilds the chain for the point from what is known right now (child windows, elements already looked up).</summary>
+        private void Rebuild(Point screenPoint, IList<ElementHit> hits = null, bool lookUp = true)
+        {
+            var keep = _walked ? Hover?.Bounds : null;
+            var top = TopAt(screenPoint);
+            if (hits == null && top != null && !_windowMode && _probe != null) hits = _probe.Tree.Cached(top.Handle, screenPoint);
+            var children = top == null || _windowMode ? null : ChildWindowsOf(top);
+            var part = _windowMode ? null : WindowPart(top, screenPoint);
+            _chainPoint = screenPoint;
+            _chain = BuildChain(screenPoint, ScreenAt(screenPoint), top, hits, children, part, _windowMode);
+            int idx = keep.HasValue ? _chain.FindLastIndex(c => c.Bounds == keep.Value && c.Bounds.Contains(screenPoint)) : -1;
+            if (idx < 0) _walked = false;
+            _chainIndex = idx >= 0 ? idx : _chain.Count - 1;
+            if (lookUp && top != null && !_windowMode) _probe?.Request(top.Handle, screenPoint);
         }
 
         private void OnProbeDone(IntPtr window, Point screenPoint, List<ElementHit> hits)
@@ -342,27 +472,15 @@ namespace NoCap
 
         private void ApplyProbe(IntPtr window, Point screenPoint, List<ElementHit> hits)
         {
-            if (IsDisposed || _windowMode || Mode == PickerMode.Fixed) return;
-            if (screenPoint != _chainPoint || _chain.Count == 0 || _chain[0].Handle != window) return;
-            var top = _chain[0];
-            var chain = new List<SnapTarget> { top };
-            for (int i = 1; i < hits.Count; i++)
-            {
-                var r = Rectangle.Intersect(hits[i].Bounds, top.Bounds);
-                if (r.Width < 4 || r.Height < 4) continue;
-                var last = chain[chain.Count - 1];
-                var t = new SnapTarget { Handle = top.Handle, Bounds = r, Title = top.Title, Label = hits[i].Label, IsTopLevel = false };
-                if (r == last.Bounds) { if (!last.IsTopLevel) chain[chain.Count - 1] = t; continue; } // same box: keep the inner name
-                chain.Add(t);
-            }
-            if (chain.Count < 2) return;
-            // keep the element the user walked to when it's still in the new chain
-            var keep = _walked ? Hover?.Bounds : null;
-            _chain = chain;
-            int idx = keep.HasValue ? chain.FindLastIndex(c => c.Bounds == keep.Value) : -1;
-            _chainIndex = idx >= 0 ? idx : chain.Count - 1;
-            if (idx < 0) _walked = false;
-            if (!_dragging) RefreshOverlay();
+            if (IsDisposed || _windowMode || Mode == PickerMode.Fixed || _dragging) return;
+            if (screenPoint != _chainPoint || ChainTop?.Handle != window) return;
+            var before = Hover?.Bounds;
+            int count = _chain.Count;
+            var keepWalked = _walked;
+            _walked = true; // keep the highlighted level if it's still there, otherwise the deepest
+            Rebuild(screenPoint, hits, lookUp: false);
+            if (!keepWalked) { _walked = false; _chainIndex = _chain.Count - 1; }
+            if (Hover?.Bounds != before || _chain.Count != count) Repaint();
         }
 
         private void WalkChain(int delta)
@@ -372,7 +490,7 @@ namespace NoCap
             if (i == _chainIndex) return;
             _chainIndex = i;
             _walked = true;
-            RefreshOverlay();
+            Repaint();
         }
 
         private void UpdateCursor(Point p, bool force = false)
@@ -380,48 +498,9 @@ namespace NoCap
             if (!force && p == _cursor) return;
             _cursor = p;
             if (Mode == PickerMode.Fixed) { _chain = new List<SnapTarget>(); _chainIndex = -1; }
-            else if (!_dragging)
-            {
-                var screenPoint = ToScreen(p);
-                // keep the chain (and an element walked to) while the pointer stays inside the same innermost element
-                var inner = _chain.Count > 0 ? _chain[_chain.Count - 1] : null;
-                var top = TopAt(screenPoint);
-                bool sameWindow = !force && inner != null && top == _chain[0];
-                if (!sameWindow) RebuildChain(screenPoint);
-                else if (!_windowMode)
-                {
-                    if (!inner.Bounds.Contains(screenPoint))
-                    {
-                        if (_probe == null) RebuildChain(screenPoint);
-                        else
-                        {
-                            // left an element but not the window: keep the ancestors that still hold the pointer until the lookup answers
-                            int keep = _chain.FindLastIndex(c => c.Bounds.Contains(screenPoint));
-                            _chain = _chain.Take(Math.Max(1, keep + 1)).ToList();
-                            _chainIndex = _chain.Count - 1;
-                            _walked = false;
-                        }
-                    }
-                    if (_probe != null) { _chainPoint = screenPoint; _probe.Request(_chain[0].Handle, screenPoint); }
-                }
-            }
-            RefreshOverlay();
-            // Crosshair lines span the whole overlay: repaint their old and new strips.
-            Invalidate(new Rectangle(0, _lastCross.Y - 1, Width, 3));
-            Invalidate(new Rectangle(_lastCross.X - 1, 0, 3, Height));
-            Invalidate(new Rectangle(0, p.Y - 1, Width, 3));
-            Invalidate(new Rectangle(p.X - 1, 0, 3, Height));
-            _lastCross = p;
+            else if (!_dragging) Rebuild(ToScreen(p)); // instant from what's known; the element lookup refines it off the UI thread
+            Repaint();
         }
-
-        private void RefreshOverlay()
-        {
-            var dirty = OverlayBounds();
-            Invalidate(Rectangle.Union(dirty, _lastDirty));
-            _lastDirty = dirty;
-        }
-
-        private Point _lastCross;
 
         private Rectangle FixedRect() => ToClient(CaptureGeometry.ClampFixed(ToScreen(_cursor), FixedSize, _monitors, _virtual));
 
@@ -442,27 +521,66 @@ namespace NoCap
             return h != null ? ToClient(h.Bounds) : Rectangle.Empty;
         }
 
-        private Rectangle OverlayBounds()
-        {
-            var r = CurrentRect();
-            var b = r.IsEmpty ? new Rectangle(_cursor, Size.Empty) : r;
-            b = Rectangle.Union(b, MagnifierRect());
-            b = Rectangle.Union(b, LabelRect(r));
-            b.Inflate(8, 8);
-            return b;
-        }
-
         // ---------- painting ----------
+        // Each frame invalidates only what moved: the crosshair strips, the selection's outline and the band between
+        // its old and new edges, the label and the magnifier. OnPaint rebuilds those rectangles in a back buffer from
+        // the frozen and dimmed screens (plain BitBlts), draws the overlay on top, and copies them to the window.
+
+        private const int WM_PAINT = 0x000F;
         private const int MagCells = 15, MagZoom = 8;
         private const int MagSize = MagCells * MagZoom;
         private const int LabelWidth = 560;
+        private int ClientW => _virtual.Width;
+        private int ClientH => _virtual.Height;
+
+        /// <summary>For the self-test: collects what a frame would repaint instead of invalidating the window.</summary>
+        internal List<Rectangle> TestDirty { get; set; }
+
+        private void Repaint()
+        {
+            var sel = CurrentRect();
+            var now = OverlayRects(sel);
+            using (var rgn = new Region(Rectangle.Empty))
+            {
+                foreach (var r in _drawn) rgn.Union(r);
+                foreach (var r in now) rgn.Union(r);
+                if (sel != _drawnSel)
+                {
+                    using (var x = new Region(sel)) { x.Xor(_drawnSel); rgn.Union(x); }
+                }
+                if (TestDirty != null) using (var m = new Matrix()) TestDirty.AddRange(rgn.GetRegionScans(m).Select(Rectangle.Round));
+                else if (IsHandleCreated) Invalidate(rgn);
+            }
+            _drawn = now;
+            _drawnSel = sel;
+        }
+
+        /// <summary>Everything the overlay draws this frame, as rectangles (the dimmed or clear screen shows elsewhere).</summary>
+        private List<Rectangle> OverlayRects(Rectangle sel)
+        {
+            var list = new List<Rectangle>
+            {
+                new Rectangle(0, _cursor.Y - 1, ClientW, 3),
+                new Rectangle(_cursor.X - 1, 0, 3, ClientH),
+            };
+            if (!sel.IsEmpty)
+            {
+                list.Add(new Rectangle(sel.Left - 2, sel.Top - 2, sel.Width + 4, 5));
+                list.Add(new Rectangle(sel.Left - 2, sel.Bottom - 3, sel.Width + 4, 5));
+                list.Add(new Rectangle(sel.Left - 2, sel.Top - 2, 5, sel.Height + 4));
+                list.Add(new Rectangle(sel.Right - 3, sel.Top - 2, 5, sel.Height + 4));
+            }
+            var label = LabelRect(sel); label.Inflate(2, 2); list.Add(label);
+            if (_magnifier) { var m = MagnifierRect(); m.Inflate(2, 2); list.Add(m); }
+            return list;
+        }
 
         private Rectangle MagnifierRect()
         {
             if (!_magnifier) return Rectangle.Empty;
             int x = _cursor.X + 24, y = _cursor.Y + 24;
-            if (x + MagSize + 4 > Width) x = _cursor.X - 24 - MagSize;
-            if (y + MagSize + 44 > Height) y = _cursor.Y - 24 - MagSize - 40;
+            if (x + MagSize + 4 > ClientW) x = _cursor.X - 24 - MagSize;
+            if (y + MagSize + 44 > ClientH) y = _cursor.Y - 24 - MagSize - 40;
             return new Rectangle(x, y, MagSize, MagSize + 40);
         }
 
@@ -474,50 +592,87 @@ namespace NoCap
             return new Rectangle(sel.Left, y, LabelWidth, 24);
         }
 
+        /// <summary>The window's update region as rectangles (null: use the paint's bounding box).</summary>
+        private Rectangle[] UpdateRects()
+        {
+            IntPtr hrgn = CaptureNative.CreateRectRgn(0, 0, 0, 0);
+            try
+            {
+                if (CaptureNative.GetUpdateRgn(Handle, hrgn, false) <= 1) return null; // error or empty
+                using (var r = Region.FromHrgn(hrgn))
+                using (var m = new Matrix())
+                {
+                    var scans = r.GetRegionScans(m);
+                    return scans.Length == 0 || scans.Length > 200 ? null : scans.Select(Rectangle.Round).ToArray();
+                }
+            }
+            catch (Exception ex) { Log.Warn("Overlay update region unreadable: " + ex.Message); return null; }
+            finally { Native.DeleteObject(hrgn); }
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e) { }
+
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics;
+            var rects = _paintRects ?? new[] { e.ClipRectangle };
+            _paintRects = null;
+            Compose(rects);
+            IntPtr hdc = e.Graphics.GetHdc();
+            try { foreach (var r in rects) _back.PaintTo(hdc, r); }
+            finally { e.Graphics.ReleaseHdc(hdc); }
+        }
+
+        /// <summary>Draws the given rectangles of the frame into the back buffer.</summary>
+        internal void Compose(IList<Rectangle> rects)
+        {
+            var bounds = new Rectangle(0, 0, _back.Width, _back.Height);
+            var sel = CurrentRect();
+            var clipRects = new List<Rectangle>(rects.Count);
+            foreach (var raw in rects)
+            {
+                var r = Rectangle.Intersect(raw, bounds);
+                if (r.Width <= 0 || r.Height <= 0) continue;
+                clipRects.Add(r);
+                _back.CopyFrom(_dimSurface, r);
+                foreach (var box in _multi) _back.CopyFrom(_frozenSurface, Rectangle.Intersect(box, r));
+                if (!sel.IsEmpty) _back.CopyFrom(_frozenSurface, Rectangle.Intersect(sel, r));
+            }
+            if (clipRects.Count == 0) return;
+            using (var g = Graphics.FromHdc(_back.Dc))
+            using (var clip = new Region(Rectangle.Empty))
+            {
+                foreach (var r in clipRects) clip.Union(r);
+                g.Clip = clip;
+                DrawOverlay(g, sel);
+            }
+        }
+
+        private void DrawOverlay(Graphics g, Rectangle sel)
+        {
             g.InterpolationMode = InterpolationMode.NearestNeighbor;
             g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.DrawImage(_dimmed, e.ClipRectangle, e.ClipRectangle, GraphicsUnit.Pixel);
-
             for (int i = 0; i < _multi.Count; i++)
             {
                 var box = _multi[i];
-                var clear = Rectangle.Intersect(box, e.ClipRectangle);
-                if (!clear.IsEmpty) g.DrawImage(_frozen, clear, clear, GraphicsUnit.Pixel);
-                using (var pen = new Pen(Accent, 2)) g.DrawRectangle(pen, box.X, box.Y, box.Width - 1, box.Height - 1);
+                g.DrawRectangle(_accentPen, box.X, box.Y, box.Width - 1, box.Height - 1);
                 DrawBadge(g, (i + 1).ToString(), box.Location);
             }
-
-            var sel = CurrentRect();
-            if (!sel.IsEmpty)
-            {
-                var clear = Rectangle.Intersect(sel, e.ClipRectangle);
-                if (!clear.IsEmpty) g.DrawImage(_frozen, clear, clear, GraphicsUnit.Pixel);
-                using (var pen = new Pen(Accent, 2)) g.DrawRectangle(pen, sel.X, sel.Y, sel.Width - 1, sel.Height - 1);
-            }
+            if (!sel.IsEmpty) g.DrawRectangle(_accentPen, sel.X, sel.Y, sel.Width - 1, sel.Height - 1);
 
             g.PixelOffsetMode = PixelOffsetMode.Default;
-            using (var cross = new Pen(Color.FromArgb(180, Accent), 1) { DashStyle = DashStyle.Dash })
-            {
-                g.DrawLine(cross, 0, _cursor.Y, Width, _cursor.Y);
-                g.DrawLine(cross, _cursor.X, 0, _cursor.X, Height);
-            }
+            g.DrawLine(_crossPen, 0, _cursor.Y, ClientW, _cursor.Y);
+            g.DrawLine(_crossPen, _cursor.X, 0, _cursor.X, ClientH);
 
             DrawLabel(g, sel);
             if (_magnifier) DrawMagnifier(g);
         }
 
-        private static void DrawBadge(Graphics g, string text, Point at)
+        private void DrawBadge(Graphics g, string text, Point at)
         {
-            using (var font = new Font("Segoe UI", 9f, FontStyle.Bold, GraphicsUnit.Point))
-            {
-                var size = g.MeasureString(text, font);
-                var r = new RectangleF(at.X + 4, at.Y + 4, Math.Max(20, size.Width + 8), 20);
-                using (var back = new SolidBrush(Accent)) g.FillRectangle(back, r);
-                using (var fore = new SolidBrush(Color.White)) g.DrawString(text, font, fore, r.X + (r.Width - size.Width) / 2, r.Y + 2);
-            }
+            var size = g.MeasureString(text, _badgeFont);
+            var r = new RectangleF(at.X + 4, at.Y + 4, Math.Max(20, size.Width + 8), 20);
+            using (var back = new SolidBrush(Accent)) g.FillRectangle(back, r);
+            g.DrawString(text, _badgeFont, Brushes.White, r.X + (r.Width - size.Width) / 2, r.Y + 2);
         }
 
         private string LabelFor(Rectangle sel)
@@ -534,7 +689,8 @@ namespace NoCap
             if (_dragging) return size;
             var h = Hover;
             string what = h == null ? "" : !string.IsNullOrEmpty(h.Label) ? h.Label : (h.Title ?? "");
-            string level = (!_windowMode && _chain.Count > 1) ? $"  ({_chainIndex + 1}/{_chain.Count})" : "";
+            if (h != null && h.IsTopLevel && !string.IsNullOrEmpty(h.Title)) what = "Window: " + h.Title;
+            string level = _chain.Count > 1 ? $"  ({_chainIndex + 1}/{_chain.Count})" : "";
             string more = Collecting ? $" · {_multi.Count} picked, Enter finishes" : "";
             return size + (what.Length == 0 ? "" : "  " + Trim(what, 44)) + level + more;
         }
@@ -543,13 +699,10 @@ namespace NoCap
         {
             var r = LabelRect(sel);
             string text = LabelFor(sel);
-            using (var font = new Font("Segoe UI", 9f, FontStyle.Regular, GraphicsUnit.Point))
-            {
-                var size = g.MeasureString(text, font);
-                var box = new Rectangle(r.X, r.Y, Math.Min(LabelWidth, (int)size.Width + 14), 24);
-                using (var back = new SolidBrush(LabelBack)) g.FillRectangle(back, box);
-                using (var fore = new SolidBrush(LabelText)) g.DrawString(text, font, fore, new RectangleF(box.X + 7, box.Y + 4, box.Width - 9, 18));
-            }
+            var size = g.MeasureString(text, _labelFont);
+            var box = new Rectangle(r.X, r.Y, Math.Min(LabelWidth, (int)size.Width + 14), 24);
+            g.FillRectangle(_labelBack, box);
+            g.DrawString(text, _labelFont, _labelFore, new RectangleF(box.X + 7, box.Y + 4, box.Width - 9, 18));
         }
 
         private static string Trim(string s, int n) => s.Length <= n ? s : s.Substring(0, n - 1) + "…";
@@ -559,34 +712,47 @@ namespace NoCap
             var r = MagnifierRect();
             var src = new Rectangle(_cursor.X - MagCells / 2, _cursor.Y - MagCells / 2, MagCells, MagCells);
             var dest = new Rectangle(r.X, r.Y, MagSize, MagSize);
-            using (var back = new SolidBrush(LabelBack)) g.FillRectangle(back, r);
+            g.FillRectangle(_labelBack, r);
             g.InterpolationMode = InterpolationMode.NearestNeighbor;
             g.PixelOffsetMode = PixelOffsetMode.Half;
             g.DrawImage(_frozen, dest, src, GraphicsUnit.Pixel);
             g.PixelOffsetMode = PixelOffsetMode.Default;
-            using (var grid = new Pen(Color.FromArgb(40, 255, 255, 255)))
+            for (int i = 1; i < MagCells; i++)
             {
-                for (int i = 1; i < MagCells; i++)
-                {
-                    g.DrawLine(grid, dest.X + i * MagZoom, dest.Y, dest.X + i * MagZoom, dest.Bottom);
-                    g.DrawLine(grid, dest.X, dest.Y + i * MagZoom, dest.Right, dest.Y + i * MagZoom);
-                }
+                g.DrawLine(_gridPen, dest.X + i * MagZoom, dest.Y, dest.X + i * MagZoom, dest.Bottom);
+                g.DrawLine(_gridPen, dest.X, dest.Y + i * MagZoom, dest.Right, dest.Y + i * MagZoom);
             }
             int c = MagCells / 2 * MagZoom;
-            using (var pen = new Pen(Accent, 2)) g.DrawRectangle(pen, dest.X + c, dest.Y + c, MagZoom, MagZoom);
-            using (var border = new Pen(Accent, 1)) g.DrawRectangle(border, r.X, r.Y, r.Width - 1, r.Height - 1);
+            g.DrawRectangle(_accentPen, dest.X + c, dest.Y + c, MagZoom, MagZoom);
+            g.DrawRectangle(_accentThin, r.X, r.Y, r.Width - 1, r.Height - 1);
 
-            Color px = (_cursor.X >= 0 && _cursor.Y >= 0 && _cursor.X < _frozen.Width && _cursor.Y < _frozen.Height) ? _frozen.GetPixel(_cursor.X, _cursor.Y) : Color.Black;
+            Color px = _frozenSurface.Pixel(_cursor.X, _cursor.Y);
             string info = $"{_cursor.X + _virtual.X}, {_cursor.Y + _virtual.Y}\n#{px.R:X2}{px.G:X2}{px.B:X2}";
-            using (var font = new Font("Consolas", 9f, FontStyle.Regular, GraphicsUnit.Point))
-            using (var fore = new SolidBrush(LabelText))
-                g.DrawString(info, font, fore, r.X + 6, r.Y + MagSize + 3);
+            g.DrawString(info, _monoFont, _labelFore, r.X + 6, r.Y + MagSize + 3);
             using (var swatch = new SolidBrush(px)) g.FillRectangle(swatch, r.Right - 22, r.Y + MagSize + 10, 14, 14);
         }
 
+        // ---------- self-test hooks ----------
+        internal IReadOnlyList<SnapTarget> Chain => _chain;
+        internal int ChainIndex => _chainIndex;
+        internal SnapTarget Highlighted => Hover;
+        internal void TestMove(Point client) => UpdateCursor(client);
+        internal void TestWheel(int delta) => WalkChain(delta > 0 ? -1 : 1);
+        internal void TestClick(Point client) { BeginDrag(client); EndDrag(client); }
+        internal Color BackPixel(int x, int y) => _back.Pixel(x, y);
+        internal ElementTree ProbeTree => _probe?.Tree;
+        internal Point ChainPoint => _chainPoint;
+
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { _probe?.Dispose(); _probe = null; _dimmed.Dispose(); }
+            if (disposing)
+            {
+                _probe?.Dispose(); _probe = null;
+                _frozenSurface.Dispose(); _dimSurface.Dispose(); _back.Dispose();
+                _labelFont.Dispose(); _badgeFont.Dispose(); _monoFont.Dispose();
+                _labelBack.Dispose(); _labelFore.Dispose();
+                _accentPen.Dispose(); _accentThin.Dispose(); _gridPen.Dispose(); _crossPen.Dispose();
+            }
             base.Dispose(disposing);
         }
     }

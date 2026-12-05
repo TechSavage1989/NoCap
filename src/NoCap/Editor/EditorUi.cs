@@ -105,7 +105,7 @@ namespace NoCap.Editor
             _items.Children.Add(r);
         }
 
-        public Button Item(string text, Action action, string icon = null, string shortcut = null, bool enabled = true)
+        public Button Item(string text, Action action, string icon = null, string shortcut = null, bool enabled = true, ImageSource image = null)
         {
             var dock = new DockPanel { LastChildFill = true };
             if (shortcut != null)
@@ -117,7 +117,8 @@ namespace NoCap.Editor
             }
             var label = new StackPanel { Orientation = Orientation.Horizontal };
             var iconHost = new Border { Width = 16, Height = 16, Margin = new Thickness(0, 0, 8, 0) };
-            if (icon != null) iconHost.Child = Icons.Make(icon);
+            if (image != null) { var img = new Image { Source = image, Width = 16, Height = 16 }; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality); iconHost.Child = img; }
+            else if (icon != null) iconHost.Child = Icons.Make(icon);
             label.Children.Add(iconHost);
             label.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
             dock.Children.Add(label);

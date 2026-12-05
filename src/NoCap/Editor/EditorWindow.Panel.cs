@@ -99,6 +99,8 @@ namespace NoCap.Editor
             else if (_tool == Tool.Spotlight && _selection.Count == 0) Hint("Drag around what matters; everything else is dimmed.");
 
             bool selectOnly = _tool == Tool.Select && _selection.Count == 0;
+            var presetKind = PresetKind;
+            if (presetKind != null) PresetsSection(presetKind.Value);
             if (selectOnly || kinds.Any(HasColour)) ColourSection(first);
             if (kinds.Any(UsesFill)) FillSection(first);
             if (kinds.Any(HasStroke)) StrokeSection(first, kinds.First(HasStroke));
@@ -107,11 +109,13 @@ namespace NoCap.Editor
             if (kinds.Contains(Tool.Callout)) ShapeSection(first, Tool.Callout);
             else if (kinds.Contains(Tool.Spotlight) || kinds.Contains(Tool.Magnify)) ShapeSection(first, kinds.Contains(Tool.Magnify) ? Tool.Magnify : Tool.Spotlight);
             if (kinds.Contains(Tool.Magnify)) ZoomSection(first);
+            if (presetKind != null) AmountSection(first, presetKind.Value);
             if (kinds.Contains(Tool.Stamp)) StampSection(first);
             if (_tool == Tool.CutOut) CutOutSection();
             if (_tool == Tool.Crop) CropSection();
             if (_selection.Count > 0) ArrangeSection();
-            if (!kinds.All(k => k == Tool.Crop || k == Tool.CutOut || k == Tool.Eyedropper)) StylesSection();
+            // quick styles restyle a mix of kinds at once; a single kind uses its presets above
+            if (kinds.Count > 1 && !kinds.All(k => k == Tool.Crop || k == Tool.CutOut || k == Tool.Eyedropper)) StylesSection();
             InsertSection();
         }
 
@@ -211,6 +215,7 @@ namespace NoCap.Editor
             list.Insert(0, ImageOps.Hex(c));
             if (list.Count > MaxRecentColours) list.RemoveRange(MaxRecentColours, list.Count - MaxRecentColours);
             _settings.EditorRecentColors = list;
+            SaveToolStyle();
             ApplyToSelection(a => HasColour(a.Kind), a => a.Colour = c);
             RefreshProperties();
         }
@@ -233,6 +238,7 @@ namespace NoCap.Editor
         {
             _fill = c;
             _settings.EditorFill = c.A == 0 ? "" : ImageOps.Hex(c);
+            SaveToolStyle();
             ApplyToSelection(a => UsesFill(a.Kind), a => a.Fill = c);
             RefreshProperties();
         }
@@ -253,7 +259,9 @@ namespace NoCap.Editor
         {
             _stroke = w;
             _settings.EditorStroke = w;
+            SaveToolStyle();
             ApplyToSelection(a => HasStroke(a.Kind), a => a.Stroke = w);
+            RefreshPresetHighlight();
         }
 
         private void FontSection(Annotation first)
@@ -279,6 +287,8 @@ namespace NoCap.Editor
         {
             if (family != null) { _font = family; _settings.EditorFont = family; }
             if (size != null) { _fontPx = size.Value; _settings.EditorFontSize = size.Value; }
+            SaveToolStyle();
+            RefreshPresetHighlight();
             ApplyToSelection(a => HasFont(a.Kind), a => { if (family != null) a.Font = family; if (size != null) a.FontPx = size.Value; });
         }
 
@@ -295,7 +305,9 @@ namespace NoCap.Editor
         {
             _shadow = on;
             _settings.EditorShadow = on;
+            SaveToolStyle();
             ApplyToSelection(a => a.SupportsShadow, a => a.Shadow = on);
+            RefreshPresetHighlight();
         }
 
         private void ShapeSection(Annotation first, Tool kind)
@@ -312,6 +324,7 @@ namespace NoCap.Editor
                 b.Click += (s, e) =>
                 {
                     if (kind == Tool.Callout) _calloutShape = shape; else _focusShape = shape;
+                    SaveToolStyle();
                     ApplyToSelection(a => a.Kind == Tool.Callout || a.Kind == Tool.Spotlight || a.Kind == Tool.Magnify, a => a.Shape = shape);
                     RefreshProperties();
                 };
@@ -328,7 +341,7 @@ namespace NoCap.Editor
                 var b = new ToggleButton { Style = (Style)Application.Current.Resources["Nc.Tool"], Content = z.ToString(CultureInfo.CurrentCulture) + "×", IsChecked = Math.Abs(z - current) < 0.05, Margin = new Thickness(0, 0, 4, 4) };
                 AutomationName(b, "Zoom " + z);
                 var zoom = z;
-                b.Click += (s, e) => { _magnifyZoom = zoom; ApplyToSelection(a => a.Kind == Tool.Magnify, a => a.Zoom = zoom); RefreshProperties(); };
+                b.Click += (s, e) => { _magnifyZoom = zoom; SaveToolStyle(); ApplyToSelection(a => a.Kind == Tool.Magnify, a => a.Zoom = zoom); RefreshProperties(); };
                 p.Children.Add(b);
             }
         }
@@ -695,7 +708,9 @@ namespace NoCap.Editor
                 foreach (var a in group)
                 {
                     var action = a;
-                    m.Item(a.Label, () => RunSendTo(action), IconData(a.Glyph));
+                    System.Windows.Media.ImageSource image = null;
+                    try { image = a.Image?.Invoke(); } catch (Exception ex) { Log.Warn("Send to icon for '" + a.Label + "' failed: " + ex.Message); }
+                    m.Item(a.Label, () => RunSendTo(action), IconData(a.Glyph), image: image);
                 }
             }
             m.Show();

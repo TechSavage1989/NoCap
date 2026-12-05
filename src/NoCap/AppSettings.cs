@@ -93,6 +93,10 @@ namespace NoCap
         [DataMember(Order = 105)] public int ScrollStepDelayMs { get; set; }
         [DataMember(Order = 106)] public bool ScrollHorizontal { get; set; }
         [DataMember(Order = 107)] public List<NoCap.Capture.CapturePreset> CapturePresets { get; set; }
+        [DataMember(Order = 108)] public bool HoldEnabled { get; set; }     // hold the region shortcut for another capture
+        [DataMember(Order = 109)] public string HoldAction { get; set; }    // a CaptureAction name; Scrolling by default
+        [DataMember(Order = 110)] public int HoldMs { get; set; }
+        [DataMember(Order = 111)] public bool HotkeyFixOffered { get; set; } // the "shortcut isn't working" notice was shown once
         // ---- end capture modes ----
         // editor (150-199)
         [DataMember(Order = 150)] public bool EditorOpenInTabs { get; set; }
@@ -104,6 +108,9 @@ namespace NoCap
         [DataMember(Order = 156)] public bool EditorShadow { get; set; }
         [DataMember(Order = 157)] public string EditorRedactStyle { get; set; }
         [DataMember(Order = 158)] public double EditorFontSize { get; set; }
+        [DataMember(Order = 159)] public List<NoCap.Editor.ToolPreset> EditorPresets { get; set; }      // only tools whose list the user changed
+        [DataMember(Order = 160)] public List<NoCap.Editor.ToolPreset> EditorToolStyles { get; set; }   // each tool's current look
+        [DataMember(Order = 161)] public bool EditorEffectOutlines { get; set; }
         // ---- output (200-249) ----
         /// <summary>PDF page: "image" (the capture's size at 96 dpi), "a4" or "letter" (fitted and centred).</summary>
         [DataMember(Order = 200)] public string PdfPageSize { get; set; }
@@ -164,12 +171,16 @@ namespace NoCap
             ScrollMaxLength = 20000;
             ScrollStepDelayMs = 250;
             CapturePresets = NoCap.Capture.CapturePresets.Samples();
+            HoldEnabled = true;
+            HoldAction = nameof(CaptureAction.Scrolling);
+            HoldMs = 450;
             // editor
             EditorOpenInTabs = true;
             EditorShowRecent = true;
             EditorFont = "Segoe UI";
             EditorFill = "";
             EditorRedactStyle = "Pixelate";
+            EditorEffectOutlines = true;
             PdfPageSize = "image"; // output
             // library and text recognition
             GrabTextKeepLineBreaks = true;
@@ -188,6 +199,17 @@ namespace NoCap
             GifMaxSeconds = 30;
             GifDither = true;
         }
+
+        /// <summary>What holding the region shortcut does, or null when holding does nothing.</summary>
+        public CaptureAction? HoldTarget =>
+            HoldEnabled && Enum.TryParse(HoldAction, out CaptureAction a) && a != CaptureAction.Region && HoldChoices.Contains(a) ? a : (CaptureAction?)null;
+
+        /// <summary>The captures holding the region shortcut can start.</summary>
+        public static readonly CaptureAction[] HoldChoices =
+        {
+            CaptureAction.Scrolling, CaptureAction.FullScreen, CaptureAction.ActiveWindow, CaptureAction.LastRegion, CaptureAction.DelayedRegion,
+            CaptureAction.MultiRegion, CaptureAction.FixedRegion, CaptureAction.RecordVideo, CaptureAction.RecordGif, CaptureAction.GrabText,
+        };
 
         public static readonly IReadOnlyDictionary<CaptureAction, string> DefaultHotkeys = new Dictionary<CaptureAction, string>
         {
@@ -281,6 +303,13 @@ namespace NoCap
             }
             if (File.Exists(AppPaths.SettingsFile)) File.Replace(temp, AppPaths.SettingsFile, null);
             else File.Move(temp, AppPaths.SettingsFile);
+        }
+
+        /// <summary>Reads settings from JSON text (tests: a file from an older version).</summary>
+        internal static AppSettings FromJson(string json)
+        {
+            using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                return (AppSettings)new DataContractJsonSerializer(typeof(AppSettings), SerializerSettings).ReadObject(stream);
         }
 
         public AppSettings Clone()

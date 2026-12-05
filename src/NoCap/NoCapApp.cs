@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -86,8 +87,8 @@ namespace NoCap
             _pipeline = new CapturePipeline(this);
             Tray = new TrayIcon(this);
             _hotkeys = new HotkeyManager();
-            _hotkeys.Pressed += a => Capture(a);
-            RegisterHotkeys(showProblems: true);
+            _hotkeys.Pressed += OnHotkey;
+            RetryHotkeysAfterStartup(RegisterHotkeys(showProblems: true));
             StartupRegistration.Sync(Settings.StartWithWindows);
 
             // second launches ask this instance to show its settings
@@ -137,7 +138,7 @@ namespace NoCap
             return i >= 0 && i + 1 < args.Length ? args[i + 1] : (i >= 0 ? "" : null);
         }
 
-        public void RegisterHotkeys(bool showProblems)
+        public Dictionary<CaptureAction, string> RegisterHotkeys(bool showProblems)
         {
             var failures = _hotkeys.RegisterAll(Settings);
             var presetProblems = PresetHotkeyProblems(); // capture modes
@@ -146,6 +147,7 @@ namespace NoCap
                 string list = string.Join("\n", failures.Select(f => HotkeyManager.Describe(f.Key) + ": " + f.Value).Concat(presetProblems));
                 Tray.Balloon("Some shortcuts are taken", list + "\nChange them in Settings > Hotkeys.", true);
             }
+            return failures;
         }
 
         public System.Collections.Generic.Dictionary<CaptureAction, string> TryRegisterHotkeys() => _hotkeys.RegisterAll(Settings);

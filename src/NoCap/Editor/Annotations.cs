@@ -35,6 +35,7 @@ namespace NoCap.Editor
         public ShapeKind Shape;                   // callout, spotlight and magnifier outline
         public Point Source;                      // magnifier: centre of the area that is enlarged
         public double Zoom = 2;                   // magnifier zoom
+        public double Amount;                     // spotlight dim / highlight strength in %, 0 = the usual
         public string StampId = "";
         public byte[] StampData;                  // the user's own PNG stamp travels with the item (and the project file)
 
@@ -241,7 +242,7 @@ namespace NoCap.Editor
                 case Tool.Ellipse:
                     return Boxed(new Ellipse { Stroke = brush, StrokeThickness = Stroke, Fill = HasFill ? Frozen(Fill) : null });
                 case Tool.Highlight:
-                    return Boxed(new Rectangle { Fill = Frozen(Color.FromArgb(0x70, Colour.R, Colour.G, Colour.B)) });
+                    return Boxed(new Rectangle { Fill = Frozen(Color.FromArgb(Percent(Amount, 0x70), Colour.R, Colour.G, Colour.B)) });
                 case Tool.Text:
                     return RenderText(brush);
                 case Tool.Step:
@@ -262,7 +263,7 @@ namespace NoCap.Editor
                     if (baseImage == null) return new Canvas();
                     return new Path
                     {
-                        Fill = Frozen(Color.FromArgb(0x99, 0, 0, 0)), IsHitTestVisible = false,
+                        Fill = Frozen(Color.FromArgb(Percent(Amount, 0x99), 0, 0, 0)), IsHitTestVisible = false,
                         Data = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0, 0, baseImage.PixelWidth, baseImage.PixelHeight)), ShapeGeometry(Box, Shape)),
                     };
                 case Tool.Magnify:
@@ -304,8 +305,17 @@ namespace NoCap.Editor
             }
             var img = new Image { Source = _patch, Stretch = Stretch.Fill, Width = r.Width, Height = r.Height, SnapsToDevicePixels = true };
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.NearestNeighbor);
-            Canvas.SetLeft(img, r.X); Canvas.SetTop(img, r.Y);
-            return img;
+            FrameworkElement el = img;
+            if (HasFill)
+            {
+                // a tint over the patch (frosted / smoked looks)
+                var g = new Grid { Width = r.Width, Height = r.Height };
+                g.Children.Add(img);
+                g.Children.Add(new Rectangle { Fill = Frozen(Fill) });
+                el = g;
+            }
+            Canvas.SetLeft(el, r.X); Canvas.SetTop(el, r.Y);
+            return el;
         }
 
         private UIElement RenderMagnifier(BitmapSource baseImage, Brush brush)
@@ -400,6 +410,9 @@ namespace NoCap.Editor
                 default: return new RectangleGeometry(r);
             }
         }
+
+        /// <summary>A strength in % as an alpha byte; 0 keeps the usual value.</summary>
+        internal static byte Percent(double amount, byte usual) => amount > 0 ? (byte)Math.Round(Math.Min(100, amount) * 2.55) : usual;
 
         internal static bool IsLight(Color c) => (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) > 170;
 

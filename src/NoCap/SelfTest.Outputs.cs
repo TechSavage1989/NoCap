@@ -40,6 +40,7 @@ namespace NoCap
             TestPdf(dir, settings, opaque, alpha);
             TestSendToRegistry();
             TestOpenWith(dir, settings);
+            TestAppCatalog(dir, settings);
             Check(errors.Count == 0, "Send to actions reported no errors" + (errors.Count == 0 ? "" : ": " + string.Join("; ", errors)));
             TestOutputHelpers(dir, settings, opaque);
             TestOutputSettings(settings);
@@ -398,16 +399,13 @@ namespace NoCap
             Check(OpenWith.ExpandArguments("", @"C:\x.png") == "\"C:\\x.png\"" && OpenWith.ExpandArguments(null, @"C:\x.png") == "\"C:\\x.png\"", "Open with: empty arguments mean the quoted path");
             Check(OpenWith.ExpandArguments("{file} {file}", "$1 {name}.png") == "$1 {name}.png $1 {name}.png", "Open with: a path containing placeholder text isn't expanded twice");
 
-            List<OpenWithProgram> detected = null;
+            List<InstalledApp> detected = null;
             try { detected = OpenWith.Detect(); } catch (Exception ex) { Fail("detecting editors threw " + ex.Message); }
             if (detected != null)
-            {
-                Check(detected.All(p => File.Exists(p.Path)) && detected.Select(p => p.Name).Distinct().Count() == detected.Count, "detected editors exist and are listed once: " + (detected.Count == 0 ? "none" : string.Join(", ", detected.Select(p => p.Name))));
-                Check(detected.All(p => p.Arguments == OpenWith.DefaultArguments), "detected editors get \"{file}\" as arguments");
-            }
+                Check(detected.All(p => AppCatalog.Exists(p.Target)) && detected.Select(p => p.Target.ToLowerInvariant()).Distinct().Count() == detected.Count, "detected editors exist and are listed once: " + (detected.Count == 0 ? "none" : string.Join(", ", detected.Select(p => p.Name + " (" + p.Source + ")"))));
             var fresh = new AppSettings();
             OpenWith.EnsureSeeded(fresh);
-            Check(fresh.OpenWithPrograms != null && fresh.OpenWithPrograms.Count == (detected?.Count ?? 0), "first run seeds the Open with list with the detected editors");
+            Check(fresh.OpenWithPrograms != null && fresh.OpenWithPrograms.Count == (detected?.Count ?? 0) && fresh.OpenWithPrograms.All(p => p.Arguments == OpenWith.DefaultArguments), "first run seeds the Open with list with the detected editors, \"{file}\" as arguments");
             fresh.OpenWithPrograms.Clear();
             OpenWith.EnsureSeeded(fresh);
             Check(fresh.OpenWithPrograms.Count == 0, "a list the user emptied stays empty");
@@ -451,6 +449,111 @@ namespace NoCap
                 settings.AfterCaptureOpenWith = savedAfter;
                 Outputs.RefreshOpenWith();
             }
+        }
+
+        private static void TestAppCatalog(string dir, AppSettings settings)
+        {
+            // Store apps: a versioned WindowsApps path becomes the app itself, so it survives updates
+            const string paint = @"C:\Program Files\WindowsApps\Microsoft.Paint_11.2510.231.0_x64__8wekyb3d8bbwe\PaintApp\mspaint.exe";
+            Check(AppCatalog.StoreTargetFor(paint) == @"shell:AppsFolder\Microsoft.Paint_8wekyb3d8bbwe!App", "Store app: Paint's versioned folder becomes shell:AppsFolder\\Microsoft.Paint_8wekyb3d8bbwe!App");
+            Check(AppCatalog.StoreTargetFor(@"C:\Program Files\Krita\bin\krita.exe") == @"C:\Program Files\Krita\bin\krita.exe" && AppCatalog.StoreTargetFor(null) == null, "a normal program path is left alone");
+            const string manifest = "<Package xmlns=\"http://schemas.microsoft.com/appx/manifest/foundation/windows10\"><Applications>" +
+                "<Application Id=\"First\" Executable=\"Other\\other.exe\"/><Application Id=\"Photoshop\" Executable=\"Photoshop.exe\"/></Applications></Package>";
+            Check(AppCatalog.AppIdFromManifest(manifest, "Photoshop.exe") == "Photoshop" && AppCatalog.AppIdFromManifest(manifest, "nope.exe") == "First", "Store app: the application id comes from the package manifest");
+            var settingsOld = new AppSettings { OpenWithPrograms = new List<OpenWithProgram> { new OpenWithProgram { Name = "Paint", Path = paint, Arguments = "\"{file}\"" } } };
+            Check(OpenWith.Migrate(settingsOld) && settingsOld.OpenWithPrograms[0].Path == @"shell:AppsFolder\Microsoft.Paint_8wekyb3d8bbwe!App" && !OpenWith.Migrate(settingsOld), "an existing Paint entry pointing into WindowsApps is moved to the app, once");
+            Check(OpenWith.SameTarget(paint, @"shell:AppsFolder\microsoft.paint_8wekyb3d8bbwe!App") && !OpenWith.SameTarget(paint, @"C:\Windows\System32\mspaint.exe"), "the same app is recognised in both forms");
+
+            // icons from the installed programs list
+            Check(AppCatalog.ExeFromIcon("\"C:\\Program Files\\GIMP 2\\bin\\gimp-2.10.exe\",0") == @"C:\Program Files\GIMP 2\bin\gimp-2.10.exe"
+                && AppCatalog.ExeFromIcon(@"C:\Apps\Krita\krita.exe,-101") == @"C:\Apps\Krita\krita.exe"
+                && AppCatalog.ExeFromIcon(@"C:\Apps\x\app.ico") == null && AppCatalog.ExeFromIcon("") == null, "the program is read from an installed program's icon entry");
+            string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            Check(AppCatalog.ResolveAppsFolderPath("Microsoft.Paint_8wekyb3d8bbwe!App") == @"shell:AppsFolder\Microsoft.Paint_8wekyb3d8bbwe!App"
+                && AppCatalog.ResolveAppsFolderPath("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\cmd.exe") == Path.Combine(system, "cmd.exe")
+                && AppCatalog.ResolveAppsFolderPath("Microsoft.Office.WINWORD.EXE.15") == null, "Applications folder entries resolve to a Store app, a real path, or nothing");
+            Check(AppCatalog.IsNoise("Uninstall GIMP", @"C:\GIMP\uninst\unins000.exe") && AppCatalog.IsNoise("GIMP Help", @"C:\GIMP\help.chm") && !AppCatalog.IsNoise("GIMP 2.10.38", @"C:\GIMP\bin\gimp-2.10.exe"), "uninstallers and help files are left out of the list");
+
+            // detection rules on made-up entries (the PC in the bug report: Paint as a Store app, Photoshop Beta)
+            Func<string, bool> exists = t => !t.Contains("missing");
+            InstalledApp A(string name, string target, string source = "test", string loc = null) => new InstalledApp { Name = name, Target = target, Source = source, InstallLocation = loc };
+            var found = OpenWith.DetectFrom(
+                new[] { A("Paint", @"shell:AppsFolder\Microsoft.Paint_8wekyb3d8bbwe!App", "Applications"), A("Adobe Photoshop (Beta)", @"C:\Program Files\Adobe\Adobe Photoshop (Beta)\Photoshop.exe", "Start menu"),
+                        A("Snagit 2024 Editor", @"C:\Program Files\TechSmith\Snagit 2024\SnagitEditor.exe"), A("Adobe Photoshop Express", @"shell:AppsFolder\AdobeSystemsIncorporated.AdobePhotoshopExpress_ynb6jyjzte8ga!App"),
+                        A("Notepad", @"C:\Windows\notepad.exe"), A("Uninstall Krita", @"C:\Program Files\Krita\uninstall.exe"), A("Adobe Lightroom", @"C:\x\lightroom.exe") },
+                new[] { A("PaintDotNet.exe", @"C:\Program Files\paint.net\PaintDotNet.exe", "App Paths"), A("Photoshop.exe", @"C:\Program Files\Adobe\Adobe Photoshop (Beta)\Photoshop.exe", "App Paths") },
+                new[] { A("GIMP 2.10.38", @"C:\Program Files\GIMP 2\bin\gimp-2.10.exe", "Installed programs"), A("Krita (x64) 5.2.6", null, "Installed programs", @"C:\Program Files\Krita (x64)\bin"), A("Affinity Photo 2", @"C:\missing\Photo.exe") },
+                new[] { A("Paint", paint, "Usual folder") },
+                exists);
+            var names = found.Select(f => f.Name).ToList();
+            Check(names.Contains("Paint") && names.Contains("Adobe Photoshop (Beta)") && names.Contains("Snagit 2024 Editor") && names.Contains("Adobe Photoshop Express") && names.Contains("Paint.NET") && names.Contains("GIMP 2.10.38") && names.Contains("Krita (x64) 5.2.6"),
+                "detection finds Store Paint, Photoshop Beta, Snagit Editor, Photoshop Express, Paint.NET, GIMP and Krita: " + string.Join(", ", names));
+            Check(!names.Contains("Notepad") && !names.Contains("Adobe Lightroom") && !names.Any(n => n.StartsWith("Uninstall")) && !names.Contains("Affinity Photo 2"), "detection skips non-editors, uninstallers and missing programs");
+            Check(names.Count(n => n.Contains("Photoshop (Beta)")) == 1 && names.Count(n => n == "Paint") == 1, "the same editor from two places is listed once (Paint's WindowsApps path matches the Store app)");
+            Check(found.First(f => f.Name == "Paint").IsStoreApp, "Paint is kept as the Store app");
+
+            var s2 = new AppSettings { OpenWithPrograms = new List<OpenWithProgram> { new OpenWithProgram { Name = "Paint", Path = paint, Arguments = "\"{file}\"" } } };
+            var r = OpenWith.AddDetected(s2, found);
+            Check(r.AlreadyListed.SequenceEqual(new[] { "Paint" }) && r.Added.Count == found.Count - 1 && s2.OpenWithPrograms.Count == found.Count, "Find installed editors adds new ones and reports Paint as already there");
+            Check(SettingsWindow.FindMessage(new OpenWith.DetectResult { Added = { "GIMP", "Krita" }, AlreadyListed = { "Paint" } }) == "Added GIMP and Krita. Paint was already here."
+                && SettingsWindow.FindMessage(new OpenWith.DetectResult { AlreadyListed = { "Paint", "Adobe Photoshop" } }).StartsWith("Found Paint and Adobe Photoshop, already in your list.")
+                && SettingsWindow.FindMessage(new OpenWith.DetectResult()).StartsWith("No image editors found. Use Choose an app or Browse"), "the result says what was added and what was already there");
+
+            // the real app list and icons on this PC
+            List<InstalledApp> all = null;
+            try { all = AppCatalog.ListAll(); } catch (Exception ex) { Fail("listing apps threw " + ex.Message); }
+            if (all != null)
+            {
+                Check(all.Count > 0 && all.All(a => !string.IsNullOrWhiteSpace(a.Name) && AppCatalog.Exists(a.Target)), "Choose an app lists " + (all?.Count ?? 0) + " apps on this PC, each one installed (" + all.Count(a => a.IsStoreApp) + " Store apps)");
+                Check(all.Select(a => a.Target.ToLowerInvariant()).Distinct().Count() == all.Count, "each app is listed once");
+                var store = all.FirstOrDefault(a => a.IsStoreApp);
+                if (store != null) Check(AppCatalog.Icon(store.Target) != null, "a Store app's icon is shown (" + store.Name + ")");
+                else Skip("no Store apps on this PC to check icons with");
+            }
+            var cmdIcon = AppCatalog.Icon(Path.Combine(system, "cmd.exe"), 32) as BitmapSource;
+            Check(cmdIcon != null && cmdIcon.PixelWidth >= 16 && HasVisiblePixels(cmdIcon), "a program's own icon is read with its transparency (" + (cmdIcon == null ? "none" : cmdIcon.PixelWidth + " px") + ")");
+            Check(AppCatalog.Icon(Path.Combine(dir, "missing", "x.exe")) == null, "a missing program has no icon (the list shows a placeholder)");
+
+            // the Send to menu entry carries the app's icon
+            var savedPrograms = settings.OpenWithPrograms;
+            try
+            {
+                settings.OpenWithPrograms = new List<OpenWithProgram> { new OpenWithProgram { Name = "Self-test cmd", Path = Path.Combine(system, "cmd.exe"), Arguments = "\"{file}\"" } };
+                Outputs.RefreshOpenWith();
+                var entry = EditorExtensions.SendTo.FirstOrDefault(a => a.Label == "Self-test cmd");
+                Check(entry?.Image?.Invoke() != null, "the editor's Send to menu shows the app's own icon");
+            }
+            finally { settings.OpenWithPrograms = savedPrograms; Outputs.RefreshOpenWith(); }
+
+            // the picker window
+            var picker = new AppPickerWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, ShowActivated = false };
+            try
+            {
+                picker.Show();
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                while (!picker.AppsLoaded.IsCompleted && sw.ElapsedMilliseconds < 30000) Pump();
+                Pump();
+                Check(picker.AppsLoaded.IsCompleted && picker.Shown == picker.Apps.Count && picker.Shown > 0, "Choose an app shows every app (" + picker.Shown + ")");
+                picker.SetSearch("cmd-no-such-app-xyz");
+                Pump();
+                Check(picker.Shown == 0, "searching narrows the list");
+                picker.SetSearch("");
+                Pump();
+                Check(picker.Shown == picker.Apps.Count, "clearing the search shows them all again");
+                Check(Render(picker).PixelWidth > 300, "the app picker renders");
+            }
+            catch (Exception ex) { Fail("app picker: " + ex.Message); }
+            finally { picker.Close(); }
+        }
+
+        private static bool HasVisiblePixels(BitmapSource b)
+        {
+            var c = new FormatConvertedBitmap(b, PixelFormats.Bgra32, null, 0);
+            var px = new byte[c.PixelWidth * c.PixelHeight * 4];
+            c.CopyPixels(px, c.PixelWidth * 4, 0);
+            int opaque = 0;
+            for (int i = 3; i < px.Length; i += 4) if (px[i] > 200) opaque++;
+            return opaque > 0;
         }
 
         private static bool WaitForCopy(string copy, string original)

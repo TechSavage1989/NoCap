@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -17,11 +18,12 @@ namespace NoCap.Editor
             var title = new TextBlock { Text = "Editor", FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 2) };
             title.SetResourceReference(TextBlock.ForegroundProperty, "Nc.Text");
             page.Children.Add(title);
-            page.Children.Add(Muted("Tabs, recent captures, smart redact, quick styles and stamps.", new Thickness(0, 0, 0, 16)));
+            page.Children.Add(Muted("Tabs, outlines, smart redact, presets, quick styles and stamps.", new Thickness(0, 0, 0, 16)));
 
             page.Children.Add(Card("Windows and tabs",
                 Check("Open new captures as tabs in an open editor", "Otherwise every capture gets its own editor window.", s.EditorOpenInTabs, v => { s.EditorOpenInTabs = v; save?.Invoke(); }),
-                Check("Show recent captures under the image", "Thumbnails of the newest files in your captures folder. Click one to open it in a tab.", s.EditorShowRecent, v => { s.EditorShowRecent = v; save?.Invoke(); })));
+                Check("Show recent captures under the image", "Thumbnails of the newest files in your captures folder. Click one to open it in a tab.", s.EditorShowRecent, v => { s.EditorShowRecent = v; save?.Invoke(); }),
+                Check("Outline blur, pixelate, spotlight and highlight areas", "A dashed line in the editor only, so you can see where they are. It's never saved or copied with the picture.", s.EditorEffectOutlines, v => { s.EditorEffectOutlines = v; save?.Invoke(); })));
 
             var redact = new WrapPanel();
             foreach (var (value, text) in new[] { ("Pixelate", "Pixelate"), ("Blur", "Blur") })
@@ -43,7 +45,19 @@ namespace NoCap.Editor
                 stylesText.Text = "No saved styles yet. Use \"Save current style\" in the editor's panel.";
                 clear.IsEnabled = false;
             };
-            page.Children.Add(Card("Quick styles", stylesText, clear));
+            page.Children.Add(Card("Quick styles", Muted("Quick styles restyle a mix of selected items at once. Each tool also has its own presets in the editor's panel.", new Thickness(0, 0, 0, 6)), stylesText, clear));
+
+            int customised = s.EditorPresets?.Select(p => p.Tool).Distinct().Count() ?? 0;
+            var presetsText = Muted(customised == 0 ? "Every tool uses the presets NoCap ships with." : customised == 1 ? "You've changed the presets of 1 tool." : "You've changed the presets of " + customised + " tools.", new Thickness(0, 0, 0, 8));
+            var reset = new Button { Content = "Restore all shipped presets", Style = (Style)Application.Current.Resources["Nc.DangerButton"], HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = customised > 0 };
+            reset.Click += (o, e) =>
+            {
+                if (NcDialog.Ask(Window.GetWindow(reset), "Restore the shipped presets?", "Presets you saved, renamed or moved are removed for every tool.", null, "Restore", "Keep", true, DialogKind.Confirm) != true) return;
+                s.EditorPresets = null; save?.Invoke();
+                presetsText.Text = "Every tool uses the presets NoCap ships with.";
+                reset.IsEnabled = false;
+            };
+            page.Children.Add(Card("Tool presets", presetsText, reset));
 
             var folder = new Button { Content = Icons.WithText(Icons.Folder, "Open stamps folder"), HorizontalAlignment = HorizontalAlignment.Left };
             folder.Click += (o, e) =>

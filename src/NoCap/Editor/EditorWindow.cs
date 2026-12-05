@@ -133,6 +133,7 @@ namespace NoCap.Editor
 
             _surface.MouseLeftButtonDown += OnDown;
             _surface.MouseMove += OnMove;
+            _surface.MouseLeave += (s, e) => { if (_hover != null) { _hover = null; DrawSelection(); } };
             _surface.MouseLeftButtonUp += OnUp;
             _surface.LostMouseCapture += (s, e) => { if (_mode != DragMode.None) OnUp(s, null); };
             _scroller.PreviewMouseWheel += OnWheel;
@@ -144,6 +145,7 @@ namespace NoCap.Editor
             Loaded += (s, e) => RefreshRecent(force: true);
             Activated += (s, e) => { RefreshSmartButtons(); if ((DateTime.Now - _recentLoaded).TotalSeconds > 8) RefreshRecent(force: false); };
             ContentRendered += (s, e) => FitAfterLayout();
+            _scroller.SizeChanged += (s, e) => RefitIfFollowing();
 
             _doc = new EditorDocument { Image = ImageOps.Normalize(image), SavedPath = savedPath, Title = title, Info = info };
             _docs.Add(_doc);
@@ -250,7 +252,7 @@ namespace NoCap.Editor
             var actual = new Button { Content = "1:1", ToolTip = "Actual pixels (Ctrl+1)", MinWidth = 40, Margin = new Thickness(2, 0, 2, 0) };
             actual.Click += (s, e) => SetZoom(1);
             AutomationName(actual, "Actual pixels");
-            tools.Children.Add(Group(_undoButton, _redoButton, IconButton(Icons.Fit, "Fit to window (Ctrl+0)", () => SetZoom(FitZoom())), actual));
+            tools.Children.Add(Group(_undoButton, _redoButton, IconButton(Icons.Fit, "Fit to window (Ctrl+0)", FitToWindow), actual));
             dock.Children.Add(tools);
             bar.Child = dock;
             return bar;
@@ -390,7 +392,7 @@ namespace NoCap.Editor
                 if (shortW > 0) { double w = Math.Min(work.Width, Width + shortW); Left = Math.Max(work.Left, Math.Min(Left, work.Right - w)); Width = w; }
                 UpdateLayout();
             }
-            if (needW > _scroller.ViewportWidth + 1 || needH > _scroller.ViewportHeight + 1) SetZoom(FitZoom());
+            if (needW > _scroller.ViewportWidth + 1 || needH > _scroller.ViewportHeight + 1) SetZoom(FitZoom(), true);
         }
 
         private double FitZoom()
@@ -401,7 +403,22 @@ namespace NoCap.Editor
             return Math.Min(1, Math.Min(availW / (_doc.Image.PixelWidth / dpi), availH / (_doc.Image.PixelHeight / dpi)));
         }
 
-        private void SetZoom(double z) { _zoom = Math.Max(0.05, Math.Min(8, z)); _doc.Zoom = _zoom; ApplyZoom(); DrawSelection(); }
+        private void SetZoom(double z, bool fit = false) { _zoom = Math.Max(0.05, Math.Min(8, z)); _doc.Zoom = _zoom; _doc.FitMode = fit; ApplyZoom(); DrawSelection(); }
+
+        /// <summary>Fit to window: shrinks a large capture to fit, never enlarges past 100%, and keeps following the window size.</summary>
+        public void FitToWindow() => SetZoom(FitZoom(), true);
+
+        /// <summary>The window or panel changed size: a tab in fit mode scales its picture to match.</summary>
+        private void RefitIfFollowing()
+        {
+            if (_doc == null || !_doc.FitMode || _scroller.ActualWidth < 10) return;
+            var z = FitZoom();
+            if (Math.Abs(z - _zoom) > 0.002) SetZoom(z, true);
+        }
+
+        public double Zoom => _zoom;
+        internal void ZoomTo(double z) => SetZoom(z);
+        public bool FollowsWindow => _doc != null && _doc.FitMode;
 
         private void ApplyZoom()
         {
@@ -602,7 +619,8 @@ namespace NoCap.Editor
             Info = d.Info;
             _selection.Clear();
             LoadImage();
-            if (d.Zoom > 0) _zoom = d.Zoom;
+            if (d.FitMode && IsLoaded && _scroller.ActualWidth >= 10) { _zoom = FitZoom(); d.Zoom = _zoom; }
+            else if (d.Zoom > 0) _zoom = d.Zoom;
             else { _zoom = IsLoaded ? FitZoom() : _zoom; d.Zoom = _zoom; }
             ApplyZoom();
             UpdateTitleAndPath();
@@ -989,7 +1007,17 @@ namespace NoCap.Editor
             }
             if (boxes.Count == 0) { Flash("Nothing to hide was found"); return 0; }
             var kind = string.Equals(_settings.EditorRedactStyle, "Blur", StringComparison.OrdinalIgnoreCase) ? Tool.Blur : Tool.Pixelate;
-            Commit(() => { foreach (var b in boxes) doc.Items.Add(new Annotation { Kind = kind, A = b.TopLeft, B = b.BottomRight, Colour = _colour, Stroke = 4 }); });
+            var look = ToolPresets.Current(_settings, kind);
+            Commit(() =>
+            {
+                foreach (var b in boxes)
+                {
+                    var item = new Annotation { Kind = kind, A = b.TopLeft, B = b.BottomRight, Colour = _colour, Stroke = 4 };
+                    look.ApplyTo(item);
+                    item.Stroke = Math.Max(6, item.Stroke); // a light preset is too weak to hide text
+                    doc.Items.Add(item);
+                }
+            });
             Flash(boxes.Count == 1 ? "1 area hidden" : boxes.Count + " areas hidden");
             return boxes.Count;
         }

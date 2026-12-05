@@ -35,6 +35,9 @@ namespace NoCap
                 EditorHooks(editor, dir);
                 EditorTabs(editor, settings);
                 EditorUi(editor, settings);
+                EditorPresets(editor, settings);
+                EditorOutlines(editor, settings);
+                EditorFit(editor);
             }
             finally { editor.DiscardAndClose(); }
             EditorArgs(dir);

@@ -138,6 +138,162 @@ namespace NoCap.Capture
         }
     }
 
+    /// <summary>
+    /// The picker's element tree, loaded lazily from UI Automation and kept for the whole pick (the screen is frozen,
+    /// so it can't change underneath). The worker thread fills it; the UI thread hit-tests the loaded part instantly.
+    /// Nodes hold plain data only, so the UI thread never calls into UI Automation.
+    /// </summary>
+    internal sealed class ElementTree
+    {
+        internal sealed class Node
+        {
+            public Rectangle Bounds;
+            public string Name = "", Kind = "";
+            public bool Leafish, Decoration;
+            public AutomationElement Element;      // worker thread only
+            public bool ChildrenCached;            // worker thread only
+            public List<Node> Children;            // null until loaded
+        }
+
+        private readonly object _gate = new object();
+        private readonly Dictionary<IntPtr, Node> _roots = new Dictionary<IntPtr, Node>();
+        private CacheRequest _request;
+
+        public int LoadedNodes { get; private set; }
+
+        /// <summary>The chain from the window down to the deepest element under the point, loading what's missing. Worker thread.</summary>
+        public List<ElementHit> Walk(IntPtr window, Point p, int timeBudgetMs = 800)
+        {
+            var hits = new List<ElementHit>();
+            if (window == IntPtr.Zero) return hits;
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                if (_request == null)
+                {
+                    _request = new CacheRequest { TreeScope = TreeScope.Element | TreeScope.Children };
+                    _request.Add(AutomationElement.BoundingRectangleProperty);
+                    _request.Add(AutomationElement.NameProperty);
+                    _request.Add(AutomationElement.ControlTypeProperty);
+                }
+                Node node;
+                lock (_gate) _roots.TryGetValue(window, out node);
+                if (node == null)
+                {
+                    using (_request.Activate())
+                    {
+                        node = Make(AutomationElement.FromHandle(window).GetUpdatedCache(_request));
+                        node.ChildrenCached = true;
+                    }
+                    lock (_gate) { _roots[window] = node; LoadedNodes++; }
+                }
+                hits.Add(Hit(node));
+                for (int depth = 0; depth < 40 && sw.ElapsedMilliseconds < timeBudgetMs; depth++)
+                {
+                    List<Node> kids;
+                    lock (_gate) kids = node.Children;
+                    if (kids == null)
+                    {
+                        kids = Load(node);
+                        lock (_gate) { node.Children = kids; LoadedNodes += kids.Count; }
+                    }
+                    var best = Best(node, kids, p);
+                    if (best == null) break;
+                    node = best;
+                    hits.Add(Hit(node));
+                }
+            }
+            catch (ElementNotAvailableException) { }
+            catch (Exception ex) { Log.Warn("Element lookup stopped: " + ex.GetType().Name + ": " + ex.Message); }
+            return hits;
+        }
+
+        /// <summary>The same walk over what is already loaded, without touching UI Automation. Any thread; instant.</summary>
+        public List<ElementHit> Cached(IntPtr window, Point p)
+        {
+            var hits = new List<ElementHit>();
+            lock (_gate)
+            {
+                if (!_roots.TryGetValue(window, out var node)) return hits;
+                hits.Add(Hit(node));
+                for (int depth = 0; depth < 40 && node.Children != null; depth++)
+                {
+                    var best = Best(node, node.Children, p);
+                    if (best == null) break;
+                    node = best;
+                    hits.Add(Hit(node));
+                }
+            }
+            return hits;
+        }
+
+        /// <summary>The smallest child holding the point; a button's own caption or icon isn't worth stopping at.</summary>
+        internal static Node Best(Node parent, List<Node> kids, Point p)
+        {
+            Node best = null;
+            long bestArea = long.MaxValue;
+            foreach (var k in kids)
+            {
+                var r = k.Bounds;
+                if (r.Width < 1 || r.Height < 1 || !r.Contains(p)) continue;
+                long area = (long)r.Width * r.Height;
+                if (area < bestArea) { bestArea = area; best = k; }
+            }
+            if (best != null && parent.Leafish && best.Decoration) return null;
+            return best;
+        }
+
+        private List<Node> Load(Node node)
+        {
+            var list = new List<Node>();
+            if (node.Element == null) return list;
+            AutomationElementCollection kids;
+            try
+            {
+                // the root came with its children cached; any other node fetches them (and their properties) in one call
+                if (!node.ChildrenCached) using (_request.Activate()) node.Element = node.Element.GetUpdatedCache(_request);
+                node.ChildrenCached = true;
+                kids = node.Element.CachedChildren;
+            }
+            catch (InvalidOperationException) { return list; }
+            catch (ElementNotAvailableException) { return list; }
+            if (kids == null) return list;
+            foreach (AutomationElement k in kids) list.Add(Make(k));
+            return list;
+        }
+
+        private static readonly HashSet<ControlType> LeafishTypes = new HashSet<ControlType>
+        {
+            ControlType.Button, ControlType.SplitButton, ControlType.MenuItem, ControlType.ListItem, ControlType.TreeItem,
+            ControlType.TabItem, ControlType.Hyperlink, ControlType.CheckBox, ControlType.RadioButton, ControlType.ComboBox,
+            ControlType.Edit, ControlType.DataItem, ControlType.HeaderItem, ControlType.Text, ControlType.Image,
+            ControlType.ProgressBar, ControlType.Slider, ControlType.Spinner, ControlType.Thumb,
+        };
+
+        private static Node Make(AutomationElement el)
+        {
+            var n = new Node { Element = el };
+            try
+            {
+                var r = el.Cached.BoundingRectangle;
+                if (!r.IsEmpty && !double.IsInfinity(r.Width))
+                    n.Bounds = Rectangle.FromLTRB((int)Math.Floor(r.Left), (int)Math.Floor(r.Top), (int)Math.Ceiling(r.Right), (int)Math.Ceiling(r.Bottom));
+                n.Name = el.Cached.Name ?? "";
+                var t = el.Cached.ControlType;
+                n.Kind = t?.LocalizedControlType ?? "";
+                n.Leafish = t != null && LeafishTypes.Contains(t);
+                n.Decoration = t == ControlType.Text || t == ControlType.Image;
+            }
+            catch { }
+            return n;
+        }
+
+        private static ElementHit Hit(Node n) => new ElementHit { Bounds = n.Bounds, Name = n.Name, Kind = n.Kind };
+
+        /// <summary>For the self-test: a tree built from plain nodes.</summary>
+        internal void Seed(IntPtr window, Node root) { lock (_gate) _roots[window] = root; }
+    }
+
     /// <summary>Runs element lookups on a background thread; only the newest request is answered.</summary>
     internal sealed class ElementProbeWorker : IDisposable
     {
@@ -145,6 +301,8 @@ namespace NoCap.Capture
         private readonly AutoResetEvent _wake = new AutoResetEvent(false);
         private readonly Thread _thread;
         private readonly Action<IntPtr, Point, List<ElementHit>> _done;
+        /// <summary>Every element looked up during this pick; hit-tests what is loaded so far without waiting.</summary>
+        public ElementTree Tree { get; } = new ElementTree();
         private IntPtr _window;
         private Point _point;
         private bool _pending, _stopped;
@@ -176,7 +334,7 @@ namespace NoCap.Capture
                     w = _window; p = _point; _pending = false;
                 }
                 List<ElementHit> chain;
-                try { chain = ElementProbe.Chain(w, p); }
+                try { chain = Tree.Walk(w, p); }
                 catch (Exception ex) { Log.Warn("Element lookup failed: " + ex.Message); chain = new List<ElementHit>(); }
                 lock (_gate) { if (_stopped) return; }
                 try { _done(w, p, chain); } catch (Exception ex) { Log.Warn("Element lookup result dropped: " + ex.Message); }
