@@ -15,9 +15,23 @@ function Get-Iscc {
     foreach ($p in $known + (Join-Path $cache 'ISCC.exe')) { if ($p -and (Test-Path $p)) { return $p } }
     $setup = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest 'https://jrsoftware.org/download.php/is.exe?site=1' -OutFile $setup -UseBasicParsing
+    # the download page names the current release; fall back to the stable download link
+    $urls = @()
+    try {
+        $page = (Invoke-WebRequest 'https://jrsoftware.org/isdl.php' -UseBasicParsing).Content
+        $urls += [regex]::Matches($page, 'https://[^"''\s]*innosetup-6[0-9.]*\.exe') | ForEach-Object { $_.Value } | Select-Object -Unique
+        $urls += [regex]::Matches($page, 'href="(?:https://jrsoftware\.org)?/?(download\.php/is[^"]*\.exe[^"]*)"') | ForEach-Object { 'https://jrsoftware.org/' + ($_.Groups[1].Value -replace '&amp;', '&') }
+    } catch { Write-Host "Inno Setup download page unavailable: $($_.Exception.Message)" }
+    $urls += 'https://jrsoftware.org/download.php/is.exe'
+    $got = $false
+    foreach ($u in $urls) {
+        try { Write-Host "Downloading Inno Setup from $u"; Invoke-WebRequest $u -OutFile $setup -UseBasicParsing; $got = $true; break }
+        catch { Write-Host "  failed: $($_.Exception.Message)" }
+    }
+    if (-not $got) { throw "Couldn't download Inno Setup" }
     $sig = Get-AuthenticodeSignature $setup
-    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Jordan Russell') { throw "Inno Setup download isn't signed by its author: $($sig.Status) $($sig.SignerCertificate.Subject)" }
+    Write-Host "Inno Setup download signed by: $($sig.SignerCertificate.Subject) ($($sig.Status))"
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Jordan Russell|Martijn Laan') { throw "Inno Setup download isn't signed by its author: $($sig.Status) $($sig.SignerCertificate.Subject)" }
     $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$cache`"" -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Inno Setup install failed ($($p.ExitCode))" }
     $iscc = Join-Path $cache 'ISCC.exe'
