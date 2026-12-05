@@ -52,6 +52,11 @@ namespace NoCap
         internal bool SmallestFirst { get => _smallestFirst; set => _smallestFirst = value; }
         private bool _walked;
         private Point _chainPoint = new Point(int.MinValue, int.MinValue);
+        // Every element chain the probe found during this pick, per window. The screen is frozen, so they stay true:
+        // a move answers at once from the deepest one known at the point, instead of falling back to a shallower level
+        // until the probe catches up (that back and forth was the hover flicker in browsers and other apps).
+        private readonly Dictionary<IntPtr, List<List<ElementHit>>> _seen = new Dictionary<IntPtr, List<List<ElementHit>>>();
+        internal const int SeenPerWindow = 400;
         private ElementProbeWorker _probe;
         private readonly List<Rectangle> _multi = new List<Rectangle>();   // client coordinates
         private readonly Rectangle[] _monitors;
@@ -500,7 +505,12 @@ namespace NoCap
             var keep = _walked ? Hover?.Bounds : null;
             var top = TopAt(screenPoint);
             // NoCap's own windows: their parts were read from WPF up front, and UI Automation isn't asked about them
-            if (hits == null && top != null && !top.IsOwn && !top.IsPopup && !_windowMode && _probe != null) hits = _probe.Tree.Cached(top.Handle, screenPoint);
+            if (hits == null && top != null && !top.IsOwn && !top.IsPopup && !_windowMode && _probe != null)
+            {
+                hits = _probe.Tree.Cached(top.Handle, screenPoint);
+                var known = _seen.TryGetValue(top.Handle, out var chains) ? DeepestKnown(chains, screenPoint) : null;
+                if (known != null && known.Count > (hits?.Count ?? 0)) hits = known;
+            }
             var children = top == null || _windowMode ? null : ChildWindowsOf(top);
             var part = _windowMode || (top?.IsPopup ?? false) ? null : WindowPart(top, screenPoint);
             _chainPoint = screenPoint;
@@ -522,9 +532,37 @@ namespace NoCap
             catch (InvalidOperationException) { } // also covers ObjectDisposedException: the picker closed meanwhile
         }
 
+        /// <summary>The longest run, from the window down, of a chain found earlier whose levels all hold the point.</summary>
+        internal static List<ElementHit> DeepestKnown(IList<List<ElementHit>> chains, Point p)
+        {
+            List<ElementHit> best = null;
+            int bestLen = 0;
+            if (chains == null) return null;
+            for (int c = chains.Count - 1; c >= 0; c--)   // newest first: on a tie the latest answer wins
+            {
+                var chain = chains[c];
+                int n = 0;
+                while (n < chain.Count && chain[n].Bounds.Contains(p)) n++;
+                if (n > bestLen) { bestLen = n; best = chain; }
+            }
+            return best == null || bestLen < 2 ? null : best.GetRange(0, bestLen);
+        }
+
+        internal void Remember(IntPtr window, List<ElementHit> hits)
+        {
+            if (hits == null || hits.Count < 2) return;
+            if (!_seen.TryGetValue(window, out var list)) _seen[window] = list = new List<List<ElementHit>>();
+            if (list.Count >= SeenPerWindow) list.RemoveAt(0);
+            list.Add(hits);
+        }
+
         private void ApplyProbe(IntPtr window, Point screenPoint, List<ElementHit> hits)
         {
             if (IsDisposed || _windowMode || Mode == PickerMode.Fixed || _dragging) return;
+            Remember(window, hits);   // worth keeping even when the pointer has moved on
+            // a lookup that ran out of time can stop above a part found before at this very point: keep the deeper one
+            var known = _seen.TryGetValue(window, out var seenHere) ? DeepestKnown(seenHere, screenPoint) : null;
+            if (known != null && known.Count > hits.Count && Enumerable.Range(0, hits.Count).All(i => known[i].Bounds == hits[i].Bounds)) hits = known;
             if (screenPoint != _chainPoint || ChainTop?.Handle != window) return;
             var before = Hover?.Bounds;
             int count = _chain.Count;
@@ -794,6 +832,7 @@ namespace NoCap
         internal Color BackPixel(int x, int y) => _back.Pixel(x, y);
         internal ElementTree ProbeTree => _probe?.Tree;
         internal Point ChainPoint => _chainPoint;
+        internal void TestProbe(IntPtr window, Point screenPoint, List<ElementHit> hits) => ApplyProbe(window, screenPoint, hits);
 
         protected override void Dispose(bool disposing)
         {

@@ -89,7 +89,11 @@ namespace NoCap
             _root.RowDefinitions.Add(new RowDefinition());
 
             var brand = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 2, 0, 14) };
-            brand.Children.Add(new Image { Source = LoadPng(), Width = 28, Height = 28, Margin = new Thickness(0, 0, 10, 0) });
+            var brandIcon = new Image { Source = LoadPng(), Width = 28, Height = 28, Margin = new Thickness(0, 0, 10, 0) };
+            brand.Children.Add(brandIcon);
+            Action iconChanged = () => brandIcon.Source = LoadPng();
+            AppIcons.Changed += iconChanged;
+            Closed += (s, e) => AppIcons.Changed -= iconChanged;
             brand.Children.Add(new TextBlock { Text = "NoCap", FontSize = 18, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
             DockPanel.SetDock(brand, Dock.Top);
             brand.Tag = "brand";
@@ -346,20 +350,7 @@ namespace NoCap
             return grid;
         }
 
-        private static ImageSource LoadPng()
-        {
-            try
-            {
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.UriSource = new Uri("pack://application:,,,/NoCap;component/Assets/NoCap.png");
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.EndInit();
-                bmp.Freeze();
-                return bmp;
-            }
-            catch { return AppIcons.WindowIcon; }
-        }
+        private static ImageSource LoadPng() => AppIcons.Picture(AppIcons.Style);
 
         private static void OpenUrl(string url)
         {
@@ -377,8 +368,21 @@ namespace NoCap
             theme.Children.Add(Radio("theme", "Light", t == ThemeManager.Light, () => SetTheme(ThemeManager.Light)));
             theme.Children.Add(Radio("theme", "Dark", t == ThemeManager.Dark, () => SetTheme(ThemeManager.Dark)));
 
+            var icons = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            foreach (var (style, name) in new[] { ("A", "Viewfinder"), ("B", "Blue tile"), ("C", "Window") })
+            {
+                var content = new StackPanel { Orientation = Orientation.Horizontal };
+                content.Children.Add(new Image { Source = AppIcons.Picture(style), Width = 32, Height = 32, Margin = new Thickness(0, 0, 8, 0) });
+                content.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
+                var r = new RadioButton { GroupName = "appicon" + GetHashCode(), Content = content, IsChecked = AppIcons.Normalize(S.AppIcon) == style, Margin = new Thickness(0, 4, 22, 4), VerticalContentAlignment = VerticalAlignment.Center };
+                AutomationProperties.SetName(r, "App icon: " + name);
+                r.Checked += (s, e) => { S.AppIcon = style; AppIcons.SetStyle(style); _app.SaveSettingsSoon(); };
+                icons.Children.Add(r);
+            }
+
             return Page("General", "How NoCap looks, starts and what it does after each capture.",
-                Card("Appearance", Row("Theme", "The sun and moon button switches between light and dark at any time.", null), theme),
+                Card("Appearance", Row("Theme", "The sun and moon button switches between light and dark at any time.", null), theme,
+                    Row("App icon", "Shown in the notification area, on the taskbar and on NoCap's windows. The program file and shortcuts keep the viewfinder.", null), icons),
                 Card("Startup",
                     Check("Start NoCap when I sign in to Windows", "NoCap waits quietly in the notification area until you press a hotkey.", S.StartWithWindows,
                         v => { S.StartWithWindows = v; StartupRegistration.Sync(v); })),

@@ -8,14 +8,62 @@ namespace NoCap.Ui
 {
     internal static class AppIcons
     {
+        /// <summary>Icon A, the viewfinder on a navy tile: the EXE's, installer's and shortcuts' icon, and the default.</summary>
         public const string AppIconUri = "pack://application:,,,/NoCap;component/Assets/NoCap.ico";
+        /// <summary>The app icons to choose from in Settings > General (A is the default).</summary>
+        public static readonly string[] Styles = { "A", "B", "C" };
         public const string EditorIconUri = "pack://application:,,,/NoCap;component/Assets/NoCapEditor.ico";
         public const string EditorIconFileName = "NoCapEditor.ico";
 
         private static ImageSource _icon, _editorIcon;
+        private static string _style = "A";
 
-        /// <summary>NoCap's own icon: the capture viewfinder.</summary>
-        public static ImageSource WindowIcon => _icon ?? (_icon = Load(AppIconUri));
+        public static string Normalize(string style) => style == "B" || style == "C" ? style : "A";
+        public static string UriFor(string style) => Normalize(style) == "A" ? AppIconUri : "pack://application:,,,/NoCap;component/Assets/NoCap-" + Normalize(style) + ".ico";
+        public static string PngUriFor(string style) => "pack://application:,,,/NoCap;component/Assets/NoCap" + (Normalize(style) == "A" ? "" : "-" + Normalize(style)) + ".png";
+
+        /// <summary>The chosen app icon (A, B or C).</summary>
+        public static string Style => _style;
+
+        /// <summary>Raised on the UI thread after the app icon changes, so the tray and other places can follow.</summary>
+        public static event Action Changed;
+
+        /// <summary>NoCap's own icon, as chosen in Settings: the capture viewfinder (A), its blue tile version (B) or the window (C).</summary>
+        public static ImageSource WindowIcon => _icon ?? (_icon = Load(UriFor(_style)));
+
+        /// <summary>The large picture of an app icon, for Settings and the About page.</summary>
+        public static ImageSource Picture(string style) => Load(PngUriFor(style)) ?? WindowIcon;
+
+        /// <summary>Switches the app icon; open NoCap windows showing the old one change at once.</summary>
+        public static void SetStyle(string style)
+        {
+            style = Normalize(style);
+            if (style == _style && _icon != null) return;
+            var old = _icon;
+            _style = style;
+            _icon = null;
+            var now = WindowIcon;
+            try
+            {
+                if (Application.Current != null && old != null)
+                    foreach (Window w in Application.Current.Windows)
+                        if (ReferenceEquals(w.Icon, old)) w.Icon = now;
+            }
+            catch (Exception ex) { Log.Warn("Couldn't update a window's icon: " + ex.Message); }
+            try { Changed?.Invoke(); } catch (Exception ex) { Log.Warn("Icon change listener failed: " + ex.Message); }
+        }
+
+        /// <summary>The chosen app icon as a WinForms icon of the given size (notification area), or null.</summary>
+        public static System.Drawing.Icon TrayIcon(int size)
+        {
+            try
+            {
+                var stream = Application.GetResourceStream(new Uri(UriFor(_style)))?.Stream;
+                if (stream != null) using (stream) return new System.Drawing.Icon(stream, size, size);
+            }
+            catch (Exception ex) { Log.Warn("Tray icon unavailable: " + ex.Message); }
+            return null;
+        }
 
         /// <summary>The NoCap Editor's icon: the same tile with a picture and a pencil.</summary>
         public static ImageSource EditorIcon => _editorIcon ?? (_editorIcon = Load(EditorIconUri));

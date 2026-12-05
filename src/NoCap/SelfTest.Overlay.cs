@@ -146,6 +146,17 @@ namespace NoCap
             Check(found.Last().Label == "Button: Save" && found.Count == 3, "the cached tree finds the button, not its caption: " + string.Join(" > ", found.Select(f => f.Label)));
             Check(us < 50, $"1000 cached look-ups take {us:0.0} ms, so hovering never waits on UI Automation");
             Check(tree.Cached(win.Handle, new Point(500, 500)).Last().Label == "Document: Body" && tree.Cached(new IntPtr(99), new Point(1, 1)).Count == 0, "the cached tree follows the pointer, and knows nothing of other windows");
+
+            // steady hover: chains found earlier answer a move at once, as deep as they still hold the point
+            var seen = new List<List<ElementHit>>
+            {
+                new List<ElementHit> { hits[0], H("document", "Page", 100, 180, 800, 520), H("group", "Card", 140, 220, 420, 260), H("button", "A button", 160, 300, 160, 40) },
+                new List<ElementHit> { hits[0], H("document", "Page", 100, 180, 800, 520), H("link", "More", 600, 390, 60, 20) },
+            };
+            Check(RegionSelector.DeepestKnown(seen, new Point(200, 320))?.Last().Label == "Button: A button", "a move onto a part found before shows that part at once, not the page first");
+            Check(RegionSelector.DeepestKnown(seen, new Point(400, 250))?.Last().Label == "Group: Card", "a move off the button but still on its card stays on the card");
+            Check(RegionSelector.DeepestKnown(seen, new Point(800, 600))?.Last().Label == "Document: Page", "elsewhere on the page it's the page");
+            Check(RegionSelector.DeepestKnown(seen, new Point(10, 10)) == null && RegionSelector.DeepestKnown(null, new Point(1, 1)) == null, "outside the window nothing is known");
         }
 
         [DllImport("user32.dll")] private static extern bool MoveWindow(IntPtr hWnd, int x, int y, int w, int h, bool repaint);
@@ -202,6 +213,26 @@ namespace NoCap
                     string captionLabels = string.Join(" > ", picker.Chain.Select(c => c.IsTopLevel ? "Window" : c.Label));
                     Check(picker.Chain.Any(c => !c.IsTopLevel && !c.IsScreen && c.Bounds.Contains(caption) && c.Bounds.Height < win.Height / 2), "the title bar is detected as its own part: " + captionLabels);
                     Check(picker.Highlighted != null && picker.Highlighted.IsTopLevel && picker.Highlighted.Handle == hwnd, "pointing at the title bar highlights the whole window: " + (picker.Highlighted?.Label ?? picker.Highlighted?.Title ?? "nothing"));
+
+                    // steady hover: once a part has been found, moving within it shows it at once, with no step back out
+                    picker.SmallestFirst = true;
+                    picker.TestMove(C(inside.X, inside.Y));
+                    var box = new Rectangle(inside.X - 30, inside.Y - 12, 60, 24);
+                    picker.TestProbe(hwnd, inside, new List<ElementHit>
+                    {
+                        new ElementHit { Kind = "window", Name = "Notepad", Bounds = win },
+                        new ElementHit { Kind = "document", Name = "Text", Bounds = client },
+                        new ElementHit { Kind = "button", Name = "Found earlier", Bounds = box },
+                    });
+                    Check(picker.Highlighted != null && picker.Highlighted.Bounds == box, "the part the lookup found is highlighted (" + picker.Highlighted?.Label + ")");
+                    bool steady = true;
+                    for (int dx = 1; dx <= 20; dx++)
+                    {
+                        picker.TestMove(C(inside.X + dx, inside.Y + (dx % 3)));
+                        if (picker.Highlighted == null || picker.Highlighted.Bounds != box) { steady = false; break; }
+                    }
+                    Check(steady, "moving within that part keeps it highlighted on every move, without flicking back to the page (" + picker.Highlighted?.Label + ")");
+                    picker.SmallestFirst = false;
 
                     // the wheel steps out to the window, then the screen, and back in
                     picker.TestMove(C(inside.X, inside.Y));

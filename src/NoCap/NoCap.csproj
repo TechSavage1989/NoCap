@@ -10,7 +10,7 @@
     <RootNamespace>NoCap</RootNamespace>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
-    <Version>0.1.8</Version>
+    <Version>0.1.9</Version>
     <Product>NoCap</Product>
     <AssemblyTitle>NoCap</AssemblyTitle>
     <Description>Free Windows screen capture and annotation tool</Description>
@@ -46,6 +46,10 @@
   <ItemGroup>
     <Resource Include="..\..\assets\NoCap.ico" Link="Assets\NoCap.ico" />
     <Resource Include="..\..\assets\NoCap.png" Link="Assets\NoCap.png" />
+    <Resource Include="..\..\assets\NoCap-B.ico" Link="Assets\NoCap-B.ico" />
+    <Resource Include="..\..\assets\NoCap-B.png" Link="Assets\NoCap-B.png" />
+    <Resource Include="..\..\assets\NoCap-C.ico" Link="Assets\NoCap-C.ico" />
+    <Resource Include="..\..\assets\NoCap-C.png" Link="Assets\NoCap-C.png" />
     <Resource Include="..\..\assets\NoCapEditor.ico" Link="Assets\NoCapEditor.ico" />
     <Resource Include="..\..\assets\NoCapEditor.png" Link="Assets\NoCapEditor.png" />
   </ItemGroup>
