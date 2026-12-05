@@ -163,6 +163,11 @@ namespace NoCap
         [DataMember(Order = 310)] public int GifColors { get; set; }
         [DataMember(Order = 311)] public bool GifLoop { get; set; }
         [DataMember(Order = 312)] public bool ReviewLoopPlayback { get; set; }
+        // ---- guides (350-399): process and tutorial documents (Guides/) ----
+        [DataMember(Order = 350)] public bool GuideMarkPointer { get; set; }       // new steps get a click marker where the pointer was
+        [DataMember(Order = 351)] public string GuideExportVariant { get; set; }   // "Engineering" or "Client"
+        [DataMember(Order = 352)] public string GuideExportFolder { get; set; }    // last export folder, or empty for Documents
+        // ---- end guides ----
 
         public ExtensionDataObject ExtensionData { get; set; }
 
@@ -198,6 +203,8 @@ namespace NoCap
             CapturePresets = NoCap.Capture.CapturePresets.Samples();
             HoldEnabled = true;
             HoldAction = nameof(CaptureAction.Scrolling);
+            GuideMarkPointer = true; // guides
+            GuideExportVariant = "Engineering";
             HoldMs = 450;
             // editor
             EditorOpenInTabs = true;

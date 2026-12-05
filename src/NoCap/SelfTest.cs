@@ -76,6 +76,7 @@ namespace NoCap
             Section("Editor takes the shape of each capture", () => TestEditorFit(settings));
             Section("Window and content in a real Edge window", () => TestRealEdge());
             Section("Choose the app icon", () => TestAppIcons());
+            Section("Guide builder", () => TestGuides(settings));
             Section("Windows and screenshots", () => TestWindows(app, settings, updates));
 
             Line("");

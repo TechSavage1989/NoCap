@@ -17,6 +17,7 @@ namespace NoCap
         partial void InitOutputs();
         partial void InitLibrary();
         partial void InitRecording();
+        partial void InitGuides();
 
         /// <summary>Called once at startup (and by the self-test) after Settings exists.</summary>
         internal void InitAreas()
@@ -26,6 +27,7 @@ namespace NoCap
             InitOutputs();
             InitLibrary();
             InitRecording();
+            InitGuides();
         }
     }
 }
