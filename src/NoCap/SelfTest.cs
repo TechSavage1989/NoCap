@@ -79,6 +79,7 @@ namespace NoCap
             Section("Guide builder", () => TestGuides(settings));
             Section("Right-click menus, dragging captures out and the recent strip", () => TestContextMenus(settings));
             Section("Picker: single items and the right-click menu", () => TestPickerItems(settings));
+            Section("Scrolling capture: fixed parts once, live preview", () => TestScrolling(settings));
             Section("Windows and screenshots", () => TestWindows(app, settings, updates));
 
             Line("");

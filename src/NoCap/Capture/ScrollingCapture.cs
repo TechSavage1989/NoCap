@@ -13,8 +13,10 @@ namespace NoCap.Capture
     /// Scrolls with UI Automation's ScrollPattern when the element offers it, otherwise with mouse-wheel input at the
     /// area. Down, right, or both (down each column, then across, for pages that are wide and tall). In the manual mode
     /// the user scrolls and NoCap joins the frames as they go. Every frame waits for the page to stop moving first, and a
-    /// frame that can't be lined up is never appended: NoCap scrolls back and takes a smaller step instead, so nothing
-    /// is repeated. The area stays outlined (and the rest of the screen dimmed) while it runs.
+    /// frame that can't be lined up is never appended: NoCap looks again, then scrolls back and takes a smaller step, and
+    /// stops if even that can't be placed, so nothing is repeated or guessed. The area stays outlined (and the rest of the
+    /// screen dimmed) while it runs, and a live preview beside it shows the picture growing. Enter or Stop finishes with
+    /// what's captured; Esc or Cancel throws it away.
     /// </summary>
     internal sealed class ScrollingCapture
     {
@@ -27,20 +29,86 @@ namespace NoCap.Capture
             public StitchResult Stitch;
             public string StopReason = "";
             public int Columns = 1;
+            /// <summary>Esc or the preview's Cancel: nothing is kept (Image and Stitch are null).</summary>
+            public bool Cancelled;
+        }
+
+        /// <summary>Test hook: called with the live preview once it is on screen.</summary>
+        internal static Action<ScrollPreview> PreviewShown;
+        /// <summary>Test hook: a line for each step (how it scrolled, how the frame matched).</summary>
+        internal static Action<string> Trace;
+
+        private static void Note(string line) { try { Trace?.Invoke(line); } catch { } }
+
+        /// <summary>
+        /// What the person can do while it runs: Enter or the preview's Stop finishes with what's captured, Esc or Cancel
+        /// throws it away. Keys are watched every 30 ms (a quick tap still counts); a key already down when the capture
+        /// starts counts only once it has been let go.
+        /// </summary>
+        private sealed class RunControl : IDisposable
+        {
+            public ScrollPreview Preview;
+            public CaptureToast Toast;
+            public bool Stop, Cancel;
+            private bool _escArmed, _enterArmed;
+            private readonly System.Windows.Threading.DispatcherTimer _keys;
+
+            public RunControl()
+            {
+                _escArmed = !CaptureNative.EscapePressed();
+                _enterArmed = !CaptureNative.EnterPressed();
+                _keys = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(30) };
+                _keys.Tick += (s, e) => Poll();
+                _keys.Start();
+            }
+
+            /// <summary>True once the person asked to stop or cancel.</summary>
+            public bool Poll()
+            {
+                bool esc = CaptureNative.EscapePressed(), enter = CaptureNative.EnterPressed();
+                if (esc && _escArmed) Cancel = true;
+                if (enter && _enterArmed) Stop = true;
+                if (!esc) _escArmed = true;
+                if (!enter) _enterArmed = true;
+                if (Preview != null && !Preview.IsDisposed)
+                {
+                    if (Preview.CancelRequested) Cancel = true;
+                    if (Preview.StopRequested) Stop = true;
+                }
+                return Stop || Cancel;
+            }
+
+            public string Reason => Cancel ? "cancelled" : "stopped with Enter or Stop";
+
+            /// <summary>Progress: in the preview when it's shown, otherwise in the note.</summary>
+            public void Show(ScrollStitcher stitcher, bool horizontal, string label, string hint)
+            {
+                if (Preview != null && !Preview.IsDisposed)
+                {
+                    if (hint != null) Preview.SetHint(hint);
+                    if (stitcher != null) Preview.UpdateFrom(stitcher, horizontal, label);
+                    return;
+                }
+                Toast?.SetText(null, label + (stitcher != null ? ": " + stitcher.Frames : "") + (hint != null ? " · " + hint : ""));
+            }
+
+            public void Dispose() => _keys.Stop();
         }
 
         /// <summary>One direction's worth of state: what scrolls, how far each step goes, and the stitcher.</summary>
         private sealed class Pass
         {
             public Rectangle Area;
-            public Point Center;
+            public Point Center;              // where the wheel turns
+            public List<Point> OtherSpots = new List<Point>();   // where else to try when the wheel there moves nothing
+            public readonly HashSet<Point> Tried = new HashSet<Point>();   // spots tried since the last frame that moved
             public bool Horizontal;
             public ScrollPattern Pattern;
             public bool PatternUnproven;
             public int Notches = 3;
             public int Delay;
             public Native.POINT StartCursor;
-            public CaptureToast Toast;
+            public RunControl Control;
             public string Label = "Scrolling capture";
         }
 
@@ -51,36 +119,53 @@ namespace NoCap.Capture
             int maxLength = Math.Max(2000, Math.Min(100000, s.ScrollMaxLength <= 0 ? 20000 : s.ScrollMaxLength));
             var center = new Point(area.X + area.Width / 2, area.Y + area.Height / 2);
             Native.GetCursorPos(out var startCursor);
+            // keys count from the start, so an Esc while NoCap looks for what scrolls isn't lost
+            var control = new RunControl();
 
+            // the centre may be over a fixed part (a sidebar): look for what scrolls at a few spots, centre first
+            var spots = Spots(area);
             ScrollPattern vertical = null, horizontal = null;
             if (!manual && window != IntPtr.Zero)
             {
-                vertical = direction != "Right" ? await FindPatternAsync(window, center, false) : null;
-                horizontal = direction != "Down" ? await FindPatternAsync(window, center, true) : null;
+                if (direction != "Right") { var f = await FindPatternAsync(window, spots, false); vertical = f.Pattern; if (f.Pattern != null) center = f.At; }
+                if (direction != "Down") horizontal = (await FindPatternAsync(window, direction == "Right" ? spots : new List<Point> { center }, true)).Pattern;
+                Note("area " + area + "; scroll pattern " + (vertical != null ? "found at " + center : "not found") + (direction != "Down" ? ", sideways " + (horizontal != null ? "found" : "not found") : ""));
             }
             if (window != IntPtr.Zero) Native.SetForegroundWindow(window);
 
-            var toast = new CaptureToast(new Size(340, 44));
-            bool toastVisible = toast.PlaceOutside(area);
-            if (toastVisible) toast.Show();
             var marker = new AreaMarker(area, s.DimOutsideCaptureArea);
             marker.Show();
+            control.Toast = new CaptureToast(new Size(340, 44));
+            if (s.ShowScrollPreview)
+            {
+                var preview = new ScrollPreview();
+                if (preview.PlaceBeside(area))
+                {
+                    preview.SetHint(manual ? (direction == "Right" ? "Scroll right yourself · Enter finishes · Esc cancels" : "Scroll down yourself · Enter finishes · Esc cancels") : "Enter stops · Esc cancels");
+                    preview.Show();
+                    control.Preview = preview;
+                    try { PreviewShown?.Invoke(preview); } catch (Exception ex) { Log.Warn("Scroll preview hook: " + ex.Message); }
+                }
+                else preview.Dispose();   // older Windows and no room beside the area: it would end up in the picture
+            }
+            if (control.Preview == null && control.Toast.PlaceOutside(area)) control.Toast.Show();
             var outcome = new Outcome();
             try
             {
                 if (manual)
                 {
-                    var r = await ManualAsync(area, direction == "Right", maxLength, toast, outcome);
+                    var r = await ManualAsync(area, direction == "Right", maxLength, control, outcome);
                     outcome.Stitch = r;
                 }
                 else if (direction == "Both")
                 {
-                    outcome.Stitch = await BothAsync(area, center, vertical, horizontal, delay, maxLength, startCursor, toast, outcome);
+                    outcome.Stitch = await BothAsync(area, center, vertical, horizontal, delay, maxLength, startCursor, control, outcome);
                 }
                 else
                 {
                     bool h = direction == "Right";
-                    var pass = new Pass { Area = area, Center = center, Horizontal = h, Pattern = h ? horizontal : vertical, Delay = delay, StartCursor = startCursor, Toast = toast };
+                    var pass = new Pass { Area = area, Center = center, Horizontal = h, Pattern = h ? horizontal : vertical, Delay = delay, StartCursor = startCursor, Control = control };
+                    pass.OtherSpots.AddRange(spots.Where(p => p != center));
                     if (pass.Pattern != null)
                     {
                         await Task.Run(() => TryScrollToStart(pass.Pattern, h));
@@ -93,26 +178,55 @@ namespace NoCap.Capture
             }
             finally
             {
-                toast.Hide(); toast.Close(); toast.Dispose();
+                control.Dispose();
+                control.Toast.Hide(); control.Toast.Close(); control.Toast.Dispose();
+                if (control.Preview != null) { try { control.Preview.Close(); control.Preview.Dispose(); } catch { } }
                 marker.Dispose();
                 CaptureNative.SetCursorPos(startCursor.X, startCursor.Y);
+            }
+            if (control.Cancel || outcome.Stitch == null)
+            {
+                outcome.Cancelled = true;
+                outcome.Stitch = null;
+                outcome.StopReason = "cancelled";
+                Log.Info("Scrolling capture (" + (manual ? "manual, " : "") + direction + ") cancelled");
+                return outcome;
             }
             var st = outcome.Stitch;
             outcome.Image = CaptureGeometry.ToBgraSource(st.Pixels, st.Width, st.Height);
             Log.Info("Scrolling capture (" + (manual ? "manual, " : "") + direction + "): " + st.Frames + " frames, " + outcome.Columns + " column(s), " + st.Width + "x" + st.Height
-                + ", header " + st.Header + ", footer " + st.Footer + ", floating bars " + st.OverlayRows + ", no-overlap " + st.NoOverlapCount + ", " + outcome.StopReason);
+                + ", header " + st.Header + ", footer " + st.Footer + ", moving columns " + st.BandLeft + "-" + st.BandRight + ", floating bars " + st.OverlayRows
+                + ", no-overlap " + st.NoOverlapCount + ", " + outcome.StopReason);
             return outcome;
         }
 
-        private static async Task<ScrollPattern> FindPatternAsync(IntPtr window, Point center, bool horizontal)
+        /// <summary>Spots in the area to look for something that scrolls: the centre, then left, right, above and below it.</summary>
+        internal static List<Point> Spots(Rectangle a)
         {
-            var probe = Task.Run(() =>
+            var list = new List<Point>();
+            foreach (var (fx, fy) in new[] { (0.5, 0.5), (0.75, 0.5), (0.25, 0.5), (0.5, 0.3), (0.5, 0.7), (0.75, 0.3), (0.75, 0.7), (0.9, 0.5) })
             {
-                var chain = ElementProbe.Chain(window, center, 1500);
-                return ElementProbe.FindScrollable(chain, horizontal, out _);
-            });
-            if (await Task.WhenAny(probe, Task.Delay(2500)) == probe && !probe.IsFaulted) return probe.Result;
-            return null;
+                var p = new Point(a.X + (int)(a.Width * fx), a.Y + (int)(a.Height * fy));
+                if (!list.Contains(p)) list.Add(p);
+            }
+            return list;
+        }
+
+        /// <summary>The first spot where UI Automation finds something that scrolls this way, within about four seconds in all.</summary>
+        private static async Task<(ScrollPattern Pattern, Point At)> FindPatternAsync(IntPtr window, IList<Point> spots, bool horizontal)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            foreach (var at in spots)
+            {
+                if (clock.ElapsedMilliseconds > 4000) break;
+                var probe = Task.Run(() =>
+                {
+                    var chain = ElementProbe.Chain(window, at, 1500);
+                    return ElementProbe.FindScrollable(chain, horizontal, out _);
+                });
+                if (await Task.WhenAny(probe, Task.Delay(2500)) == probe && !probe.IsFaulted && probe.Result != null) return (probe.Result, at);
+            }
+            return (null, spots.Count > 0 ? spots[0] : Point.Empty);
         }
 
         private static StitchOptions Options(Rectangle area, bool horizontal, int maxLength)
@@ -128,18 +242,25 @@ namespace NoCap.Capture
         private static ScrollStitcher NewStitcher(Rectangle area, bool horizontal, StitchOptions o) =>
             horizontal ? new ScrollStitcher(area.Height, area.Width, o) : new ScrollStitcher(area.Width, area.Height, o);
 
-        /// <summary>Scrolls one way until the end, stitching as it goes. The result is in stitch orientation (transposed when horizontal).</summary>
+        /// <summary>
+        /// Scrolls one way until the end, stitching as it goes. The result is in stitch orientation (transposed when
+        /// horizontal). A frame that can't be lined up confidently is looked at once more (the page may still have been
+        /// drawing); if it still doesn't fit, the step is undone and halved; at the smallest step, or after four back-offs
+        /// in a row, the capture stops there rather than guess.
+        /// </summary>
         private static async Task<StitchResult> AutoPassAsync(Pass p, int maxLength, Outcome outcome)
         {
             var stitcher = NewStitcher(p.Area, p.Horizontal, Options(p.Area, p.Horizontal, maxLength));
+            var c = p.Control;
             p.PatternUnproven = p.Pattern != null;
             Park(p.Area, p.StartCursor);
-            int rejects = 0;
-            bool backedOff = false;
+            int backoffs = 0;
+            bool backedOff = false, looked = false;
             int lastNotches = 0; bool lastByPattern = false;
             for (int frame = 0; ; frame++)
             {
-                p.Toast.SetText(null, p.Label + ": " + (stitcher.Frames) + " · Esc stops");
+                c.Poll();
+                if (c.Cancel || (c.Stop && stitcher.Frames > 0)) { outcome.StopReason = c.Reason; break; }
                 var px = await GrabSettledAsync(p.Area, p.Horizontal);
                 StitchStep step = null;
                 if (backedOff)
@@ -149,30 +270,49 @@ namespace NoCap.Capture
                 else if (p.PatternUnproven && stitcher.Frames > 0 && stitcher.IsUnmoved(px))
                 {
                     // the element's own scrolling didn't move what was picked: use the mouse wheel instead
-                    Log.Info("Scrolling capture: scroll pattern didn't move the area, using the mouse wheel");
+                    Note("the scroll pattern moved nothing; using the mouse wheel at " + p.Center);
                     p.Pattern = null; p.PatternUnproven = false;
+                }
+                else if (stitcher.Frames > 0 && lastNotches > 0 && stitcher.IsUnmoved(px) && TryAnotherSpot(p, stitcher, lastByPattern))
+                {
+                    // nothing moved, but maybe not because the page ended: the wheel may be over a sidebar or a box
+                    // that keeps the wheel for itself, or the element's own scrolling stopped. Scroll again from elsewhere.
                 }
                 else
                 {
                     if (stitcher.Frames > 0) p.PatternUnproven = false;
                     step = stitcher.Add(px);
+                    Note("frame " + frame + " (" + (stitcher.Frames > 1 || step.Shift > 0 ? (lastByPattern ? "pattern" : "wheel at " + p.Center) + ", " + lastNotches + " notches" : "first") + "): "
+                        + (step.IsEnd ? "unchanged, the end" : step.Rejected ? "rejected, " + step.Detail : step.Detail)
+                        + " | header " + stitcher.Header + ", footer " + stitcher.Footer + ", columns " + stitcher.BandLeft + "-" + stitcher.BandRight + ", length " + stitcher.Length);
                     if (step.IsEnd) { outcome.StopReason = "reached the end"; break; }
-                    if (step.Truncated) { outcome.StopReason = "reached the " + maxLength + " pixel limit"; break; }
+                    if (step.Truncated) { c.Show(stitcher, p.Horizontal, p.Label, null); outcome.StopReason = "reached the " + maxLength + " pixel limit"; break; }
                     if (step.Rejected)
                     {
+                        if (!looked)
+                        {
+                            // the page may still have been drawing: look again at the same place before giving up on this step
+                            looked = true;
+                            if (await WaitOrInterrupt(c, p.Delay)) { outcome.StopReason = c.Reason; break; }
+                            continue;
+                        }
+                        looked = false;
                         // the step went too far to line up (or the page jumped): go back and take a smaller one
-                        rejects++;
-                        if (rejects > 4 || lastNotches == 0) { outcome.StopReason = "couldn't line up the next part, so it stopped there"; break; }
+                        if (lastNotches <= 1 || ++backoffs > 4) { outcome.StopReason = "couldn't line up the next part, so it stopped there"; break; }
+                        Note("backing off " + lastNotches + " notches, then " + Math.Max(1, lastNotches / 2));
+                        c.Show(null, p.Horizontal, p.Label, "Lining up…");
                         await ScrollAsync(p, -lastNotches, lastByPattern);
                         p.Notches = Math.Max(1, lastNotches / 2);
                         backedOff = true;
-                        if (await WaitOrEscape(p.Delay)) { outcome.StopReason = "stopped with Esc"; break; }
+                        if (await WaitOrInterrupt(c, p.Delay)) { outcome.StopReason = c.Reason; break; }
                         continue;
                     }
-                    rejects = 0;
+                    backoffs = 0; looked = false;
+                    p.Tried.Clear();
                 }
+                c.Show(stitcher, p.Horizontal, p.Label, step != null && step.Shift > 0 ? "Enter stops · Esc cancels" : null);
                 if (frame + 1 >= MaxFrames) { outcome.StopReason = "took " + MaxFrames + " steps"; break; }
-                if (CaptureNative.EscapePressed()) { outcome.StopReason = "stopped with Esc"; break; }
+                if (c.Poll()) { outcome.StopReason = c.Reason; break; }
 
                 // aim for each step to move about half the visible body, so consecutive frames overlap well
                 if (step != null && step.Shift > 0)
@@ -181,18 +321,52 @@ namespace NoCap.Capture
                     if (step.Shift < body * 0.3) p.Notches = Math.Min(20, p.Notches + 1);
                     else if (step.Shift > body * 0.75 && p.Notches > 1) p.Notches--;
                 }
-                lastByPattern = await ScrollAsync(p, p.Notches, null);
+                lastByPattern = await ScrollAsync(p, p.Notches, null, () => !stitcher.IsUnmoved(Grab(p.Area, p.Horizontal)));
                 lastNotches = p.Notches;
-                if (await WaitOrEscape(p.Delay)) { outcome.StopReason = "stopped with Esc"; break; }
+                if (await WaitOrInterrupt(c, p.Delay)) { outcome.StopReason = c.Reason; break; }
             }
-            return stitcher.Finish();
+            return stitcher.Frames > 0 ? stitcher.Finish() : null;
+        }
+
+        /// <summary>
+        /// After a scroll that moved nothing: picks another spot for the wheel (and drops the element's own scrolling if
+        /// that was used), since the wheel may have landed on a box that keeps it. Spots in the moving part come first:
+        /// its margin, its middle, its scrollbar edge. False once three spots moved nothing, so the page really ended.
+        /// </summary>
+        private static bool TryAnotherSpot(Pass p, ScrollStitcher stitcher, bool byPattern)
+        {
+            p.Tried.Add(p.Center);
+            try
+            {
+                var under = CaptureNative.WindowFromPoint(new Native.POINT { X = p.Center.X, Y = p.Center.Y });
+                Note("nothing moved with the wheel at " + p.Center + " (on " + Native.ClassName(under) + " \"" + Native.WindowText(under) + "\")");
+            }
+            catch { }
+            if (p.Tried.Count > 3) return false;   // three places moved nothing: the page has ended
+            var options = new List<Point>();
+            if (stitcher.BandRight - stitcher.BandLeft < stitcher.Width || stitcher.Header > 0 || stitcher.Footer > 0)
+            {
+                int along = stitcher.Header + stitcher.BodyHeight / 2;
+                foreach (int across in new[] { stitcher.BandLeft + 6, (stitcher.BandLeft + stitcher.BandRight) / 2, stitcher.BandRight - 6 })
+                    options.Add(p.Horizontal ? new Point(p.Area.X + along, p.Area.Y + across) : new Point(p.Area.X + across, p.Area.Y + along));
+            }
+            options.AddRange(p.OtherSpots);
+            foreach (var spot in options)
+            {
+                if (p.Tried.Contains(spot) || !p.Area.Contains(spot)) continue;
+                if (byPattern || p.Pattern != null) { p.Pattern = null; p.PatternUnproven = false; }
+                p.Center = spot;
+                Note("nothing moved; trying the mouse wheel at " + spot);
+                return true;
+            }
+            return false;
         }
 
         /// <summary>
         /// Scrolls forward (positive) or back (negative) by notches: with the scroll pattern when it works (or when
         /// byPattern says the step being undone used it), otherwise with the mouse wheel at the area. True when the pattern was used.
         /// </summary>
-        private static async Task<bool> ScrollAsync(Pass p, int notches, bool? byPattern)
+        private static async Task<bool> ScrollAsync(Pass p, int notches, bool? byPattern, Func<bool> moved = null)
         {
             bool usePattern = p.Pattern != null && byPattern != false;
             if (usePattern && await Task.Run(() => TryScrollPattern(p.Pattern, p.Horizontal, notches))) return true;
@@ -203,24 +377,28 @@ namespace NoCap.Capture
             // wheel: negative is down (or left); scrolling forward means down or right
             CaptureNative.Wheel(p.Horizontal ? notches : -notches, p.Horizontal);
             await Task.Delay(40);
+            // Windows may handle the wheel a moment late, and it goes wherever the pointer is then: keep the pointer
+            // on the spot until the page starts moving (or a short while passes) before moving it out of the way
+            if (moved != null)
+                for (int waited = 40; waited < 600 && !moved(); waited += 50) await Task.Delay(50);
             Park(p.Area, before);
             return false;
         }
 
-        /// <summary>The user scrolls; each new view is joined on as soon as it stops moving. Enter or Esc finishes.</summary>
-        private static async Task<StitchResult> ManualAsync(Rectangle area, bool horizontal, int maxLength, CaptureToast toast, Outcome outcome)
+        /// <summary>The user scrolls; each new view is joined on as soon as it stops moving. Enter (or Stop) finishes, Esc (or Cancel) cancels.</summary>
+        private static async Task<StitchResult> ManualAsync(Rectangle area, bool horizontal, int maxLength, RunControl c, Outcome outcome)
         {
             var stitcher = NewStitcher(area, horizontal, Options(area, horizontal, maxLength));
             stitcher.Add(await GrabSettledAsync(area, horizontal));
-            string hint = horizontal ? "Scroll right yourself" : "Scroll down yourself";
-            toast.SetText(null, hint + " · Enter or Esc finishes");
+            string hint = (horizontal ? "Scroll right yourself" : "Scroll down yourself") + " · Enter finishes · Esc cancels";
+            c.Show(stitcher, horizontal, "Scrolling capture", hint);
             var started = DateTime.UtcNow;
             int[] last = null;
             while (true)
             {
-                if (CaptureNative.EnterPressed() || CaptureNative.EscapePressed()) { outcome.StopReason = "finished"; break; }
+                if (c.Poll()) { outcome.StopReason = c.Cancel ? c.Reason : "finished"; break; }
                 if ((DateTime.UtcNow - started).TotalMinutes > 10) { outcome.StopReason = "ran for 10 minutes"; break; }
-                await Task.Delay(90);
+                await Task.Delay(60);
                 var px = Grab(area, horizontal);
                 if (last != null && px.SequenceEqual(last)) continue;   // nothing new on screen
                 last = px;
@@ -229,9 +407,9 @@ namespace NoCap.Capture
                 last = px;
                 if (stitcher.IsUnmoved(px)) continue;
                 var step = stitcher.Add(px);
-                if (step.Truncated) { outcome.StopReason = "reached the " + maxLength + " pixel limit"; break; }
-                if (step.Rejected) toast.SetText(null, "That jumped too far: scroll back a little · Enter finishes");
-                else toast.SetText(null, hint + ": " + stitcher.Frames + " · Enter or Esc finishes");
+                if (step.Truncated) { c.Show(stitcher, horizontal, "Scrolling capture", null); outcome.StopReason = "reached the " + maxLength + " pixel limit"; break; }
+                if (step.Rejected) c.Show(null, horizontal, "Scrolling capture", "That jumped too far: scroll back a little");
+                else c.Show(stitcher, horizontal, "Scrolling capture", hint);
             }
             var r = stitcher.Finish();
             if (horizontal) TurnBack(r);
@@ -243,17 +421,17 @@ namespace NoCap.Capture
         /// edge. Columns are lined up with a horizontal stitch of their top views and joined side by side.
         /// </summary>
         private static async Task<StitchResult> BothAsync(Rectangle area, Point center, ScrollPattern vertical, ScrollPattern horizontal,
-            int delay, int maxLength, Native.POINT startCursor, CaptureToast toast, Outcome outcome)
+            int delay, int maxLength, Native.POINT startCursor, RunControl control, Outcome outcome)
         {
             var across = new ScrollStitcher(area.Height, area.Width, Options(area, true, 100000));
             var columns = new List<StitchResult>();
-            var right = new Pass { Area = area, Center = center, Horizontal = true, Pattern = horizontal, Delay = delay, StartCursor = startCursor, Toast = toast, Notches = 4 };
+            var right = new Pass { Area = area, Center = center, Horizontal = true, Pattern = horizontal, Delay = delay, StartCursor = startCursor, Control = control, Notches = 4 };
             if (horizontal != null) { await Task.Run(() => TryScrollToStart(horizontal, true)); await Task.Delay(delay); }
             for (int col = 0; col < MaxColumns; col++)
             {
-                if (CaptureNative.EscapePressed()) { outcome.StopReason = "stopped with Esc"; break; }
+                if (control.Poll()) { outcome.StopReason = control.Reason; break; }
                 // to the top of this column
-                var down = new Pass { Area = area, Center = center, Horizontal = false, Pattern = vertical, Delay = delay, StartCursor = startCursor, Toast = toast, Label = "Column " + (col + 1) };
+                var down = new Pass { Area = area, Center = center, Horizontal = false, Pattern = vertical, Delay = delay, StartCursor = startCursor, Control = control, Label = "Column " + (col + 1) };
                 await ToTopAsync(down);
                 var top = await GrabSettledAsync(area, true);
                 if (col > 0)
@@ -266,9 +444,9 @@ namespace NoCap.Capture
                         await ScrollAsync(right, -right.Notches, null);
                         if (right.Notches <= 1) { outcome.StopReason = "couldn't line up the next column, so it stopped there"; break; }
                         right.Notches = Math.Max(1, right.Notches / 2);
-                        await WaitOrEscape(delay);
+                        await WaitOrInterrupt(control, delay);
                         await ScrollAsync(right, right.Notches, null);
-                        await WaitOrEscape(delay);
+                        await WaitOrInterrupt(control, delay);
                         col--;
                         continue;
                     }
@@ -276,12 +454,13 @@ namespace NoCap.Capture
                 }
                 else across.Add(top);
                 var colOutcome = new Outcome();
-                columns.Add(await AutoPassAsync(down, maxLength, colOutcome));
-                if (colOutcome.StopReason == "stopped with Esc") { outcome.StopReason = colOutcome.StopReason; break; }
+                var column = await AutoPassAsync(down, maxLength, colOutcome);
+                if (column != null) columns.Add(column);
+                if (control.Poll()) { outcome.StopReason = control.Reason; break; }
                 // right by about half the width for the next column
                 await ToTopAsync(down);
                 await ScrollAsync(right, right.Notches, null);
-                await WaitOrEscape(delay);
+                await WaitOrInterrupt(control, delay);
             }
             var layout = across.Finish();
             outcome.Columns = columns.Count;
@@ -389,14 +568,15 @@ namespace NoCap.Capture
                 if (desk.Contains(s)) { CaptureNative.SetCursorPos(s.X, s.Y); return; }
         }
 
-        private static async Task<bool> WaitOrEscape(int ms)
+        /// <summary>Waits, watching for Enter, Esc and the preview's buttons. True when the person stopped or cancelled.</summary>
+        private static async Task<bool> WaitOrInterrupt(RunControl c, int ms)
         {
-            for (int waited = 0; waited < ms; waited += 50)
+            for (int waited = 0; waited < ms; waited += 30)
             {
-                await Task.Delay(Math.Min(50, ms - waited));
-                if (CaptureNative.EscapePressed()) return true;
+                if (c.Poll()) return true;
+                await Task.Delay(Math.Min(30, ms - waited));
             }
-            return false;
+            return c.Poll();
         }
 
         private static void TryScrollToStart(ScrollPattern p, bool horizontal)

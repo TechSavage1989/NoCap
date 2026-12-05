@@ -15,6 +15,8 @@ namespace NoCap
     internal sealed partial class SettingsWindow
     {
         private bool _presetRecording;
+        /// <summary>The page's scroller (scrolling capture self-test).</summary>
+        internal ScrollViewer PageScroller => _scroller;
         /// <summary>Stacked layers: the Presets navigation icon (same 16 x 16 line style as Ui/Icons).</summary>
         private const string PresetsIcon = "M8,2 L14,5 L8,8 L2,5 Z M2,8 L8,11 L14,8 M2,11 L8,14 L14,11";
 
@@ -81,9 +83,10 @@ namespace NoCap
                 customRow,
                 Row("Delayed capture", "Time to open a menu or show a tooltip before the screen is captured. Esc cancels the countdown.", delay),
                 Check("Leave the gaps transparent in multi-area captures", "Only PNG keeps transparency; other formats get white gaps.", S.MultiRegionTransparent, v => S.MultiRegionTransparent = v),
-                Row("Scrolling capture", "NoCap scrolls the window for you and joins the pieces. Esc stops it. With \"scroll it yourself\", you scroll and NoCap joins as you go; Enter finishes.", direction),
+                Row("Scrolling capture", "NoCap scrolls the window for you and joins the pieces. Enter stops it and keeps what's captured; Esc cancels. With \"scroll it yourself\", you scroll and NoCap joins as you go; Enter finishes.", direction),
                 Row("Longest scrolling capture", null, maxLength),
                 Row("Wait after each scroll", "Give slow pages time to draw before each piece is taken.", stepWait),
+                Check("Show live preview while scrolling", "A small panel beside the area shows the picture growing, with Stop and Cancel buttons. It never shows in the capture.", S.ShowScrollPreview, v => S.ShowScrollPreview = v),
                 Check("Dim the screen outside the area", "While a scrolling capture, video or GIF runs, the area keeps a coloured outline. This also shades everything else. Neither shows in the capture.", S.DimOutsideCaptureArea, v => S.DimOutsideCaptureArea = v));
         }
 
