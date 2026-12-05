@@ -1,0 +1,683 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using NoCap.Themes;
+using NoCap.Ui;
+using NoCap.Updates;
+using WinForms = System.Windows.Forms;
+
+namespace NoCap
+{
+    /// <summary>Settings: General, Capture, Hotkeys, App updates and About. Side navigation that moves to the top on narrow windows.</summary>
+    internal sealed class SettingsWindow : Window
+    {
+        public const string RepoUrl = "https://github.com/TechSavage1989/NoCap";
+        private const double NarrowWidth = 720;
+
+        private readonly NoCapApp _app;
+        private AppSettings S => _app.Settings;
+        private readonly Grid _root = new Grid();
+        private readonly WrapPanel _navItems = new WrapPanel();
+        private readonly DockPanel _nav = new DockPanel();
+        private readonly ScrollViewer _scroller = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+        private readonly Dictionary<string, ToggleButton> _navButtons = new Dictionary<string, ToggleButton>();
+        private readonly Dictionary<string, Func<FrameworkElement>> _pages = new Dictionary<string, Func<FrameworkElement>>();
+        private string _page = "general";
+        private ToggleButton _themeToggle;
+        private UpdateCardView _updateCard;
+        private TextBlock _updateInfo;
+        private readonly Dictionary<CaptureAction, TextBlock> _hotkeyStatus = new Dictionary<CaptureAction, TextBlock>();
+        private readonly Dictionary<CaptureAction, TextBox> _hotkeyBoxes = new Dictionary<CaptureAction, TextBox>();
+        private Border _snippingWarning;
+        private bool _recording;
+
+        public SettingsWindow(NoCapApp app)
+        {
+            _app = app;
+            Title = "NoCap settings";
+            Style = (Style)Application.Current.Resources["NcWindow"];
+            Icon = AppIcons.WindowIcon;
+            Width = 900; Height = 640; MinWidth = 460; MinHeight = 420;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            if (!WindowPlacementHelper.Restore(this, S, "Settings")) WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+            _pages["general"] = BuildGeneral;
+            _pages["capture"] = BuildCapture;
+            _pages["hotkeys"] = BuildHotkeys;
+            _pages["updates"] = BuildUpdates;
+            _pages["about"] = BuildAbout;
+
+            BuildShell();
+            Content = _root;
+            Navigate("general");
+
+            SizeChanged += (s, e) => ApplyLayout();
+            Loaded += (s, e) => { ApplyLayout(); Topmost = true; Topmost = false; Activate(); };
+            Closing += (s, e) =>
+            {
+                WindowPlacementHelper.Save(this, S, "Settings");
+                _app.SaveSettingsSoon();
+                if (_recording) _app.RegisterHotkeys(showProblems: false);
+            };
+            ThemeManager.Changed += OnThemeChanged;
+            Closed += (s, e) => ThemeManager.Changed -= OnThemeChanged;
+            SourceInitialized += (s, e) => ThemeManager.ApplyTitleBar(this);
+        }
+
+        // ---------------- shell ----------------
+
+        private void BuildShell()
+        {
+            _root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _root.ColumnDefinitions.Add(new ColumnDefinition());
+            _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            _root.RowDefinitions.Add(new RowDefinition());
+
+            var brand = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 2, 0, 14) };
+            brand.Children.Add(new Image { Source = LoadPng(), Width = 28, Height = 28, Margin = new Thickness(0, 0, 10, 0) });
+            brand.Children.Add(new TextBlock { Text = "NoCap", FontSize = 18, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            DockPanel.SetDock(brand, Dock.Top);
+            brand.Tag = "brand";
+
+            _themeToggle = new ToggleButton { Style = (Style)Application.Current.Resources["Nc.Tool"], HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+            _themeToggle.Click += (s, e) => ToggleTheme();
+            DockPanel.SetDock(_themeToggle, Dock.Bottom);
+
+            AddNav("general", Icons.Gear, "General");
+            AddNav("capture", Icons.Camera, "Capture");
+            AddNav("hotkeys", Icons.Text, "Hotkeys");
+            AddNav("updates", Icons.Refresh, "App updates");
+            AddNav("about", Icons.Check, "About");
+
+            _nav.Children.Add(brand);
+            _nav.Children.Add(_themeToggle);
+            _nav.Children.Add(_navItems);
+            var navHost = new Border { Child = _nav, Padding = new Thickness(12, 16, 12, 12), BorderThickness = new Thickness(0, 0, 1, 0), Tag = "nav" };
+            navHost.SetResourceReference(Border.BackgroundProperty, "Nc.Panel");
+            navHost.SetResourceReference(Border.BorderBrushProperty, "Nc.Line");
+            _root.Children.Add(navHost);
+            _root.Children.Add(_scroller);
+            UpdateThemeToggle();
+        }
+
+        private void AddNav(string key, string glyph, string text)
+        {
+            var b = new ToggleButton
+            {
+                Style = (Style)Application.Current.Resources["Nc.Tool"],
+                Content = Icons.WithText(glyph, text),
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                MinWidth = 170, MinHeight = 34, Margin = new Thickness(0, 0, 0, 4),
+            };
+            AutomationProperties.SetName(b, text);
+            b.Click += (s, e) => Navigate(key);
+            _navButtons[key] = b;
+            _navItems.Children.Add(b);
+        }
+
+        private void ApplyLayout()
+        {
+            bool narrow = ActualWidth > 0 && ActualWidth < NarrowWidth;
+            var navHost = (Border)_nav.Parent;
+            var brand = _nav.Children.OfType<FrameworkElement>().First(c => (c.Tag as string) == "brand");
+            if (narrow)
+            {
+                Grid.SetRow(navHost, 0); Grid.SetColumn(navHost, 0); Grid.SetColumnSpan(navHost, 2); Grid.SetRowSpan(navHost, 1);
+                Grid.SetRow(_scroller, 1); Grid.SetColumn(_scroller, 0); Grid.SetColumnSpan(_scroller, 2); Grid.SetRowSpan(_scroller, 1);
+                navHost.BorderThickness = new Thickness(0, 0, 0, 1);
+                navHost.Padding = new Thickness(8, 8, 8, 6);
+                _navItems.Orientation = Orientation.Horizontal;
+                brand.Visibility = Visibility.Collapsed;
+                DockPanel.SetDock(_themeToggle, Dock.Right);
+                _themeToggle.Margin = new Thickness(6, 0, 0, 4);
+                _themeToggle.VerticalAlignment = VerticalAlignment.Top;
+                foreach (var b in _navButtons.Values) { b.MinWidth = 0; b.Margin = new Thickness(0, 0, 4, 4); }
+            }
+            else
+            {
+                Grid.SetRow(navHost, 0); Grid.SetColumn(navHost, 0); Grid.SetColumnSpan(navHost, 1); Grid.SetRowSpan(navHost, 2);
+                Grid.SetRow(_scroller, 0); Grid.SetColumn(_scroller, 1); Grid.SetColumnSpan(_scroller, 1); Grid.SetRowSpan(_scroller, 2);
+                navHost.BorderThickness = new Thickness(0, 0, 1, 0);
+                navHost.Padding = new Thickness(12, 16, 12, 12);
+                _navItems.Orientation = Orientation.Vertical;
+                brand.Visibility = Visibility.Visible;
+                DockPanel.SetDock(_themeToggle, Dock.Bottom);
+                _themeToggle.Margin = new Thickness(0, 8, 0, 0);
+                _themeToggle.VerticalAlignment = VerticalAlignment.Bottom;
+                foreach (var b in _navButtons.Values) { b.MinWidth = 170; b.Margin = new Thickness(0, 0, 0, 4); }
+            }
+        }
+
+        public void Navigate(string page)
+        {
+            if (page == null || !_pages.ContainsKey(page)) page = "general";
+            if (_recording) StopRecording(null);
+            _page = page;
+            foreach (var kv in _navButtons) kv.Value.IsChecked = kv.Key == page;
+            _updateCard = null; _updateInfo = null; _hotkeyStatus.Clear(); _hotkeyBoxes.Clear();
+            var content = _pages[page]();
+            _scroller.Content = new Border { Padding = new Thickness(28, 22, 28, 28), Child = new StackPanel { Children = { content }, MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left } };
+            _scroller.ScrollToTop();
+        }
+
+        public void RefreshUpdates()
+        {
+            _updateCard?.Refresh();
+            if (_updateInfo != null) _updateInfo.Text = UpdateInfoText();
+        }
+
+        // ---------------- theme ----------------
+
+        private void ToggleTheme()
+        {
+            S.Theme = ThemeManager.IsDark ? ThemeManager.Light : ThemeManager.Dark;
+            ThemeManager.Apply(S.Theme);
+            _app.SaveSettingsSoon();
+        }
+
+        private void OnThemeChanged()
+        {
+            UpdateThemeToggle();
+            if (_page == "general") Navigate("general"); // radio buttons follow
+            else RefreshUpdates();
+        }
+
+        private void UpdateThemeToggle()
+        {
+            bool dark = ThemeManager.IsDark;
+            _themeToggle.Content = Icons.WithText(dark ? Icons.Sun : Icons.Moon, dark ? "Light theme" : "Dark theme");
+            _themeToggle.ToolTip = dark ? "Switch to the light theme" : "Switch to the dark theme";
+            AutomationProperties.SetName(_themeToggle, (string)_themeToggle.ToolTip);
+        }
+
+        // ---------------- building blocks ----------------
+
+        private static TextBlock PageTitle(string text, string sub)
+        {
+            var t = new TextBlock { Text = text, FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, sub == null ? 16 : 2) };
+            t.SetResourceReference(TextBlock.ForegroundProperty, "Nc.Text");
+            return t;
+        }
+
+        private static TextBlock PageSub(string text)
+        {
+            var t = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 16) };
+            t.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
+            return t;
+        }
+
+        private static StackPanel Page(string title, string sub, params UIElement[] parts)
+        {
+            var p = new StackPanel();
+            p.Children.Add(PageTitle(title, sub));
+            if (sub != null) p.Children.Add(PageSub(sub));
+            foreach (var part in parts) if (part != null) p.Children.Add(part);
+            return p;
+        }
+
+        private static Border Card(string heading, params UIElement[] rows)
+        {
+            var sp = new StackPanel();
+            if (heading != null)
+            {
+                var h = new TextBlock { Text = heading, FontWeight = FontWeights.SemiBold, FontSize = 14, Margin = new Thickness(0, 0, 0, 8) };
+                h.SetResourceReference(TextBlock.ForegroundProperty, "Nc.Text");
+                sp.Children.Add(h);
+            }
+            foreach (var r in rows) if (r != null) sp.Children.Add(r);
+            return new Border { Style = (Style)Application.Current.Resources["Nc.Card"], Child = sp, Margin = new Thickness(0, 0, 0, 14) };
+        }
+
+        private static FrameworkElement Row(string label, string help, FrameworkElement control)
+        {
+            var grid = new Grid { Margin = new Thickness(0, 6, 0, 6) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 160 });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
+            var l = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap };
+            l.SetResourceReference(TextBlock.ForegroundProperty, "Nc.Text");
+            text.Children.Add(l);
+            if (help != null)
+            {
+                var h = new TextBlock { Text = help, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 2, 0, 0) };
+                h.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
+                text.Children.Add(h);
+            }
+            grid.Children.Add(text);
+            if (control != null) { Grid.SetColumn(control, 1); control.VerticalAlignment = VerticalAlignment.Center; grid.Children.Add(control); }
+            return grid;
+        }
+
+        private CheckBox Check(string text, string help, bool value, Action<bool> set)
+        {
+            var c = new CheckBox { IsChecked = value, Margin = new Thickness(0, 6, 0, 6), VerticalContentAlignment = VerticalAlignment.Top };
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
+            if (help != null)
+            {
+                var h = new TextBlock { Text = help, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 2, 0, 0) };
+                h.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
+                sp.Children.Add(h);
+            }
+            c.Content = sp;
+            AutomationProperties.SetName(c, text);
+            c.Checked += (s, e) => { set(true); _app.SaveSettingsSoon(); };
+            c.Unchecked += (s, e) => { set(false); _app.SaveSettingsSoon(); };
+            return c;
+        }
+
+        private RadioButton Radio(string group, string text, bool value, Action set)
+        {
+            var r = new RadioButton { GroupName = group + GetHashCode(), Content = text, IsChecked = value, Margin = new Thickness(0, 4, 18, 4) };
+            r.Checked += (s, e) => { set(); _app.SaveSettingsSoon(); };
+            return r;
+        }
+
+        /// <summary>A value that copies itself when clicked, with its own "Copied" indicator.</summary>
+        private static FrameworkElement CopyValue(string label, Func<string> value)
+        {
+            var grid = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            var l = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
+            l.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
+            grid.Children.Add(l);
+            var text = new TextBlock { Text = value(), TextTrimming = TextTrimming.CharacterEllipsis, FontFamily = (FontFamily)Application.Current.Resources["CodeFont"], FontSize = 12 };
+            var copied = new TextBlock { Text = "", Margin = new Thickness(8, 0, 0, 0), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+            copied.SetResourceReference(TextBlock.ForegroundProperty, "Nc.Success");
+            var inner = new DockPanel();
+            DockPanel.SetDock(copied, Dock.Right);
+            inner.Children.Add(copied);
+            inner.Children.Add(text);
+            var b = new Button { Content = inner, Style = (Style)Application.Current.Resources["Nc.Link"], HorizontalContentAlignment = HorizontalAlignment.Left, HorizontalAlignment = HorizontalAlignment.Stretch, ToolTip = "Click to copy" };
+            b.Click += (s, e) =>
+            {
+                string v = value();
+                copied.Text = ClipboardHelper.TrySetText(v) ? "Copied" : "Clipboard busy, try again";
+                text.Text = v;
+            };
+            AutomationProperties.SetName(b, "Copy " + label);
+            Grid.SetColumn(b, 1);
+            grid.Children.Add(b);
+            return grid;
+        }
+
+        private static ImageSource LoadPng()
+        {
+            try
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.UriSource = new Uri("pack://application:,,,/NoCap;component/Assets/NoCap.png");
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.EndInit();
+                bmp.Freeze();
+                return bmp;
+            }
+            catch { return AppIcons.WindowIcon; }
+        }
+
+        private static void OpenUrl(string url)
+        {
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception ex) { Log.Warn("Couldn't open " + url + ": " + ex.Message); }
+        }
+
+        // ---------------- General ----------------
+
+        private FrameworkElement BuildGeneral()
+        {
+            var theme = new WrapPanel();
+            string t = ThemeManager.Requested;
+            theme.Children.Add(Radio("theme", "Match Windows", t == ThemeManager.System, () => SetTheme(ThemeManager.System)));
+            theme.Children.Add(Radio("theme", "Light", t == ThemeManager.Light, () => SetTheme(ThemeManager.Light)));
+            theme.Children.Add(Radio("theme", "Dark", t == ThemeManager.Dark, () => SetTheme(ThemeManager.Dark)));
+
+            return Page("General", "How NoCap looks, starts and what it does after each capture.",
+                Card("Appearance", Row("Theme", "The sun and moon button switches between light and dark at any time.", null), theme),
+                Card("Startup",
+                    Check("Start NoCap when I sign in to Windows", "NoCap waits quietly in the notification area until you press a hotkey.", S.StartWithWindows,
+                        v => { S.StartWithWindows = v; StartupRegistration.Sync(v); })),
+                Card("After each capture",
+                    Check("Save it automatically", "Saved to your captures folder, one folder per month.", S.AutoSave, v => S.AutoSave = v),
+                    Check("Copy it to the clipboard", "Paste it straight into a chat, email or document.", S.CopyToClipboard, v => S.CopyToClipboard = v),
+                    Check("Open it in the editor", "Add arrows, boxes, text, numbered steps or blur, then save or copy.", S.OpenEditor, v => S.OpenEditor = v),
+                    Check("Play a sound", null, S.PlayCaptureSound, v => S.PlayCaptureSound = v)));
+        }
+
+        private void SetTheme(string theme)
+        {
+            if (S.Theme == theme && ThemeManager.Requested == theme) return;
+            S.Theme = theme;
+            Dispatcher.BeginInvoke(new Action(() => ThemeManager.Apply(theme)));
+        }
+
+        // ---------------- Capture ----------------
+
+        private FrameworkElement BuildCapture()
+        {
+            var folderText = new TextBox { Text = S.EffectiveCaptureFolder, IsReadOnly = true, MinWidth = 200 };
+            AutomationProperties.SetName(folderText, "Captures folder");
+            var browse = new Button { Content = Icons.WithText(Icons.Folder, "Change..."), Margin = new Thickness(8, 0, 0, 0) };
+            var open = new Button { Content = "Open", Margin = new Thickness(8, 0, 0, 0) };
+            var reset = new Button { Content = "Use default", Margin = new Thickness(8, 0, 0, 0), Style = (Style)Application.Current.Resources["Nc.Link"], Visibility = string.IsNullOrWhiteSpace(S.CaptureFolder) ? Visibility.Collapsed : Visibility.Visible };
+            browse.Click += (s, e) =>
+            {
+                using (var dlg = new WinForms.FolderBrowserDialog { Description = "Choose where NoCap saves captures", SelectedPath = S.EffectiveCaptureFolder, ShowNewFolderButton = true })
+                {
+                    if (dlg.ShowDialog() == WinForms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+                    {
+                        S.CaptureFolder = dlg.SelectedPath;
+                        folderText.Text = S.EffectiveCaptureFolder;
+                        reset.Visibility = Visibility.Visible;
+                        _app.SaveSettingsSoon();
+                    }
+                }
+            };
+            open.Click += (s, e) => _app.OpenCaptureFolder();
+            reset.Click += (s, e) => { S.CaptureFolder = null; folderText.Text = S.EffectiveCaptureFolder; reset.Visibility = Visibility.Collapsed; _app.SaveSettingsSoon(); };
+            var folderRow = new DockPanel { Margin = new Thickness(0, 4, 0, 6) };
+            var folderButtons = new StackPanel { Orientation = Orientation.Horizontal };
+            folderButtons.Children.Add(browse); folderButtons.Children.Add(open); folderButtons.Children.Add(reset);
+            DockPanel.SetDock(folderButtons, Dock.Right);
+            folderRow.Children.Add(folderButtons);
+            folderRow.Children.Add(folderText);
+
+            var format = new ComboBox { MinWidth = 140 };
+            foreach (var f in new[] { ("png", "PNG (sharp, best for screens)"), ("jpg", "JPEG (smaller files)"), ("bmp", "BMP (uncompressed)") })
+                format.Items.Add(new ComboBoxItem { Content = f.Item2, Tag = f.Item1 });
+            format.SelectedItem = format.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == S.ImageFormat) ?? format.Items[0];
+            AutomationProperties.SetName(format, "Image format");
+
+            var quality = new Slider { Minimum = 50, Maximum = 100, Value = S.JpegQuality, Width = 180, IsSnapToTickEnabled = true, TickFrequency = 5, SmallChange = 5, LargeChange = 10 };
+            AutomationProperties.SetName(quality, "JPEG quality");
+            var qualityText = new TextBlock { Text = S.JpegQuality + "%", Width = 40, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            var qualityPanel = new StackPanel { Orientation = Orientation.Horizontal, Children = { quality, qualityText } };
+            var qualityRow = Row("JPEG quality", "Higher keeps more detail and makes larger files.", qualityPanel);
+            qualityRow.Visibility = S.ImageFormat == "jpg" ? Visibility.Visible : Visibility.Collapsed;
+            quality.ValueChanged += (s, e) => { S.JpegQuality = (int)quality.Value; qualityText.Text = S.JpegQuality + "%"; _app.SaveSettingsSoon(); };
+            format.SelectionChanged += (s, e) =>
+            {
+                S.ImageFormat = (string)((ComboBoxItem)format.SelectedItem).Tag;
+                qualityRow.Visibility = S.ImageFormat == "jpg" ? Visibility.Visible : Visibility.Collapsed;
+                _app.SaveSettingsSoon();
+            };
+
+            var scope = new WrapPanel();
+            scope.Children.Add(Radio("scope", "The screen under the mouse", S.FullScreenScope != "AllMonitors", () => S.FullScreenScope = "CurrentMonitor"));
+            scope.Children.Add(Radio("scope", "All screens together", S.FullScreenScope == "AllMonitors", () => S.FullScreenScope = "AllMonitors"));
+
+            return Page("Capture", "Where captures go and how they're taken.",
+                Card("Captures folder", folderRow,
+                    Check("Make a folder for each month", "For example " + Path.Combine("NoCap", DateTime.Now.ToString("yyyy-MM")) + ".", S.MonthlySubfolders, v => S.MonthlySubfolders = v)),
+                Card("File type", Row("Save as", null, format), qualityRow),
+                Card("Taking captures",
+                    Check("Show the magnifier while picking a region", "A zoomed view with the exact pixel position and size.", S.ShowMagnifier, v => S.ShowMagnifier = v),
+                    Check("Include the mouse pointer", null, S.IncludeCursor, v => S.IncludeCursor = v),
+                    Row("Full screen captures", null, null), scope));
+        }
+
+        // ---------------- Hotkeys ----------------
+
+        private FrameworkElement BuildHotkeys()
+        {
+            _snippingWarning = BuildSnippingWarning();
+            var rows = new List<UIElement>();
+            foreach (CaptureAction a in Enum.GetValues(typeof(CaptureAction))) rows.Add(HotkeyRow(a));
+            var reg = _app.TryRegisterHotkeys();
+            ShowHotkeyProblems(reg);
+            var card = Card(null, rows.ToArray());
+            var tip = PageSub("Click a shortcut, then press the keys you want. Backspace clears it, Esc keeps the old one.");
+            tip.Margin = new Thickness(0, 4, 0, 0);
+            var resetAll = new Button { Content = "Reset all to defaults", Style = (Style)Application.Current.Resources["Nc.Link"], HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-6, 0, 0, 0) };
+            resetAll.Click += (s, e) =>
+            {
+                foreach (var kv in AppSettings.DefaultHotkeys) S.SetHotkey(kv.Key, kv.Value);
+                _app.SaveSettingsSoon();
+                Navigate("hotkeys");
+            };
+            return Page("Hotkeys", "Keyboard shortcuts work anywhere in Windows while NoCap is running.", _snippingWarning, card, tip, resetAll);
+        }
+
+        private Border BuildSnippingWarning()
+        {
+            var text = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Windows is set to open Snipping Tool when you press PrtScn, so NoCap may not see that key. Turn off \"Use the Print screen key to open screen capture\" in Windows keyboard settings, or pick different keys below." };
+            text.SetResourceReference(TextBlock.ForegroundProperty, "Nc.Text");
+            var open = new Button { Content = "Open keyboard settings", Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+            open.Click += (s, e) => OpenUrl("ms-settings:easeofaccess-keyboard");
+            var sp = new StackPanel { Children = { text, open } };
+            var b = new Border { Child = sp, CornerRadius = new CornerRadius(8), Padding = new Thickness(14), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 14) };
+            b.SetResourceReference(Border.BackgroundProperty, "Nc.WarningSoft");
+            b.SetResourceReference(Border.BorderBrushProperty, "Nc.Warning");
+            UpdateSnippingWarning(b);
+            return b;
+        }
+
+        private void UpdateSnippingWarning(Border b = null)
+        {
+            b = b ?? _snippingWarning;
+            if (b == null) return;
+            bool usesPrtScn = Enum.GetValues(typeof(CaptureAction)).Cast<CaptureAction>()
+                .Any(a => HotkeyGesture.TryParse(S.GetHotkey(a), out var g) && g.Key == WinForms.Keys.PrintScreen);
+            b.Visibility = usesPrtScn && HotkeyManager.SnippingToolOwnsPrintScreen() ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private FrameworkElement HotkeyRow(CaptureAction action)
+        {
+            HotkeyGesture.TryParse(S.GetHotkey(action), out var current);
+            var box = new TextBox
+            {
+                Text = current.DisplayText, IsReadOnly = true, Width = 200, Cursor = Cursors.Hand, IsReadOnlyCaretVisible = false,
+                HorizontalContentAlignment = HorizontalAlignment.Center, FontWeight = FontWeights.SemiBold,
+            };
+            AutomationProperties.SetName(box, HotkeyManager.Describe(action) + " shortcut");
+            box.GotKeyboardFocus += (s, e) => StartRecording(box);
+            box.LostKeyboardFocus += (s, e) => StopRecording(box);
+            box.PreviewKeyDown += (s, e) => { e.Handled = true; OnRecordKey(action, box, e, false); };
+            box.PreviewKeyUp += (s, e) => { if ((e.Key == Key.Snapshot || e.SystemKey == Key.Snapshot)) { e.Handled = true; OnRecordKey(action, box, e, true); } };
+            _hotkeyBoxes[action] = box;
+
+            var reset = new Button { Content = "Reset", Style = (Style)Application.Current.Resources["Nc.Link"], ToolTip = "Back to " + DefaultDisplay(action) };
+            reset.Click += (s, e) => ApplyHotkey(action, AppSettings.DefaultHotkeys[action]);
+            var clear = new Button { Content = "Clear", Style = (Style)Application.Current.Resources["Nc.Link"], ToolTip = "No shortcut for this" };
+            clear.Click += (s, e) => ApplyHotkey(action, "");
+
+            var controls = new StackPanel { Orientation = Orientation.Horizontal, Children = { box, reset, clear } };
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 0, 0, 4), Visibility = Visibility.Collapsed };
+            AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+            _hotkeyStatus[action] = status;
+            var sp = new StackPanel();
+            sp.Children.Add(Row(HotkeyManager.Describe(action), "Default: " + DefaultDisplay(action), controls));
+            sp.Children.Add(status);
+            return sp;
+        }
+
+        private static string DefaultDisplay(CaptureAction a) =>
+            HotkeyGesture.TryParse(AppSettings.DefaultHotkeys[a], out var g) ? g.DisplayText : AppSettings.DefaultHotkeys[a];
+
+        private void StartRecording(TextBox box)
+        {
+            if (!_recording) _app.SuspendHotkeys(); // so pressing the current keys doesn't take a capture
+            _recording = true;
+            box.Text = "Press keys...";
+            box.SetResourceReference(Control.BorderBrushProperty, "Nc.AccentText");
+        }
+
+        private void StopRecording(TextBox box)
+        {
+            if (!_recording) return;
+            _recording = false;
+            var reg = _app.TryRegisterHotkeys();
+            ShowHotkeyProblems(reg);
+            foreach (var kv in _hotkeyBoxes)
+            {
+                HotkeyGesture.TryParse(S.GetHotkey(kv.Key), out var g);
+                kv.Value.Text = g.DisplayText;
+                kv.Value.ClearValue(Control.BorderBrushProperty);
+            }
+        }
+
+        private void OnRecordKey(CaptureAction action, TextBox box, KeyEventArgs e, bool fromKeyUp)
+        {
+            Key key = e.Key == Key.System ? e.SystemKey : e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+            if (key == Key.Escape) { Keyboard.ClearFocus(); FocusManager.SetFocusedElement(this, _navButtons[_page]); _navButtons[_page].Focus(); return; }
+            if (key == Key.Tab) { box.MoveFocus(new TraversalRequest(Keyboard.Modifiers == ModifierKeys.Shift ? FocusNavigationDirection.Previous : FocusNavigationDirection.Next)); return; }
+            if ((key == Key.Back || key == Key.Delete) && Keyboard.Modifiers == ModifierKeys.None) { ApplyHotkey(action, ""); return; }
+            if (key == Key.LeftCtrl || key == Key.RightCtrl || key == Key.LeftShift || key == Key.RightShift || key == Key.LeftAlt || key == Key.RightAlt || key == Key.LWin || key == Key.RWin)
+            {
+                box.Text = ModifierText() + "...";
+                return;
+            }
+            if (fromKeyUp && key != Key.Snapshot) return;
+            var vk = (WinForms.Keys)KeyInterop.VirtualKeyFromKey(key);
+            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0, shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0, alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+            bool win = Keyboard.IsKeyDown(Key.LWin) || Keyboard.IsKeyDown(Key.RWin);
+            bool plainTypingKey = !ctrl && !alt && !win && ((key >= Key.A && key <= Key.Z) || (key >= Key.D0 && key <= Key.D9) || key == Key.Space || key == Key.Enter || (key >= Key.NumPad0 && key <= Key.NumPad9));
+            if (plainTypingKey)
+            {
+                ShowStatus(action, "Add Ctrl, Alt or Win to that key, so typing it doesn't take a capture.", warning: true);
+                return;
+            }
+            var g = new HotkeyGesture(vk, ctrl, shift, alt, win);
+            ApplyHotkey(action, g.ToString());
+        }
+
+        private static string ModifierText()
+        {
+            var parts = new List<string>();
+            if ((Keyboard.Modifiers & ModifierKeys.Control) != 0) parts.Add("Ctrl");
+            if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) parts.Add("Shift");
+            if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0) parts.Add("Alt");
+            if (Keyboard.IsKeyDown(Key.LWin) || Keyboard.IsKeyDown(Key.RWin)) parts.Add("Win");
+            return string.Join(" + ", parts);
+        }
+
+        private void ApplyHotkey(CaptureAction action, string gestureText)
+        {
+            HotkeyGesture.TryParse(gestureText, out var g);
+            if (!g.IsEmpty)
+            {
+                foreach (CaptureAction other in Enum.GetValues(typeof(CaptureAction)))
+                {
+                    if (other == action) continue;
+                    if (HotkeyGesture.TryParse(S.GetHotkey(other), out var og) && og.Equals(g))
+                    {
+                        ShowStatus(action, g.DisplayText + " is already used for \"" + HotkeyManager.Describe(other) + "\". Pick other keys or change that one first.", warning: true);
+                        if (_hotkeyBoxes.TryGetValue(action, out var bx) && _recording) bx.Text = "Press keys...";
+                        return;
+                    }
+                }
+                if (_recording && !_app.IsHotkeyAvailable(g))
+                {
+                    ShowStatus(action, g.DisplayText + " is in use by another app or by Windows. Pick other keys.", warning: true);
+                    return;
+                }
+            }
+            S.SetHotkey(action, g.IsEmpty ? "" : g.ToString());
+            _app.SaveSettingsSoon();
+            if (_hotkeyBoxes.TryGetValue(action, out var box)) box.Text = g.DisplayText;
+            ShowStatus(action, g.IsEmpty ? "No shortcut. Use the tray icon menu for this one." : "Saved. " + g.DisplayText + " now does this.", warning: false);
+            UpdateSnippingWarning();
+            if (!_recording) ShowHotkeyProblems(_app.TryRegisterHotkeys());
+        }
+
+        private void ShowStatus(CaptureAction action, string text, bool warning)
+        {
+            if (!_hotkeyStatus.TryGetValue(action, out var t)) return;
+            t.Text = text;
+            t.SetResourceReference(TextBlock.ForegroundProperty, warning ? "Nc.Warning" : "Nc.Success");
+            t.Visibility = Visibility.Visible;
+        }
+
+        private void ShowHotkeyProblems(Dictionary<CaptureAction, string> failures)
+        {
+            foreach (var kv in failures) ShowStatus(kv.Key, kv.Value, warning: true);
+        }
+
+        // ---------------- App updates ----------------
+
+        private FrameworkElement BuildUpdates()
+        {
+            var title = PageTitle("App updates", null);
+            title.Margin = new Thickness(0);
+            var check = new Button { Content = Icons.WithText(Icons.Refresh, "Check for updates"), Tag = "upd:check" };
+            check.Click += (s, e) => _app.Updates.CheckNow(manual: true);
+            var head = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
+            DockPanel.SetDock(check, Dock.Right);
+            head.Children.Add(check);
+            head.Children.Add(title);
+
+            _updateCard = new UpdateCardView(_app, CardMode.Settings);
+            var auto = Check("Check for updates automatically", "When NoCap starts, every five minutes while it runs, and when you come back to it. Downloading and installing always wait for you.",
+                S.AutoCheckUpdates, v => { S.AutoCheckUpdates = v; RefreshUpdates(); });
+
+            _updateInfo = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = UpdateInfoText(), LineHeight = 20 };
+            _updateInfo.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
+            var info = new Expander { Header = "Update information", Content = _updateInfo, Margin = new Thickness(0, 8, 0, 0) };
+
+            var page = new StackPanel();
+            page.Children.Add(head);
+            page.Children.Add(new Border { Style = (Style)Application.Current.Resources["Nc.Card"], Child = _updateCard, Margin = new Thickness(0, 0, 0, 14) });
+            page.Children.Add(Card(null, auto, info));
+            return page;
+        }
+
+        private string UpdateInfoText()
+        {
+            var s = _app.Updates?.State ?? new UpdateState();
+            string last = s.LastCheckUtc.HasValue ? s.LastCheckUtc.Value.ToLocalTime().ToString("g") : "Not yet";
+            string next = !S.AutoCheckUpdates ? "Automatic checks are off" : s.NextCheckUtc.HasValue ? s.NextCheckUtc.Value.ToLocalTime().ToString("t") : "Shortly";
+            return "Installed: NoCap " + AppPaths.CurrentVersionText + (AppPaths.IsInstalledEdition ? " (installed copy)" : " (portable copy)") + "\n"
+                 + "Last check: " + last + "\n"
+                 + "Next check: " + next + "\n\n"
+                 + "Updates come only from NoCap's GitHub releases over HTTPS. Before an update can be installed, NoCap checks the file against the release's SHA-256 digest, "
+                 + "confirms it's a Windows program with the expected name and version, and checks its digital signature is valid and from the same publisher as this copy. "
+                 + (AppPaths.IsInstalledEdition ? "The installer then updates NoCap in place and reopens it." : "Your current NoCap.exe is kept as a backup in " + AppPaths.BackupDirectory + ".");
+        }
+
+        // ---------------- About ----------------
+
+        private FrameworkElement BuildAbout()
+        {
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 18) };
+            head.Children.Add(new Image { Source = LoadPng(), Width = 64, Height = 64, Margin = new Thickness(0, 0, 16, 0) });
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(new TextBlock { Text = "NoCap", FontSize = 24, FontWeight = FontWeights.SemiBold });
+            var v = new TextBlock { Text = "Version " + AppPaths.CurrentVersionText + (AppPaths.IsInstalledEdition ? " · installed" : " · portable") };
+            v.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
+            text.Children.Add(v);
+            var tag = new TextBlock { Text = "Free screen capture and markup for Windows.", Margin = new Thickness(0, 4, 0, 0) };
+            text.Children.Add(tag);
+            head.Children.Add(text);
+
+            var repo = new Button { Content = "NoCap on GitHub", Style = (Style)Application.Current.Resources["Nc.Link"], Margin = new Thickness(-6, 0, 0, 0) };
+            repo.Click += (s, e) => OpenUrl(RepoUrl);
+            var logs = new Button { Content = "Open the log folder", Style = (Style)Application.Current.Resources["Nc.Link"] };
+            logs.Click += (s, e) =>
+            {
+                try { Directory.CreateDirectory(AppPaths.LogDirectory); Process.Start(new ProcessStartInfo("explorer.exe", "\"" + AppPaths.LogDirectory + "\"") { UseShellExecute = true }); }
+                catch (Exception ex) { NcDialog.Error(this, "Couldn't open the log folder", AppPaths.LogDirectory, ex); }
+            };
+            var links = new WrapPanel { Children = { repo, logs } };
+
+            var page = new StackPanel();
+            page.Children.Add(head);
+            page.Children.Add(Card("Where NoCap keeps things",
+                CopyValue("Captures", () => S.EffectiveCaptureFolder),
+                CopyValue("Settings", () => AppPaths.SettingsFile),
+                CopyValue("Log file", () => Log.FilePath),
+                CopyValue("Program", () => AppPaths.ExecutablePath)));
+            page.Children.Add(links);
+            return page;
+        }
+    }
+}

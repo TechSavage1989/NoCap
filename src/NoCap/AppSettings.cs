@@ -1,0 +1,192 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
+
+namespace NoCap
+{
+    public enum CaptureAction
+    {
+        Region,
+        LastRegion,
+        FullScreen,
+        ActiveWindow,
+    }
+
+    [DataContract]
+    public sealed class HotkeyBinding : IExtensibleDataObject
+    {
+        [DataMember(Order = 1)] public string Action { get; set; }
+        [DataMember(Order = 2)] public string Gesture { get; set; }
+        public ExtensionDataObject ExtensionData { get; set; }
+    }
+
+    [DataContract]
+    public sealed class WindowPlacement : IExtensibleDataObject
+    {
+        [DataMember(Order = 1)] public string Name { get; set; }
+        [DataMember(Order = 2)] public double Left { get; set; }
+        [DataMember(Order = 3)] public double Top { get; set; }
+        [DataMember(Order = 4)] public double Width { get; set; }
+        [DataMember(Order = 5)] public double Height { get; set; }
+        [DataMember(Order = 6)] public bool Maximized { get; set; }
+        public ExtensionDataObject ExtensionData { get; set; }
+    }
+
+    /// <summary>
+    /// User settings in %APPDATA%\NoCap\settings.json. Unknown fields written by a newer NoCap are kept
+    /// (IExtensibleDataObject), so running an older version never wipes newer settings.
+    /// </summary>
+    [DataContract]
+    public sealed class AppSettings : IExtensibleDataObject
+    {
+        public const int CurrentSchema = 1;
+
+        [DataMember(Order = 1)] public int SchemaVersion { get; set; }
+        [DataMember(Order = 2)] public string Theme { get; set; }
+        [DataMember(Order = 3)] public string CaptureFolder { get; set; }
+        [DataMember(Order = 4)] public bool MonthlySubfolders { get; set; }
+        [DataMember(Order = 5)] public string ImageFormat { get; set; }
+        [DataMember(Order = 6)] public bool AutoSave { get; set; }
+        [DataMember(Order = 7)] public bool CopyToClipboard { get; set; }
+        [DataMember(Order = 8)] public bool OpenEditor { get; set; }
+        [DataMember(Order = 9)] public bool IncludeCursor { get; set; }
+        [DataMember(Order = 10)] public string FullScreenScope { get; set; }
+        [DataMember(Order = 11)] public List<HotkeyBinding> Hotkeys { get; set; }
+        [DataMember(Order = 12)] public bool StartWithWindows { get; set; }
+        [DataMember(Order = 13)] public bool AutoCheckUpdates { get; set; }
+        [DataMember(Order = 14)] public string PostponedVersion { get; set; }
+        [DataMember(Order = 15)] public int[] LastRegion { get; set; }
+        [DataMember(Order = 16)] public List<WindowPlacement> Windows { get; set; }
+        [DataMember(Order = 17)] public string EditorColor { get; set; }
+        [DataMember(Order = 18)] public double EditorStroke { get; set; }
+        [DataMember(Order = 19)] public int JpegQuality { get; set; }
+        [DataMember(Order = 20)] public bool PlayCaptureSound { get; set; }
+        [DataMember(Order = 21)] public bool ShowMagnifier { get; set; }
+
+        public ExtensionDataObject ExtensionData { get; set; }
+
+        public AppSettings() => SetDefaults();
+
+        // DataContract deserialization skips constructors and initializers, so defaults are set here too.
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext context) => SetDefaults();
+
+        private void SetDefaults()
+        {
+            SchemaVersion = CurrentSchema;
+            Theme = "Dark";
+            MonthlySubfolders = true;
+            ImageFormat = "png";
+            AutoSave = true;
+            CopyToClipboard = true;
+            OpenEditor = true;
+            FullScreenScope = "CurrentMonitor";
+            AutoCheckUpdates = true;
+            EditorColor = "#E53935";
+            EditorStroke = 4;
+            JpegQuality = 90;
+            ShowMagnifier = true;
+        }
+
+        public static readonly IReadOnlyDictionary<CaptureAction, string> DefaultHotkeys = new Dictionary<CaptureAction, string>
+        {
+            [CaptureAction.Region] = "PrintScreen",
+            [CaptureAction.LastRegion] = "Shift+PrintScreen",
+            [CaptureAction.FullScreen] = "Ctrl+PrintScreen",
+            [CaptureAction.ActiveWindow] = "Alt+PrintScreen",
+        };
+
+        public string EffectiveCaptureFolder => string.IsNullOrWhiteSpace(CaptureFolder) ? AppPaths.DefaultCaptureFolder : CaptureFolder;
+
+        public string GetHotkey(CaptureAction action)
+        {
+            var b = Hotkeys?.FirstOrDefault(h => string.Equals(h.Action, action.ToString(), StringComparison.OrdinalIgnoreCase));
+            if (b != null) return b.Gesture ?? "";
+            return DefaultHotkeys.TryGetValue(action, out var g) ? g : "";
+        }
+
+        public void SetHotkey(CaptureAction action, string gesture)
+        {
+            Hotkeys = Hotkeys ?? new List<HotkeyBinding>();
+            var b = Hotkeys.FirstOrDefault(h => string.Equals(h.Action, action.ToString(), StringComparison.OrdinalIgnoreCase));
+            if (b == null) Hotkeys.Add(b = new HotkeyBinding { Action = action.ToString() });
+            b.Gesture = gesture ?? "";
+        }
+
+        public WindowPlacement GetWindow(string name) => Windows?.FirstOrDefault(w => w.Name == name);
+
+        public void SetWindow(WindowPlacement placement)
+        {
+            Windows = Windows ?? new List<WindowPlacement>();
+            Windows.RemoveAll(w => w.Name == placement.Name);
+            Windows.Add(placement);
+        }
+
+        [OnDeserialized]
+        private void OnDeserialized(StreamingContext context)
+        {
+            if (string.IsNullOrWhiteSpace(Theme)) Theme = "Dark";
+            if (string.IsNullOrWhiteSpace(ImageFormat)) ImageFormat = "png";
+            if (string.IsNullOrWhiteSpace(FullScreenScope)) FullScreenScope = "CurrentMonitor";
+            if (EditorStroke <= 0) EditorStroke = 4;
+            if (JpegQuality < 10 || JpegQuality > 100) JpegQuality = 90;
+            if (string.IsNullOrWhiteSpace(EditorColor)) EditorColor = "#E53935";
+        }
+
+        // ---- persistence ----
+        private static readonly DataContractJsonSerializerSettings SerializerSettings = new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true };
+
+        public static AppSettings Load()
+        {
+            try
+            {
+                if (File.Exists(AppPaths.SettingsFile))
+                {
+                    using (var stream = File.OpenRead(AppPaths.SettingsFile))
+                    {
+                        var s = (AppSettings)new DataContractJsonSerializer(typeof(AppSettings), SerializerSettings).ReadObject(stream);
+                        if (s != null) return s;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Settings could not be read; keeping a copy and starting from defaults", ex);
+                try { File.Copy(AppPaths.SettingsFile, AppPaths.SettingsFile + ".unreadable", true); } catch { }
+            }
+            return new AppSettings();
+        }
+
+        public void Save()
+        {
+            Directory.CreateDirectory(AppPaths.SettingsDirectory);
+            if (SchemaVersion < CurrentSchema) SchemaVersion = CurrentSchema;
+            string temp = AppPaths.SettingsFile + ".tmp";
+            using (var stream = new MemoryStream())
+            {
+                using (var writer = JsonReaderWriterFactory.CreateJsonWriter(stream, Encoding.UTF8, false, true, "  "))
+                {
+                    new DataContractJsonSerializer(typeof(AppSettings), SerializerSettings).WriteObject(writer, this);
+                }
+                File.WriteAllBytes(temp, stream.ToArray());
+            }
+            if (File.Exists(AppPaths.SettingsFile)) File.Replace(temp, AppPaths.SettingsFile, null);
+            else File.Move(temp, AppPaths.SettingsFile);
+        }
+
+        public AppSettings Clone()
+        {
+            using (var stream = new MemoryStream())
+            {
+                var ser = new DataContractJsonSerializer(typeof(AppSettings), SerializerSettings);
+                ser.WriteObject(stream, this);
+                stream.Position = 0;
+                return (AppSettings)ser.ReadObject(stream);
+            }
+        }
+    }
+}

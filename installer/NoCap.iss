@@ -1,0 +1,115 @@
+; NoCap installer (Inno Setup 6). Per-user install, no admin prompt.
+; Built by .github/workflows/release.yml:  iscc /DAppVersion=1.2.3 /DSourceExe=dist\NoCap.exe installer\NoCap.iss
+; The in-app updater runs:  NoCap-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATEDFROM=<old> /WAITPID=<pid>
+
+#ifndef AppVersion
+  #define AppVersion "0.0.0"
+#endif
+#ifndef SourceExe
+  #define SourceExe "..\src\NoCap\bin\Release\net48\NoCap.exe"
+#endif
+
+[Setup]
+AppId={{6B7E2C41-9D3A-4F58-A1C2-4E0B9F3D7A15}
+AppName=NoCap
+AppVersion={#AppVersion}
+AppVerName=NoCap {#AppVersion}
+AppPublisher=TechSavage1989
+AppPublisherURL=https://github.com/TechSavage1989/NoCap
+AppSupportURL=https://github.com/TechSavage1989/NoCap/issues
+AppUpdatesURL=https://github.com/TechSavage1989/NoCap/releases
+DefaultDirName={localappdata}\Programs\NoCap
+DefaultGroupName=NoCap
+DisableProgramGroupPage=yes
+DisableDirPage=auto
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+OutputDir=..\dist
+OutputBaseFilename=NoCap-Setup
+SetupIconFile=..\assets\NoCap.ico
+UninstallDisplayIcon={app}\NoCap.exe
+UninstallDisplayName=NoCap
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+MinVersion=6.1sp1
+CloseApplications=no
+RestartApplications=no
+VersionInfoVersion={#AppVersion}
+VersionInfoProductName=NoCap
+VersionInfoDescription=NoCap installer
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
+
+[Files]
+Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "NoCap.exe"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\NoCap"; Filename: "{app}\NoCap.exe"
+Name: "{userdesktop}\NoCap"; Filename: "{app}\NoCap.exe"; Tasks: desktopicon
+
+[Run]
+; interactive install: offer to start NoCap
+Filename: "{app}\NoCap.exe"; Description: "Start NoCap"; Flags: nowait postinstall skipifsilent
+; silent update from the app: reopen it and tell it which version it came from
+Filename: "{app}\NoCap.exe"; Parameters: "--updated {param:UPDATEDFROM|0.0.0}"; Flags: nowait; Check: UpdatingFromApp
+
+[UninstallRun]
+Filename: "{cmd}"; Parameters: "/C taskkill /IM NoCap.exe /F"; Flags: runhidden; RunOnceId: "StopNoCap"
+
+[Code]
+function OpenMutex(dwDesiredAccess: Cardinal; bInheritHandle: Boolean; lpName: String): THandle;
+  external 'OpenMutexW@kernel32.dll stdcall';
+function CloseHandle(hObject: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+const
+  SYNCHRONIZE = $00100000;
+
+function NoCapRunning(): Boolean;
+var
+  h: THandle;
+begin
+  h := OpenMutex(SYNCHRONIZE, False, 'Local\NoCap.SingleInstance.v1');
+  Result := h <> 0;
+  if Result then CloseHandle(h);
+end;
+
+function UpdatingFromApp(): Boolean;
+begin
+  Result := WizardSilent() and (ExpandConstant('{param:UPDATEDFROM|}') <> '');
+end;
+
+function InitializeSetup(): Boolean;
+var
+  i: Integer;
+begin
+  Result := True;
+  { the app passes /WAITPID when it starts an update; wait up to 30 s for it to close }
+  for i := 1 to 60 do
+  begin
+    if not NoCapRunning() then Exit;
+    Sleep(500);
+  end;
+  if WizardSilent() then
+  begin
+    Result := False;
+    Exit;
+  end;
+  while NoCapRunning() do
+  begin
+    if MsgBox('NoCap is still running. Close it from its tray icon, then click OK to continue.', mbInformation, MB_OKCANCEL) = IDCANCEL then
+    begin
+      Result := False;
+      Exit;
+    end;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  { the app's "Start with Windows" setting writes this value; remove it with the app }
+  if CurUninstallStep = usPostUninstall then
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'NoCap');
+end;
