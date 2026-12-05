@@ -231,7 +231,37 @@ namespace NoCap.Capture
             }
             catch (ElementNotAvailableException) { }
             catch (Exception ex) { Log.Warn("Element lookup stopped: " + ex.GetType().Name + ": " + ex.Message); }
+            AddPageParts(window, p, hits, Math.Max(200, timeBudgetMs - (int)sw.ElapsedMilliseconds));
             return hits;
+        }
+
+        /// <summary>
+        /// Chromium pages whose UI Automation tree is still empty: find the parts under the point by hit testing the
+        /// page itself, and add those deeper than what UI Automation gave.
+        /// </summary>
+        private static void AddPageParts(IntPtr window, Point p, List<ElementHit> hits, int budgetMs)
+        {
+            if (hits.Count == 0 || !ChromiumAccess.IsChromium(window)) return;
+            foreach (var page in ChromiumAccess.Pages(window))
+            {
+                if (!Native.GetWindowRect(page, out var wr)) continue;
+                var pr = wr.ToRectangle();
+                if (!pr.Contains(p)) continue;
+                var last = hits[hits.Count - 1].Bounds;
+                long lastArea = (long)last.Width * last.Height;
+                foreach (var h in ChromiumAccess.HitChain(page, p, budgetMs))
+                {
+                    var r = Rectangle.Intersect(h.Bounds, pr);
+                    if (r.Width < 4 || r.Height < 4 || !r.Contains(p)) continue;
+                    long area = (long)r.Width * r.Height;
+                    if (area > lastArea) continue;
+                    if (r == last) continue;
+                    h.Bounds = r;
+                    hits.Add(h);
+                    last = r; lastArea = area;
+                }
+                break;
+            }
         }
 
         /// <summary>The same walk over what is already loaded, without touching UI Automation. Any thread; instant.</summary>

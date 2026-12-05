@@ -100,6 +100,9 @@ namespace NoCap
                 Line("  info UI Automation chain at the point: " + string.Join(" > ", direct.Select(e => e.Label + " " + e.Bounds)));
                 IntPtr render = IntPtr.Zero;
                 Native.EnumChildWindows(win, (c, _) => { if (Native.IsWindowVisible(c) && Native.ClassName(c) == "Chrome_RenderWidgetHostHWND") { render = c; return false; } return true; }, IntPtr.Zero);
+                Line("  info Chromium page: " + ChromiumAccess.LastReport);
+                if (render != IntPtr.Zero)
+                    Line("  info page hit test at the point: " + string.Join(" > ", ChromiumAccess.HitChain(render, inPage, 2000).Select(e => e.Label + " " + e.Bounds)) + " (" + ChromiumAccess.LastReport + ")");
                 if (render != IntPtr.Zero)
                     Line("  info UI Automation chain from the page's own window: " + string.Join(" > ", ElementProbe.Chain(render, inPage, 3000).Select(e => e.Label + " " + e.Bounds)));
             }
