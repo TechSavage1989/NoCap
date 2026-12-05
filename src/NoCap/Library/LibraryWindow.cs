@@ -625,6 +625,7 @@ namespace NoCap.Library
             if (focused != null && focused != this && !_list.IsKeyboardFocusWithin) return;
             if (ctrl && e.Key == Key.A) { foreach (var i in _results) _selected.Add(i); _anchor = _results.FirstOrDefault(); _focus = _focus ?? _anchor; OnSelectionChanged(); e.Handled = true; return; }
             if (ctrl && e.Key == Key.C) { CopySelected(); e.Handled = true; return; }
+            if (e.Key == Key.Apps || (shift && !ctrl && (e.Key == Key.System ? e.SystemKey : e.Key) == Key.F10)) { ShowFocusMenu(); e.Handled = true; return; }
             switch (e.Key)
             {
                 case Key.Left: Move(-1, shift); break;
@@ -642,6 +643,15 @@ namespace NoCap.Library
                 default: return;
             }
             e.Handled = true;
+        }
+
+        private void ShowFocusMenu()
+        {
+            var item = _focus ?? SelectedItems().FirstOrDefault();
+            if (item == null) return;
+            var tile = _tiles.FirstOrDefault(t => ReferenceEquals(t.Item, item) && t.IsVisible);
+            if (tile != null) ShowTileMenu(tile, keyboard: true);
+            else { var m = BuildItemMenu(); NcMenu.ShowAt(m, _list, new Rect(0, 0, 1, 1)); }
         }
 
         private void Move(int delta, bool extend)
@@ -702,24 +712,12 @@ namespace NoCap.Library
             catch (Exception ex) { NcDialog.Error(this, "Couldn't open the folder", item.Path, ex); }
         }
 
+        /// <summary>Copies the selected files, the same way a drag carries them (files plus, for one picture, the picture as it looks now).</summary>
         private void CopySelected()
         {
             var items = SelectedItems().Where(i => File.Exists(i.Path)).ToList();
             if (items.Count == 0) return;
-            var files = new System.Collections.Specialized.StringCollection();
-            files.AddRange(items.Select(i => i.Path).ToArray());
-            var data = new DataObject();
-            data.SetFileDropList(files);
-            if (items.Count == 1 && items[0].IsImage)
-            {
-                try { data.SetImage(LibraryService.LoadForEditor(items[0].Path)); } catch (Exception ex) { Log.Warn("Copy image: " + ex.Message); }
-            }
-            bool ok = false;
-            for (int i = 0; i < 8 && !ok; i++)
-            {
-                try { Clipboard.SetDataObject(data, true); ok = true; }
-                catch (System.Runtime.InteropServices.ExternalException) { Thread.Sleep(60 + i * 40); }
-            }
+            bool ok = CaptureFiles.Copy(items.Select(i => i.Path).ToList());
             _work.Text = ok ? (items.Count == 1 ? "Copied " + items[0].Name : "Copied " + items.Count + " files") : "The clipboard is busy. Try again in a moment.";
         }
 
@@ -729,24 +727,58 @@ namespace NoCap.Library
             if (!IsSelected(tile.Item)) Select(tile.Item, false, false);
             var paths = SelectedItems().Select(i => i.Path).Where(File.Exists).ToArray();
             if (paths.Length == 0) return;
-            try { DragDrop.DoDragDrop(tile, new DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy); }
-            catch (Exception ex) { Log.Warn("Drag out failed: " + ex.Message); }
+            CaptureFiles.StartDrag(tile, paths);
         }
 
         private void DeleteSelected()
         {
             var items = SelectedItems();
             if (items.Count == 0) return;
-            string what = items.Count == 1 ? items[0].Name : items.Count + " captures";
-            string names = items.Count == 1 ? null : string.Join("\n", items.Take(12).Select(i => i.Name)) + (items.Count > 12 ? "\n… and " + (items.Count - 12) + " more" : "");
-            bool? answer = NcDialog.Ask(this, "Move " + what + " to the Recycle Bin?", "You can restore " + (items.Count == 1 ? "it" : "them") + " from the Recycle Bin. Tags and favourites for " + (items.Count == 1 ? "it" : "them") + " are removed from the library.", names, "Move to Recycle Bin", "Cancel", true, DialogKind.Confirm);
-            if (answer != true) return;
             var paths = items.Select(i => i.Path).ToList();
-            bool ok = LibraryNative.DeleteToRecycleBin(paths, new WindowInteropHelper(this).Handle, true, out var error);
-            _index.Remove(paths.Where(p => !File.Exists(p)));
+            if (!CaptureFiles.ConfirmDelete(this, paths)) return;
+            bool ok = CaptureFiles.Delete(this, paths, _index, out var error);
             _selected.Clear(); _focus = null;
             RefreshNow();
             if (!ok) NcDialog.Show(this, "Some files weren't deleted", error ?? "Windows didn't delete every file.", null, "OK", null, false, DialogKind.Warning);
+        }
+
+        // ---------------- right-click menu ----------------
+
+        /// <summary>Right-click on a tile: it joins (or becomes) the selection, then the capture menu opens.</summary>
+        internal void ShowTileMenu(LibraryTile tile, bool keyboard = false)
+        {
+            if (tile?.Item == null) return;
+            if (!IsSelected(tile.Item)) Select(tile.Item, false, false);
+            else { _focus = tile.Item; ShowDetails(); }
+            var m = BuildItemMenu();
+            if (keyboard) NcMenu.ShowAt(m, tile, new Rect(0, 0, tile.ActualWidth, tile.ActualHeight));
+            else NcMenu.Show(m, tile);
+        }
+
+        /// <summary>Open in editor, Copy, Send to, Show in folder, Rename, Add to guide, Delete for the selection.</summary>
+        internal ContextMenu BuildItemMenu()
+        {
+            var items = SelectedItems();
+            var focus = _focus != null && _selected.Contains(_focus) ? _focus : items.FirstOrDefault();
+            if (focus != null) { items.Remove(focus); items.Insert(0, focus); }
+            return CaptureFiles.BuildMenu(new CaptureFiles.MenuTarget
+            {
+                Paths = items.Select(i => i.Path).ToList(),
+                Owner = this,
+                Open = OpenSelected,
+                OpenLabel = focus == null || focus.Kind == LibraryKind.Image || focus.Kind == LibraryKind.Project ? "Open in editor" : "Open",
+                Copy = CopySelected,
+                ShowInFolder = ShowInFolder,
+                Rename = items.Count == 1 ? (Action)BeginRename : null,
+                Delete = DeleteSelected,
+            });
+        }
+
+        private void BeginRename()
+        {
+            ShowDetails();
+            if (_renameBox == null || !_renameBox.IsEnabled) return;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { _renameBox.Focus(); _renameBox.SelectAll(); }));
         }
 
         // ---------------- text in captures ----------------
@@ -854,7 +886,9 @@ namespace NoCap.Library
                 var box = _renameBox;
                 void DoRename()
                 {
+                    string before = item.Path;
                     string err = _index.Rename(item, box.Text);
+                    if (err == null && item.Path != before) EditorWindow.FileMoved(before, item.Path);
                     renameError.Text = err ?? "";
                     renameError.Visibility = err == null ? Visibility.Collapsed : Visibility.Visible;
                     if (err == null) { RefreshNow(); _work.Text = "Renamed to " + item.Name; }

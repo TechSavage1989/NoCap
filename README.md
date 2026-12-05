@@ -70,6 +70,9 @@ Get the latest release, [NoCap v0.1.1](https://github.com/TechSavage1989/NoCap/r
 - **Scrolling capture:** NoCap scrolls down, right, or both (Settings > Capture), and steps back when it can't line up the next part. With **Scrolling capture: scroll it yourself** (tray menu or a shortcut you set), scroll with the mouse and press Enter when done.
 - **Hold for scrolling:** hold PrtScn instead of tapping it for a scrolling capture of the window under the pointer. Change what holding does in **Settings > Hotkeys > Hold to capture**.
 - **Editor:** pick a tool on the left, choose a preset on the right, draw on the image, then **Save** or **Copy**. Right-click a preset to rename, move or remove it. Ctrl+Z and Ctrl+Y undo and redo, Ctrl+0 fits the picture to the window. Hold Space (or the middle mouse button) and drag to pan.
+- **Right-click menus:** right-click a shape for Copy, Cut, Duplicate, Delete, Bring to front, Send to back, Edit style and Save as preset; right-click the picture for Paste, Copy image, Crop to selection, Select all, Undo, Redo, Add step marker, Blur / redact selection, Grab text and Add to guide. Captures in the editor's recent strip and the library have Open in editor, Copy, Send to, Show in folder, Rename, Add to guide and Delete. The Apps key or Shift+F10 opens them from the keyboard.
+- **Drag captures out:** drag a thumbnail from the recent strip or the library into a chat, email, Word, Paint or a browser upload to drop the picture (with your unsaved edits), or onto the desktop or a folder to drop the file. The original stays where it was.
+- **Recent strip:** the mouse wheel scrolls it sideways (down goes to older captures), as do a tilt wheel and a touchpad swipe.
 - **Tray menu:** right-click the NoCap icon for every capture type, settings, and **Exit NoCap**.
 
 ## Updates and settings

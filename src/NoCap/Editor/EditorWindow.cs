@@ -147,6 +147,7 @@ namespace NoCap.Editor
             Loaded += (s, e) => RefreshRecent(force: true);
             InitDropAndPaste();
             InitPan();
+            InitMenusAndRecentScroll();
             Activated += (s, e) => { RefreshSmartButtons(); if ((DateTime.Now - _recentLoaded).TotalSeconds > 8) RefreshRecent(force: false); };
             ContentRendered += (s, e) => FitAfterLayout();
             _scroller.SizeChanged += (s, e) => RefitIfFollowing();
@@ -584,7 +585,7 @@ namespace NoCap.Editor
             if (_mode != DragMode.None) { QueueAutoCopy(); return; } // still dragging: copy when the change is done
             try
             {
-                if (ClipboardHelper.TrySetImage(RenderFinal())) { AutoCopyCount++; ShowCopiedHint(); }
+                if (ClipboardHelper.TrySetImage(RenderFinal())) { AutoCopyCount++; NoteOwnClipboardWrite(); ShowCopiedHint(); }
                 else Flash("Clipboard busy, the latest change isn't copied yet");
             }
             catch (Exception ex) { Log.Warn("Copy after change failed: " + ex.Message); }
@@ -1008,6 +1009,7 @@ namespace NoCap.Editor
                 var b = new Button { Content = img, Padding = new Thickness(3), Margin = new Thickness(0, 0, 6, 0), MinWidth = 0, MinHeight = 0, ToolTip = Path.GetFileName(path) + "\n" + Path.GetDirectoryName(path), Template = PopupMenu.FlatTemplate() };
                 AutomationName(b, "Open " + Path.GetFileName(path));
                 b.Click += (s, e) => OpenFileWithErrors(path);
+                WireRecentItem(b, path);
                 _recentPanel.Children.Add(b);
             }
         }
@@ -1038,7 +1040,11 @@ namespace NoCap.Editor
             return rtb;
         }
 
-        private void CopyToClipboard() => Flash(ClipboardHelper.TrySetImage(RenderFinal()) ? "Copied to clipboard" : "Clipboard busy, try again");
+        private void CopyToClipboard()
+        {
+            _copiedShapes = null; // Ctrl+V pastes this picture again, as before
+            Flash(ClipboardHelper.TrySetImage(RenderFinal()) ? "Copied to clipboard" : "Clipboard busy, try again");
+        }
 
         private bool Save() => SaveDoc(_doc);
 
@@ -1145,6 +1151,14 @@ namespace NoCap.Editor
                 if (!box.IsEmpty && box.Width >= 1 && box.Height >= 1) boxes.Add(box);
             }
             if (boxes.Count == 0) { Flash("Nothing to hide was found"); return 0; }
+            HideAreas(doc, boxes);
+            Flash(boxes.Count == 1 ? "1 area hidden" : boxes.Count + " areas hidden");
+            return boxes.Count;
+        }
+
+        /// <summary>Covers each area with the smart-redact look (blur or pixelate, as set in Settings), one undo step.</summary>
+        private void HideAreas(EditorDocument doc, IList<Rect> boxes)
+        {
             var kind = string.Equals(_settings.EditorRedactStyle, "Blur", StringComparison.OrdinalIgnoreCase) ? Tool.Blur : Tool.Pixelate;
             var look = ToolPresets.Current(_settings, kind);
             Commit(() =>
@@ -1157,17 +1171,15 @@ namespace NoCap.Editor
                     doc.Items.Add(item);
                 }
             });
-            Flash(boxes.Count == 1 ? "1 area hidden" : boxes.Count + " areas hidden");
-            return boxes.Count;
         }
 
         /// <summary>Recognises the text in the finished image, copies it and (unless confirm is false) shows what was copied.</summary>
-        public async Task<string> GrabTextAsync(bool confirm = true)
+        public async Task<string> GrabTextAsync(bool confirm = true, Rect? area = null)
         {
             var grab = EditorExtensions.GrabText;
             if (grab == null) return null;
             string text;
-            try { Flash("Reading text…"); text = await grab(RenderFinal()); }
+            try { Flash("Reading text…"); text = await grab(area == null ? RenderFinal() : CropPicture(RenderFinal(), area.Value)); }
             catch (Exception ex) { Log.Error("Grab text failed", ex); if (confirm) NcDialog.Error(this, "Couldn't read the text", "NoCap couldn't recognise text in this image.", ex); return null; }
             if (_closing) return text;
             if (string.IsNullOrWhiteSpace(text))

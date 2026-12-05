@@ -1,0 +1,452 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using NoCap.Capture;
+using NoCap.Library;
+using NoCap.Ui;
+using Path = System.IO.Path;
+
+namespace NoCap.Editor
+{
+    /// <summary>
+    /// Right-click menus on the canvas (one for a shape, one for the picture), copying and pasting shapes, and the
+    /// recent strip: its right-click menu, dragging a capture out, and scrolling it sideways with the wheel, a tilt
+    /// wheel or a touchpad.
+    /// </summary>
+    internal sealed partial class EditorWindow
+    {
+        private void InitMenusAndRecentScroll()
+        {
+            _surface.MouseRightButtonUp += OnCanvasRightClick;
+            _recentScroller.PreviewMouseWheel += OnRecentWheel;
+            SourceInitialized += (s, e) =>
+            {
+                try { HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(HorizontalWheelHook); }
+                catch (Exception ex) { Log.Warn("Tilt wheel hook: " + ex.Message); }
+            };
+        }
+
+        // ---------- canvas menus ----------
+
+        private void OnCanvasRightClick(object sender, MouseButtonEventArgs e)
+        {
+            if (_mode != DragMode.None) return;
+            CommitText();
+            var p = ImagePoint(e);
+            var hit = _doc.Items.LastOrDefault(i => i.Hit(p));
+            if (hit != null && !_selection.Contains(hit)) SetSelection(new[] { hit });
+            var m = BuildCanvasMenu(p, hit);
+            NcMenu.Show(m, _surface);
+            e.Handled = true;
+        }
+
+        /// <summary>Apps key or Shift+F10: the menu for the selection (or the picture) beside it.</summary>
+        private void ShowCanvasMenuFromKeyboard()
+        {
+            CommitText();
+            var area = SelectionArea;
+            var hit = _selection.LastOrDefault();
+            var p = area.IsEmpty ? new Point(ImageRect.Width / 2, ImageRect.Height / 2) : new Point(area.X + area.Width / 2, area.Y + area.Height / 2);
+            var m = BuildCanvasMenu(p, hit);
+            var r = area.IsEmpty ? new Rect(p, new Size(1, 1)) : area;
+            NcMenu.ShowAt(m, _layer, r);
+        }
+
+        /// <summary>The selected items' outer box, inside the picture (empty when nothing is selected).</summary>
+        internal Rect SelectionArea
+        {
+            get
+            {
+                if (_selection.Count == 0) return Rect.Empty;
+                var all = Rect.Empty;
+                foreach (var a in _selection) all.Union(a.Bounds);
+                all.Intersect(ImageRect);
+                return all.IsEmpty || all.Width < 1 || all.Height < 1 ? Rect.Empty : all;
+            }
+        }
+
+        /// <summary>
+        /// The menu for a right-click at <paramref name="p"/> (picture pixels): the shape menu when <paramref name="hit"/>
+        /// is a shape, otherwise the picture menu. Every item runs a command the toolbar, panel or keyboard already has.
+        /// </summary>
+        internal ContextMenu BuildCanvasMenu(Point p, Annotation hit)
+        {
+            if (hit != null) return BuildShapeMenu();
+            var m = NcMenu.Create("Picture menu");
+            bool selected = _selection.Count > 0;
+            var area = SelectionArea;
+            NcMenu.Item(m, "paste", "_Paste", () => { if (HasCopiedShapes) PasteShapes(p); else PasteAsTab(); }, "Ctrl+V", EditorIcons.FromClipboard, CanPaste);
+            NcMenu.Item(m, "copyimage", "_Copy image", CopyToClipboard, "Ctrl+C", Icons.Copy);
+            NcMenu.Separator(m);
+            NcMenu.Item(m, "crop", "C_rop to selection", () => Crop(area), null, Icons.Crop, !area.IsEmpty && area.Width >= 4 && area.Height >= 4);
+            NcMenu.Item(m, "selectall", "Select _all", SelectAll, "Ctrl+A", Icons.Select, _doc.Items.Count > 0);
+            NcMenu.Separator(m);
+            NcMenu.Item(m, "undo", "_Undo", Undo, "Ctrl+Z", Icons.Undo, _doc.UndoStack.Count > 0);
+            NcMenu.Item(m, "redo", "Re_do", Redo, "Ctrl+Y", Icons.Redo, _doc.RedoStack.Count > 0);
+            NcMenu.Separator(m);
+            NcMenu.Item(m, "step", "Add _step marker here", () => AddStepMarker(p), null, Icons.Step);
+            NcMenu.Item(m, "redact", "_Blur / redact selection", () => RedactArea(area), null, EditorIcons.Redact, !area.IsEmpty);
+            var grab = NcMenu.Item(m, "grabtext", selected ? "Grab _text from selection" : "Grab _text from the picture", async () => await GrabTextAsync(true, area.IsEmpty ? (Rect?)null : area), null, EditorIcons.GrabText);
+            if (EditorExtensions.GrabText == null) grab.Visibility = Visibility.Collapsed; // no OCR here (Windows 7 and 8.1)
+            var guide = NcMenu.Item(m, "guide", "Add to _guide", () => { var a = CaptureFiles.GuideAction; if (a != null) RunSendTo(a); }, null, Icons.Step);
+            if (CaptureFiles.GuideAction == null) guide.Visibility = Visibility.Collapsed;
+            return m;
+        }
+
+        private ContextMenu BuildShapeMenu()
+        {
+            var m = NcMenu.Create("Shape menu");
+            int n = _selection.Count, total = _doc.Items.Count;
+            bool any = n > 0;
+            bool onTop = any && _doc.Items.Skip(total - n).All(_selection.Contains);
+            bool atBottom = any && _doc.Items.Take(n).All(_selection.Contains);
+            NcMenu.Item(m, "copy", "_Copy", CopySelection, "Ctrl+C", Icons.Copy, any);
+            NcMenu.Item(m, "cut", "Cu_t", CutSelection, "Ctrl+X", null, any);
+            NcMenu.Item(m, "duplicate", "D_uplicate", DuplicateSelection, "Ctrl+D", EditorIcons.Duplicate, any);
+            NcMenu.Item(m, "delete", "_Delete", DeleteSelection, "Del", EditorIcons.Delete, any);
+            NcMenu.Separator(m);
+            NcMenu.Item(m, "front", "Bring to _front", BringToFront, "Ctrl+Shift+]", EditorIcons.Front, any && !onTop);
+            NcMenu.Item(m, "back", "Send to _back", SendToBack, "Ctrl+Shift+[", EditorIcons.Back, any && !atBottom);
+            NcMenu.Separator(m);
+            NcMenu.Item(m, "style", "Edit _style…", EditStyle, null, EditorIcons.Styles, any);
+            bool presetable = any && !_selection.All(a => a.Kind == Tool.Crop || a.Kind == Tool.CutOut);
+            NcMenu.Item(m, "preset", "Save as pr_eset…", SaveSelectionAsPreset, null, null, presetable);
+            return m;
+        }
+
+        private void SelectAll()
+        {
+            if (_tool != Tool.Select) SelectTool(Tool.Select);
+            SetSelection(_doc.Items);
+        }
+
+        /// <summary>A numbered step (the Step tool's look and next number) at a point.</summary>
+        internal Annotation AddStepMarker(Point p)
+        {
+            var a = NewItem(Tool.Step, p);
+            ToolPresets.Current(_settings, Tool.Step).ApplyTo(a);
+            a.Shadow = a.Shadow && a.SupportsShadow;
+            AddAnnotation(a);
+            return a;
+        }
+
+        /// <summary>Hides an area with the smart-redact look (blur or pixelate, as in Settings). Returns the item added, or null.</summary>
+        internal Annotation RedactArea(Rect area)
+        {
+            area.Intersect(ImageRect);
+            if (area.IsEmpty || area.Width < 1 || area.Height < 1) return null;
+            HideAreas(_doc, new List<Rect> { area });
+            Flash("Area hidden");
+            return _doc.Items.LastOrDefault();
+        }
+
+        private static BitmapSource CropPicture(BitmapSource image, Rect area)
+        {
+            int x = (int)Math.Max(0, Math.Floor(area.X)), y = (int)Math.Max(0, Math.Floor(area.Y));
+            int w = (int)Math.Min(image.PixelWidth - x, Math.Ceiling(area.Right) - x), h = (int)Math.Min(image.PixelHeight - y, Math.Ceiling(area.Bottom) - y);
+            if (w < 1 || h < 1) return image;
+            var c = new CroppedBitmap(image, new Int32Rect(x, y, w, h));
+            c.Freeze();
+            return c;
+        }
+
+        /// <summary>Edit style: the panel on the right already shows the selection's colour, line, fill and font; this brings it into view and focus.</summary>
+        internal void EditStyle()
+        {
+            if (_panelHost == null) return;
+            if (_panelHost.Child is ScrollViewer sv) sv.ScrollToTop();
+            RefreshProperties();
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                var first = FirstFocusable(_props);
+                if (first != null) { first.Focus(); Keyboard.Focus(first); }
+            }), DispatcherPriority.Input);
+            Flash("Change the look in the panel on the right");
+        }
+
+        private static IInputElement FirstFocusable(DependencyObject d)
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
+            {
+                var c = VisualTreeHelper.GetChild(d, i);
+                if (c is Control ctl && ctl.Focusable && ctl.IsEnabled && ctl.IsVisible && !(c is ScrollViewer)) return ctl;
+                var deeper = FirstFocusable(c);
+                if (deeper != null) return deeper;
+            }
+            return null;
+        }
+
+        /// <summary>One kind selected: save its look as a preset of that tool. A mix: save it as a quick style.</summary>
+        private void SaveSelectionAsPreset()
+        {
+            var kind = PresetKind;
+            if (kind != null) PromptSavePreset(kind.Value);
+            else PromptSaveStyle();
+        }
+
+        // ---------- copying shapes ----------
+
+        [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
+
+        private static List<Annotation> _copiedShapes;
+        private static uint _copiedSeq;
+        private static int _pasteCount;
+
+        /// <summary>
+        /// Shapes copied in any editor window can be pasted while the clipboard still holds what NoCap put there.
+        /// Copying shapes also puts the finished picture on the clipboard, so pasting into another app is unchanged.
+        /// </summary>
+        internal static bool HasCopiedShapes => _copiedShapes != null && _copiedShapes.Count > 0 && GetClipboardSequenceNumber() == _copiedSeq;
+
+        private bool CanPaste => HasCopiedShapes || CaptureModes.ClipboardHasImage();
+
+        /// <summary>Copy after every change rewrote the clipboard: copied shapes stay pasteable.</summary>
+        private static void NoteOwnClipboardWrite()
+        {
+            if (_copiedShapes != null) _copiedSeq = GetClipboardSequenceNumber();
+        }
+
+        public void CopySelection()
+        {
+            if (_selection.Count == 0) { CopyToClipboard(); return; }
+            CommitText();
+            var shapes = _doc.Items.Where(_selection.Contains).Select(a => a.Clone()).ToList();
+            bool ok = ClipboardHelper.TrySetImage(RenderFinal());
+            _copiedShapes = shapes;
+            _pasteCount = 0;
+            _copiedSeq = GetClipboardSequenceNumber();
+            Flash(!ok ? "Clipboard busy; the items can still be pasted here" : shapes.Count == 1 ? "Copied 1 item" : "Copied " + shapes.Count + " items");
+        }
+
+        public void CutSelection()
+        {
+            if (_selection.Count == 0) return;
+            CopySelection();
+            DeleteSelection();
+        }
+
+        /// <summary>Pastes copied shapes (one undo step): at <paramref name="at"/> (their top-left corner), or a little below and right of where they were.</summary>
+        public List<Annotation> PasteShapes(Point? at)
+        {
+            if (!HasCopiedShapes) return new List<Annotation>();
+            CommitText();
+            var copies = _copiedShapes.Select(a => a.Clone()).ToList();
+            var bounds = Rect.Empty;
+            foreach (var c in copies) bounds.Union(c.Bounds);
+            Vector delta;
+            if (at != null) delta = at.Value - bounds.TopLeft;
+            else { _pasteCount++; delta = new Vector(12 * _pasteCount, 12 * _pasteCount); }
+            var moved = bounds; moved.Offset(delta);
+            var img = ImageRect;
+            double nx = Math.Max(0, Math.Min(moved.X, img.Width - Math.Min(moved.Width, img.Width)));
+            double ny = Math.Max(0, Math.Min(moved.Y, img.Height - Math.Min(moved.Height, img.Height)));
+            delta += new Vector(nx - moved.X, ny - moved.Y);
+            Commit(() =>
+            {
+                int next = NextStep();
+                foreach (var c in copies)
+                {
+                    c.Offset(delta);
+                    if (c.Kind == Tool.Step) c.Number = next++;
+                    _doc.Items.Add(c);
+                }
+            });
+            if (_tool != Tool.Select) SelectTool(Tool.Select);
+            SetSelection(copies);
+            Flash(copies.Count == 1 ? "Pasted 1 item" : "Pasted " + copies.Count + " items");
+            return copies;
+        }
+
+        // ---------- open files ----------
+
+        /// <summary>The open editor tab showing that file (image or project), or null.</summary>
+        internal static EditorDocument FindOpenDocument(string path)
+        {
+            var app = Application.Current;
+            if (app == null || string.IsNullOrEmpty(path)) return null;
+            string full;
+            try { full = Path.GetFullPath(path); } catch (Exception) { full = path; }
+            foreach (var w in app.Windows.OfType<EditorWindow>())
+                if (!w._closing)
+                    foreach (var d in w._docs)
+                        if (d.IsAt(full) || d.IsAt(path)) return d;
+            return null;
+        }
+
+        /// <summary>A capture was renamed: open tabs follow it.</summary>
+        internal static void FileMoved(string from, string to)
+        {
+            var app = Application.Current;
+            if (app == null) return;
+            string oldName = Path.GetFileNameWithoutExtension(from);
+            foreach (var w in app.Windows.OfType<EditorWindow>())
+            {
+                bool changed = false;
+                foreach (var d in w._docs)
+                {
+                    bool hit = false;
+                    if (string.Equals(d.SavedPath, from, StringComparison.OrdinalIgnoreCase)) { d.SavedPath = to; hit = true; }
+                    if (string.Equals(d.ProjectPath, from, StringComparison.OrdinalIgnoreCase)) { d.ProjectPath = to; hit = true; }
+                    if (hit && string.Equals(d.Title, oldName, StringComparison.Ordinal)) d.Title = Path.GetFileNameWithoutExtension(to);
+                    changed |= hit;
+                }
+                if (changed) { w.UpdateTitleAndPath(); w.RefreshTabs(); }
+                w.RefreshRecent(force: true);
+            }
+        }
+
+        // ---------- recent strip: menu and drag out ----------
+
+        private void WireRecentItem(Button b, string path)
+        {
+            Point? pressAt = null;
+            b.PreviewMouseLeftButtonDown += (s, e) => pressAt = e.GetPosition(b);
+            b.PreviewMouseLeftButtonUp += (s, e) => pressAt = null;
+            b.MouseLeave += (s, e) => { if (e.LeftButton != MouseButtonState.Pressed) pressAt = null; };
+            b.PreviewMouseMove += (s, e) =>
+            {
+                if (pressAt == null || e.LeftButton != MouseButtonState.Pressed) return;
+                var at = e.GetPosition(b);
+                if (Math.Abs(at.X - pressAt.Value.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                    Math.Abs(at.Y - pressAt.Value.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                pressAt = null;
+                if (b.IsMouseCaptured) b.ReleaseMouseCapture(); // the button lets go, so the drop doesn't also open the file
+                e.Handled = true;
+                CaptureFiles.StartDrag(b, new[] { path });
+            };
+            b.MouseRightButtonUp += (s, e) => { ShowRecentMenu(b, path, keyboard: false); e.Handled = true; };
+            b.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Apps || ((e.Key == Key.System ? e.SystemKey : e.Key) == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift)) { ShowRecentMenu(b, path, keyboard: true); e.Handled = true; }
+            };
+        }
+
+        /// <summary>The menu for a recent capture (the same one as the library's).</summary>
+        internal ContextMenu BuildRecentMenu(string path)
+        {
+            return CaptureFiles.BuildMenu(new CaptureFiles.MenuTarget
+            {
+                Paths = new[] { path },
+                Owner = this,
+                Open = () => OpenFileWithErrors(path),
+                Copy = () => Flash(CaptureFiles.Copy(new[] { path }) ? "Copied " + Path.GetFileName(path) : "Clipboard busy, try again"),
+                ShowInFolder = () =>
+                {
+                    try { LibraryNative.ShowInFolder(path); }
+                    catch (Exception ex) { NcDialog.Error(this, "Couldn't open the folder", path, ex); }
+                },
+                Rename = () => PromptRenameRecent(path),
+                Delete = () =>
+                {
+                    var list = new[] { path };
+                    if (!CaptureFiles.ConfirmDelete(this, list)) return;
+                    bool ok = CaptureFiles.Delete(this, list, null, out var error);
+                    RefreshRecent(force: true);
+                    if (!ok) NcDialog.Show(this, "The file wasn't deleted", error ?? "Windows didn't delete it.", null, "OK", null, false, DialogKind.Warning);
+                },
+            });
+        }
+
+        private void ShowRecentMenu(Button b, string path, bool keyboard)
+        {
+            var m = BuildRecentMenu(path);
+            if (keyboard) NcMenu.ShowAt(m, b, new Rect(0, 0, b.ActualWidth, b.ActualHeight));
+            else NcMenu.Show(m, b);
+        }
+
+        private void PromptRenameRecent(string path)
+        {
+            if (!File.Exists(path)) { RefreshRecent(force: true); return; }
+            var d = new OptionsDialog(this, "Rename capture", "Rename", "The file stays in " + Path.GetDirectoryName(path) + ".");
+            var name = d.AddText("Name", Path.GetFileNameWithoutExtension(path), 240);
+            string error = null, moved = path;
+            d.Validate = () =>
+            {
+                error = CaptureFiles.Rename(path, name.Text, _settings.EffectiveCaptureFolder, null, out moved);
+                if (error == null) return true;
+                name.SetResourceReference(Control.BorderBrushProperty, "Nc.Danger");
+                name.ToolTip = error;
+                Flash(error);
+                return false;
+            };
+            if (d.ShowDialog() == true) { Flash("Renamed to " + Path.GetFileName(moved)); RefreshRecent(force: true); }
+        }
+
+        // ---------- recent strip: sideways scrolling ----------
+
+        private const int WM_MOUSEHWHEEL = 0x020E;
+        private DispatcherTimer _recentScrollTimer;
+        private double _recentTarget, _recentPos;
+
+        /// <summary>About one thumbnail: the average width of the recent buttons with their gap.</summary>
+        internal double RecentStep
+        {
+            get
+            {
+                var buttons = _recentPanel.Children.OfType<Button>().Where(b => b.ActualWidth > 0).ToList();
+                return buttons.Count > 0 ? buttons.Average(b => b.ActualWidth + b.Margin.Left + b.Margin.Right) : ThumbHeight * 1.6 + 12;
+            }
+        }
+
+        internal double RecentOffset => _recentScroller.HorizontalOffset;
+        internal double RecentScrollTarget => _recentScrollTimer != null && _recentScrollTimer.IsEnabled ? _recentTarget : _recentScroller.HorizontalOffset;
+        internal ScrollViewer RecentScroller => _recentScroller;
+        internal void ReloadRecent() => RefreshRecent(force: true);
+        internal List<Button> RecentButtons => _recentPanel.Children.OfType<Button>().ToList();
+        internal bool RecentScrolling => _recentScrollTimer != null && _recentScrollTimer.IsEnabled;
+
+        /// <summary>The wheel over the strip scrolls it sideways (down = right, toward older captures) and never zooms the picture.</summary>
+        private void OnRecentWheel(object sender, MouseWheelEventArgs e)
+        {
+            e.Handled = true;
+            ScrollRecentBy(-e.Delta / 120.0 * RecentStep);
+        }
+
+        /// <summary>Tilt wheels and touchpad sideways swipes (WM_MOUSEHWHEEL) over the strip: right = toward older captures.</summary>
+        private IntPtr HorizontalWheelHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg != WM_MOUSEHWHEEL || _recentScroller == null || !_recentScroller.IsVisible) return IntPtr.Zero;
+            long l = lParam.ToInt64(), w = wParam.ToInt64();
+            var screen = new Point((short)(l & 0xFFFF), (short)((l >> 16) & 0xFFFF));
+            Point local;
+            try { local = _recentScroller.PointFromScreen(screen); }
+            catch (InvalidOperationException) { return IntPtr.Zero; }
+            if (local.X < 0 || local.Y < 0 || local.X > _recentScroller.ActualWidth || local.Y > _recentScroller.ActualHeight) return IntPtr.Zero;
+            int delta = (short)((w >> 16) & 0xFFFF);
+            ScrollRecentBy(delta / 120.0 * RecentStep);
+            handled = true;
+            return IntPtr.Zero;
+        }
+
+        /// <summary>Scrolls the strip by that many DIPs, eased over a few frames; quick notches add up.</summary>
+        internal void ScrollRecentBy(double pixels)
+        {
+            if (_recentScroller == null || double.IsNaN(pixels) || Math.Abs(pixels) < 0.01) return;
+            bool running = _recentScrollTimer != null && _recentScrollTimer.IsEnabled;
+            if (!running) _recentPos = _recentScroller.HorizontalOffset;
+            double from = running ? _recentTarget : _recentScroller.HorizontalOffset;
+            _recentTarget = Math.Max(0, Math.Min(_recentScroller.ScrollableWidth, from + pixels));
+            if (_recentScrollTimer == null)
+            {
+                _recentScrollTimer = new DispatcherTimer(DispatcherPriority.Render, Dispatcher) { Interval = TimeSpan.FromMilliseconds(15) };
+                _recentScrollTimer.Tick += (s, e) =>
+                {
+                    double diff = _recentTarget - _recentPos;
+                    if (Math.Abs(diff) < 0.75 || _closing) { _recentPos = _recentTarget; _recentScrollTimer.Stop(); }
+                    else _recentPos += diff * 0.3;
+                    _recentScroller.ScrollToHorizontalOffset(_recentPos);
+                };
+            }
+            if (!_recentScrollTimer.IsEnabled) _recentScrollTimer.Start();
+        }
+    }
+}
