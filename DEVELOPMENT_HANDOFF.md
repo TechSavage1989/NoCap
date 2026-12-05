@@ -1,8 +1,8 @@
 # Development handoff
 
 ## Current state
-- Next release: **v0.1.6** (editor icon, customisable toolbar, Open from clipboard, Select at open). See `docs/releases/v0.1.6.md`. It also carries v0.1.5 (PR #6, the TechSavageWorks move bridge, merged but not released when v0.1.6 was built).
-- Latest release: **v0.1.4** (Dec 5 2026, built and signed on SERVER2025): window vs content picking, scrolling fix and directions, capture outline, Space pan, NoCap Editor on its own, PrtScn in remote windows, naming by host, colour picker. Earlier: v0.1.2, v0.1.1 (PR #4), v0.1.0 (98061b0). Every code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
+- Next release: **v0.1.7** (Open NoCap Editor in Settings, Add divider, colour picker field widths, tray editor icon). See `docs/releases/v0.1.7.md`.
+- Latest release: **v0.1.6** (Dec 5 2026, built and signed on SERVER2025): the editor's own icon and taskbar identity, drag and drop toolbar, Open from clipboard, Select at open. v0.1.5 was the TechSavageWorks move bridge (PR #6). Earlier: v0.1.4, v0.1.2, v0.1.1 (PR #4), v0.1.0 (98061b0). Every code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
 - Release assets: `NoCap.exe` (portable), `NoCap-Setup.exe` (per-user installer), `SHA256SUMS`; both programs signed by Azure Artifact Signing (CN=James Paull).
 - Repository: https://github.com/TechSavage1989/NoCap (public). Update feed: this repo's GitHub Releases.
 - Spec and feature matrix: the "Screenshot app spec and build plan" Claude Doc in the owner's no-cap channel.
@@ -83,6 +83,13 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 - Taskbar: `Editor/EditorIdentity.cs` sets AppUserModelID `TechSavage1989.NoCap.Editor` plus relaunch command, icon and name on every editor window (cleared on WM_DESTROY). The installer's NoCap Editor shortcut carries the same ID and icon, so pinned and grouped editors show the editor icon.
 - Toolbar: `Editor/ToolbarLayout.cs` (catalog of ids with overflow priorities, defaults, `Normalize`), stored in settings 172–173 (null = built-in, so new buttons appear for everyone who hasn't customised). `EditorWindow.ApplyToolbarLayout` rebuilds the OverflowPanel from it; left side in groups, right side one item at a time. `Editor/ToolbarCustomizer.cs` is the drag and drop window (right-click the toolbar, the More menu, or Settings > Editor); every change applies to all open editors at once. Save is locked on.
 - Open from clipboard: `CaptureModes.ClipboardHasImage` (no decoding) greys the button; editors listen with `AddClipboardFormatListener`.
+
+## v0.1.7 notes
+- Settings sidebar: `SettingsWindow._editorButton` (docked at the bottom above the theme switch, right of it in the narrow layout) calls `NoCapApp.OpenEditorWindow`; Settings > Editor has the same button.
+- Add divider: `ToolbarCustomizer.AddDivider(afterId)` uses `ToolbarLayout.DividerSpot` (between two buttons, never beside another divider) and selects the new divider; the toolbar's right-click menu passes the clicked button from `EditorWindow.ToolbarItemAt`.
+- Colour picker: `SquareW` 244, Opacity box 54. The self-test types each field's widest value and checks the text box's extent fits its viewport.
+- Tray: `ShowImageMargin` was false, so no item could show an icon. Now true, and Open editor is bold with the editor icon.
+- Next (v0.1.8): open context menus, submenus and tooltips as capture targets without closing them, and window vs content detection across Win32, WPF, UWP/WinUI, Chromium/Electron, Office, Explorer and consoles. Needs a real-desktop check.
 
 ## Not yet verified
 - v0.1.6: the editor's own taskbar group and pinned icon on a real desktop (the window's identity is read back in the self-test), the Start menu shortcut icon after a real install, dragging chips with a real mouse (drop positions and moves are tested through the same code).

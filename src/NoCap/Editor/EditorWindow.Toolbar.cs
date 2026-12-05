@@ -99,6 +99,8 @@ namespace NoCap.Editor
                 var anchor = e.OriginalSource as UIElement ?? bar;
                 var m = new PopupMenu(anchor);
                 m.Item("Customize toolbar...", OpenToolbarCustomizerVoid, Icons.Gear);
+                string clicked = ToolbarItemAt(e.OriginalSource as DependencyObject);
+                m.Item("Add divider" + (clicked != null ? " here" : ""), () => OpenToolbarCustomizer().AddDivider(clicked), "M8,2 L8,14 M4.5,8 L2,8 M14,8 L11.5,8");
                 bool custom = _settings.EditorToolbarLeft != null || _settings.EditorToolbarRight != null;
                 m.Item("Reset toolbar to default", () => ResetToolbar(_settings, _saveSettings), enabled: custom);
                 m.Show();
@@ -107,6 +109,15 @@ namespace NoCap.Editor
             Activated += (s, e) => RefreshClipboardButton();
             SourceInitialized += (s, e) => WatchClipboard();
             RefreshClipboardButton();
+        }
+
+        /// <summary>The id of the toolbar button that <paramref name="source"/> is in, or null.</summary>
+        internal string ToolbarItemAt(DependencyObject source)
+        {
+            for (var d = source; d != null; d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+                foreach (var kv in _toolbarItems)
+                    if (ReferenceEquals(kv.Value, d)) return kv.Key;
+            return null;
         }
 
         internal static void ResetToolbar(AppSettings settings, Action save)

@@ -22,7 +22,7 @@ namespace NoCap.Editor
     internal sealed class ColourPicker : UserControl
     {
         public const int MaxSaved = 24;
-        private const double SquareW = 220, SquareH = 150, StripW = 176, StripH = 14;
+        private const double SquareW = 244, SquareH = 150, StripW = 200, StripH = 14; // wide enough that every field shows three digits (0.1.7)
 
         private readonly List<string> _saved;
         private readonly Action _savedChanged;
@@ -144,7 +144,7 @@ namespace NoCap.Editor
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             _hex = Field("Hex", "Colour code (#RGB, #RRGGBB or #AARRGGBB)", "Colour code: #RGB, #RRGGBB or #AARRGGBB", top, 0, 92, code: true);
-            _op = Field("Opacity %", "Opacity in percent", "Opacity, 0 to 100 %", top, 1, 40);
+            _op = Field("Opacity %", "Opacity in percent", "Opacity, 0 to 100 %", top, 1, 54);
             root.Children.Add(top);
             var rgb = ThreeColumns();
             _r = Field("R", "Red, 0 to 255", "Red, 0 to 255", rgb, 0, 0);
@@ -222,6 +222,14 @@ namespace NoCap.Editor
         public Color OriginalColour => _original;
 
         internal TextBox HexBox => _hex;
+
+        /// <summary>Test hook: every field with the widest text it can hold.</summary>
+        internal IEnumerable<KeyValuePair<TextBox, string>> FieldsWithWidestText => new[]
+        {
+            new KeyValuePair<TextBox, string>(_hex, "#FFFFFFFF"), new KeyValuePair<TextBox, string>(_op, "100"),
+            new KeyValuePair<TextBox, string>(_r, "255"), new KeyValuePair<TextBox, string>(_g, "255"), new KeyValuePair<TextBox, string>(_b, "255"),
+            new KeyValuePair<TextBox, string>(_hh, "360"), new KeyValuePair<TextBox, string>(_ss, "100"), new KeyValuePair<TextBox, string>(_ll, "100"),
+        };
         internal string HexText => _hex.Text;
         internal string HintText => _hint.Visibility == Visibility.Visible ? _hint.Text : "";
         internal IReadOnlyList<string> Saved => _saved;

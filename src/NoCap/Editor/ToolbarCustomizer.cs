@@ -29,7 +29,7 @@ namespace NoCap.Editor
         private readonly Dictionary<Zone, WrapPanel> _panels = new Dictionary<Zone, WrapPanel>();
         private readonly Dictionary<Zone, Border> _zones = new Dictionary<Zone, Border>();
         private readonly TextBlock _hint = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), MinHeight = 18 };
-        private readonly Button _moveLeft, _moveRight, _addRemove, _reset;
+        private readonly Button _moveLeft, _moveRight, _addRemove, _addDivider, _reset;
         private readonly Rectangle _marker = new Rectangle { Width = 3, Height = 30, RadiusX = 1.5, RadiusY = 1.5, Margin = new Thickness(1, 3, 1, 3), IsHitTestVisible = false };
         private (Zone Zone, int Index)? _selected;
         private Point _downAt;
@@ -53,7 +53,7 @@ namespace NoCap.Editor
             var root = new DockPanel { Margin = new Thickness(20) };
             var head = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
             head.Children.Add(new TextBlock { Text = "Customize the toolbar", Style = (Style)Application.Current.Resources["Nc.Heading"] });
-            head.Children.Add(Muted("Drag buttons to change their order or side. Drag one from Available onto the toolbar to add it, or drag it back to take it off. Drag a Divider in to start a new group. Changes show in the editor straight away."));
+            head.Children.Add(Muted("Drag buttons to change their order or side. Drag one from Available onto the toolbar to add it, or drag it back to take it off. Use Add divider (or drag a Divider in) to start a new group. Changes show in the editor straight away."));
             DockPanel.SetDock(head, Dock.Top);
             root.Children.Add(head);
 
@@ -75,7 +75,10 @@ namespace NoCap.Editor
             _moveRight.Click += (s, e) => Nudge(1);
             _addRemove = new Button { Content = "Remove", Margin = new Thickness(0, 0, 6, 0) };
             _addRemove.Click += (s, e) => AddOrRemoveSelected();
-            actions.Children.Add(_moveLeft); actions.Children.Add(_moveRight); actions.Children.Add(_addRemove);
+            _addDivider = new Button { Content = Icons.WithText("M8,2 L8,14 M4.5,8 L2,8 M14,8 L11.5,8", "Add divider"), Margin = new Thickness(0, 0, 6, 0), ToolTip = "Adds a divider after the selected button (or near the end of the left side). Then drag it where you want it." };
+            _addDivider.Click += (s, e) => AddDivider();
+            System.Windows.Automation.AutomationProperties.SetName(_addDivider, "Add divider");
+            actions.Children.Add(_moveLeft); actions.Children.Add(_moveRight); actions.Children.Add(_addRemove); actions.Children.Add(_addDivider);
             var below = new StackPanel();
             below.Children.Add(actions);
             below.Children.Add(_hint);
@@ -357,6 +360,28 @@ namespace NoCap.Editor
             }
             Render();
             FocusSelected();
+        }
+
+        /// <summary>
+        /// Puts a new divider on the toolbar and selects it, so it can be dragged or moved with Move left and Move right.
+        /// It goes after <paramref name="afterId"/> when given (the button the toolbar was right-clicked on), else after the selected button,
+        /// else before the last button on the left side. Returns false when there's nowhere left for one.
+        /// </summary>
+        internal bool AddDivider(string afterId = null)
+        {
+            Zone z = Zone.Left;
+            int desired = _left.Count - 1;
+            if (afterId != null && _left.IndexOf(afterId) >= 0) desired = _left.IndexOf(afterId) + 1;
+            else if (afterId != null && _right.IndexOf(afterId) >= 0) { z = Zone.Right; desired = _right.IndexOf(afterId) + 1; }
+            else if (afterId == null && _selected.HasValue && _selected.Value.Zone != Zone.Available) { z = _selected.Value.Zone; desired = _selected.Value.Index + 1; }
+            var list = List(z);
+            int at = ToolbarLayout.DividerSpot(list, desired);
+            if (at < 0 && z == Zone.Right) { z = Zone.Left; list = _left; at = ToolbarLayout.DividerSpot(list, list.Count - 1); }
+            if (at < 0) { _hint.Text = "There's no room for another divider: every button already has one beside it."; return false; }
+            list.Insert(at, ToolbarLayout.Divider);
+            Commit(z, at);
+            _hint.Text = "Divider added. Drag it, or use Move left and Move right, to put it where you want.";
+            return true;
         }
 
         internal void Reset()

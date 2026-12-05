@@ -33,6 +33,7 @@ namespace NoCap
         private readonly Dictionary<string, Func<FrameworkElement>> _pages = new Dictionary<string, Func<FrameworkElement>>();
         private string _page = "general";
         private ToggleButton _themeToggle;
+        private ToggleButton _editorButton;
         private UpdateCardView _updateCard;
         private TextBlock _updateInfo;
         private readonly Dictionary<CaptureAction, TextBlock> _hotkeyStatus = new Dictionary<CaptureAction, TextBlock>();
@@ -97,6 +98,20 @@ namespace NoCap
             _themeToggle.Click += (s, e) => ToggleTheme();
             DockPanel.SetDock(_themeToggle, Dock.Bottom);
 
+            // the NoCap Editor, with its own icon, just above the theme switch
+            var editorContent = new StackPanel { Orientation = Orientation.Horizontal };
+            editorContent.Children.Add(new Image { Source = AppIcons.EditorIcon, Width = 16, Height = 16, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
+            editorContent.Children.Add(new TextBlock { Text = "Open NoCap Editor", VerticalAlignment = VerticalAlignment.Center });
+            _editorButton = new ToggleButton
+            {
+                Style = (Style)Application.Current.Resources["Nc.Tool"], Content = editorContent, HorizontalAlignment = HorizontalAlignment.Left,
+                HorizontalContentAlignment = HorizontalAlignment.Left, MinHeight = 34, Margin = new Thickness(0, 8, 0, 0),
+                ToolTip = "Open the NoCap Editor to edit any picture, paste one or start a new capture",
+            };
+            _editorButton.Click += (s, e) => { _editorButton.IsChecked = false; _app.OpenEditorWindow(); };
+            AutomationProperties.SetName(_editorButton, "Open NoCap Editor");
+            DockPanel.SetDock(_editorButton, Dock.Bottom);
+
             AddNav("general", Icons.Gear, "General");
             AddNav("capture", Icons.Camera, "Capture");
             AddNav("output", SendToGlyph, "Send to");
@@ -110,6 +125,7 @@ namespace NoCap
 
             _nav.Children.Add(brand);
             _nav.Children.Add(_themeToggle);
+            _nav.Children.Add(_editorButton);
             _nav.Children.Add(_navItems);
             var navHost = new Border { Child = _nav, Padding = new Thickness(12, 16, 12, 12), BorderThickness = new Thickness(0, 0, 1, 0), Tag = "nav" };
             navHost.SetResourceReference(Border.BackgroundProperty, "Nc.Panel");
@@ -118,6 +134,9 @@ namespace NoCap
             _root.Children.Add(_scroller);
             UpdateThemeToggle();
         }
+
+        /// <summary>The sidebar's Open NoCap Editor button (test hook).</summary>
+        internal ButtonBase EditorButton => _editorButton;
 
         private void AddNav(string key, string glyph, string text)
         {
@@ -150,6 +169,9 @@ namespace NoCap
                 DockPanel.SetDock(_themeToggle, Dock.Right);
                 _themeToggle.Margin = new Thickness(6, 0, 0, 4);
                 _themeToggle.VerticalAlignment = VerticalAlignment.Top;
+                DockPanel.SetDock(_editorButton, Dock.Right);
+                _editorButton.Margin = new Thickness(6, 0, 0, 4);
+                _editorButton.VerticalAlignment = VerticalAlignment.Top;
                 foreach (var b in _navButtons.Values) { b.MinWidth = 0; b.Margin = new Thickness(0, 0, 4, 4); }
             }
             else
@@ -163,6 +185,9 @@ namespace NoCap
                 DockPanel.SetDock(_themeToggle, Dock.Bottom);
                 _themeToggle.Margin = new Thickness(0, 8, 0, 0);
                 _themeToggle.VerticalAlignment = VerticalAlignment.Bottom;
+                DockPanel.SetDock(_editorButton, Dock.Bottom);
+                _editorButton.Margin = new Thickness(0, 8, 0, 0);
+                _editorButton.VerticalAlignment = VerticalAlignment.Bottom;
                 foreach (var b in _navButtons.Values) { b.MinWidth = 170; b.Margin = new Thickness(0, 0, 0, 4); }
             }
         }

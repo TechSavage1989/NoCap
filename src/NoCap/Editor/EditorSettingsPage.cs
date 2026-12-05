@@ -35,9 +35,17 @@ namespace NoCap.Editor
                 if (open != null) { open.Activate(); return; }
                 new ToolbarCustomizer(s, save, Window.GetWindow(customize)).Show();
             };
+            var openEditor = new Button { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Open the NoCap Editor" };
+            var openContent = new StackPanel { Orientation = Orientation.Horizontal };
+            openContent.Children.Add(new Image { Source = AppIcons.EditorIcon, Width = 16, Height = 16, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
+            openContent.Children.Add(new TextBlock { Text = "Open NoCap Editor", VerticalAlignment = VerticalAlignment.Center });
+            openEditor.Content = openContent;
+            AutomationProperties.SetName(openEditor, "Open NoCap Editor");
+            openEditor.Click += (o, e) => (Application.Current as NoCapApp)?.OpenEditorWindow();
             var toolbarButtons = new StackPanel { Orientation = Orientation.Horizontal };
+            toolbarButtons.Children.Add(openEditor);
             toolbarButtons.Children.Add(customize);
-            page.Children.Add(Card("Toolbar", Muted("Choose which buttons the editor's toolbar shows and in what order, by dragging them. You can also right-click the toolbar.", new Thickness(0, 0, 0, 8)), toolbarButtons));
+            page.Children.Add(Card("NoCap Editor and its toolbar", Muted("Open the editor on its own, or choose which buttons its toolbar shows and in what order by dragging them. You can also right-click the toolbar.", new Thickness(0, 0, 0, 8)), toolbarButtons));
 
             var redact = new WrapPanel();
             foreach (var (value, text) in new[] { ("Pixelate", "Pixelate"), ("Blur", "Blur") })
