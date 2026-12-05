@@ -10,7 +10,7 @@ using NoCap.Ui;
 
 namespace NoCap
 {
-    // v0.1.6: the NoCap Editor's own icon and taskbar identity, Select at open, Open from clipboard, and the customisable toolbar.
+    // v0.1.6-0.1.7: the NoCap Editor's own icon, opening it from Settings and taskbar identity, Select at open, Open from clipboard, and the customisable toolbar.
     internal static partial class SelfTest
     {
         private static void TestToolbarRelease(AppSettings settings)
@@ -18,6 +18,52 @@ namespace NoCap
             EditorIcon();
             ToolbarModel();
             EditorToolbarLive(settings);
+            SettingsOpensEditor();
+        }
+
+        private static void SettingsOpensEditor()
+        {
+            var app = Application.Current as NoCapApp;
+            if (app == null) { Skip("settings editor button: no app"); return; }
+            var sw = new SettingsWindow(app) { Width = 960, Height = 700, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, ShowActivated = false };
+            EditorWindow opened = null;
+            try
+            {
+                sw.Show();
+                for (int i = 0; i < 5; i++) Pump();
+                var b = sw.EditorButton;
+                Check(b != null && b.IsVisible && b.ActualWidth > 60, "Settings has an Open NoCap Editor button in its sidebar");
+                var img = FindChildren<System.Windows.Controls.Image>(b).FirstOrDefault();
+                Check(img != null && img.Source == AppIcons.EditorIcon, "with the editor's icon");
+                int before = Application.Current.Windows.OfType<EditorWindow>().Count(w => w.IsVisible);
+                b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, b));
+                for (int i = 0; i < 10; i++) Pump();
+                opened = Application.Current.Windows.OfType<EditorWindow>().FirstOrDefault(w => w.IsVisible);
+                Check(opened != null && Application.Current.Windows.OfType<EditorWindow>().Count(w => w.IsVisible) >= Math.Max(1, before), "clicking it opens the NoCap Editor");
+                Check(((System.Windows.Controls.Primitives.ToggleButton)b).IsChecked != true, "and the button doesn't stay pressed");
+                sw.Width = 600;
+                for (int i = 0; i < 5; i++) Pump();
+                Check(b.IsVisible && b.ActualWidth > 60, "it stays in the narrow layout's top bar");
+                sw.Navigate("editor");
+                Pump();
+                Check(FindChildren<System.Windows.Controls.Button>(sw).Any(x => System.Windows.Automation.AutomationProperties.GetName(x) == "Open NoCap Editor"), "Settings > Editor can open it too");
+            }
+            finally
+            {
+                sw.Close();
+                if (opened != null) { opened.Left = -20000; opened.DiscardAndClose(); }
+            }
+        }
+
+        private static System.Collections.Generic.IEnumerable<T> FindChildren<T>(DependencyObject root) where T : DependencyObject
+        {
+            int n = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                var c = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+                if (c is T t) yield return t;
+                foreach (var x in FindChildren<T>(c)) yield return x;
+            }
         }
 
         private static void EditorIcon()
