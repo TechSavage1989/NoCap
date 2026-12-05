@@ -19,7 +19,7 @@
 NoCap is for anyone who takes a lot of screenshots and wants Snagit-style capture, markup and recording without paying for it.
 
 - **Capture what you mean:** region with a magnifier and arrow-key nudge, the last region, a window or control, full screen, a fixed-size region, a delayed capture, several regions at once, or a scrolling capture of a long or wide page (NoCap scrolls, or you scroll and it joins). The area keeps an outline while a scrolling capture or recording runs.
-- **Point and click:** while you pick a region, NoCap highlights the window, title bar, menu bar or control under the pointer. Click once to take it, or turn the mouse wheel to step out to the whole window or screen.
+- **Point and click:** while you pick a region, pointing at a title bar highlights the whole window and pointing inside highlights just its content. Click once to take it, or turn the mouse wheel to step to the screen or down to a single panel or button.
 - **Hotkeys you choose:** press a combination to record it. NoCap warns when another app already owns it, including Windows 11's Snipping Tool on PrtScn. Hold the region shortcut for a scrolling capture (or another capture you choose). Your shortcuts keep working inside ScreenConnect, Remote Desktop and other remote-access windows.
 - **NoCap Editor:** open it from the Start menu or the tray, or right-click any picture in File Explorer and pick **Edit with NoCap**. Drag pictures in, paste, save back or as another format, or take a new capture from it.
 - **Edit straight away:** the editor opens at the capture's real size, or scaled to fit your screen at the same proportions, and follows the window as you resize it. Hold Space and drag to move around a zoomed picture. Several captures can open as tabs, and you can drag the tool sidebar and recent captures strip to the size you like.
@@ -64,7 +64,7 @@ Get the latest release, [NoCap v0.1.1](https://github.com/TechSavage1989/NoCap/r
 
 ## How to use
 
-- **Region:** drag a box, or click once to take the highlighted window, part or screen. The mouse wheel steps out and back in. Arrow keys nudge by a pixel, Shift+arrows by ten, Esc cancels.
+- **Region:** drag a box, or click once to take what's highlighted: the title bar takes the whole window, inside takes its content. The mouse wheel steps out and back in. Arrow keys nudge by a pixel, Shift+arrows by ten, Esc cancels.
 - **Scrolling capture:** NoCap scrolls down, right, or both (Settings > Capture), and steps back when it can't line up the next part. With **Scrolling capture: scroll it yourself** (tray menu or a shortcut you set), scroll with the mouse and press Enter when done.
 - **Hold for scrolling:** hold PrtScn instead of tapping it for a scrolling capture of the window under the pointer. Change what holding does in **Settings > Hotkeys > Hold to capture**.
 - **Editor:** pick a tool on the left, choose a preset on the right, draw on the image, then **Save** or **Copy**. Right-click a preset to rename, move or remove it. Ctrl+Z and Ctrl+Y undo and redo, Ctrl+0 fits the picture to the window. Hold Space (or the middle mouse button) and drag to pan.

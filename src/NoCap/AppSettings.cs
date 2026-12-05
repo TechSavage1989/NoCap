@@ -103,6 +103,7 @@ namespace NoCap
         [DataMember(Order = 114)] public string FileNamePattern { get; set; }       // capture file names, see ImageFiles.NameFromPattern
         [DataMember(Order = 115)] public string ScrollDirection { get; set; }       // "Down", "Right" or "Both"; null = from ScrollHorizontal
         [DataMember(Order = 116)] public bool DimOutsideCaptureArea { get; set; }   // scrolling, video and GIF: dim the rest of the screen
+        [DataMember(Order = 117)] public bool PickSmallestPart { get; set; }        // picker: highlight the control under the pointer instead of the window's content
         // ---- end capture modes ----
         // editor (150-199)
         [DataMember(Order = 150)] public bool EditorOpenInTabs { get; set; }

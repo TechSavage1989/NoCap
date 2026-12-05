@@ -13,7 +13,7 @@ Everything planned for phase 1 (the owner moved all of phase 2 in on Dec 5 2026)
 | Area | Folder | Settings `Order` | What it does |
 | --- | --- | --- | --- |
 | Core | root, `Capture/`, `Editor/`, `Updates/`, `Themes/`, `Ui/` | 1–99 | Tray app, single instance, hotkeys, region/last/window/full screen, editor basics, auto-save and copy, updater |
-| Capture modes | `Capture/` | 100–149 (100–116 used) | Fixed, delayed, multi-region, scrolling capture, window child elements, open file or clipboard, presets, capture info |
+| Capture modes | `Capture/` | 100–149 (100–117 used) | Fixed, delayed, multi-region, scrolling capture, window child elements, open file or clipboard, presets, capture info |
 | Editor tools | `Editor/` | 150–199 (150–171 used) | Pen, callouts, blur, spotlight, magnifier, stamps, cut out, border/shadow/torn edge, rotate/resize/auto-crop, colour picker, per-tool presets (`ToolPresets.cs`, `EditorWindow.Presets.cs`), effect outlines, quick styles for mixed selections, smart redact button, tabs, `.nocap` projects |
 | Outputs | `Output/` | 200–249 | TIFF, GIF, WebP (lossless), PDF; Send to print, Outlook (MAPI), Word, PowerPoint, OneNote, Open with, copy as file |
 | Library and text | `Library/`, `Text/` | 250–299 | Library window with search, tags and filters; grab text and smart redact via Windows OCR (Windows 10+, hidden on Windows 7) |
@@ -69,6 +69,7 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 - Panning: `Editor/EditorWindow.Pan.cs`. Space+drag or middle-drag on the scroller, handled in Preview events so tools never see the press.
 - NoCap Editor: `Editor/EditorWindow.Standalone.cs` (blank picture, drop, paste, Capture menu), `--editor [file]`, tray "Open editor", Start menu "NoCap Editor". "Edit with NoCap" is `HKCU\Software\Classes\SystemFileAssociations\image\shell\NoCap.Edit` (installer, or Settings > Editor via `Editor/ExplorerVerb.cs`).
 - Remote windows: `Capture/RemoteKeyHook.cs` sets a low-level keyboard hook only while a listed remote-access app is in front and takes only NoCap's own shortcuts (press and release); settings 112–113.
+- Picker default level: `RegionSelector.DefaultIndex`. A title or menu bar level, or a pointer where every level touches the window's top edge (a browser's tabs), highlights the window; otherwise the first level starting below the top edge (client area, a browser's page). Setting 117 `PickSmallestPart` restores the deepest level.
 - Naming: `ImageFiles.NameFromPattern` (setting 114, default `{source} {date} {time}`); `CaptureInfo.Host` comes from the remote client's title (`CaptureInfoBuilder.RemoteHost`) and is stored and searched in the library (`LibraryItem` 17).
 
 ## Not yet verified

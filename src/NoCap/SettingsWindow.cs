@@ -451,6 +451,7 @@ namespace NoCap
                 Card("Taking captures",
                     Check("Show the magnifier while picking a region", "A zoomed view with the exact pixel position and size.", S.ShowMagnifier, v => S.ShowMagnifier = v),
                     Check("Include the mouse pointer", null, S.IncludeCursor, v => S.IncludeCursor = v),
+                    Check("Highlight the smallest part under the pointer", "Off: the title bar takes the whole window and a click inside takes the window's content. On: a click takes the button, panel or control under the pointer. Either way the mouse wheel steps between them.", S.PickSmallestPart, v => S.PickSmallestPart = v),
                     Row("Full screen captures", null, null), scope),
                 CaptureModesCard());   // capture modes area
         }

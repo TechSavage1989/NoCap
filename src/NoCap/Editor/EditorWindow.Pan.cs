@@ -21,6 +21,7 @@ namespace NoCap.Editor
         /// <summary>True while Space is held for panning (for tests).</summary>
         internal bool SpacePanReady => _spaceHeld;
         internal bool IsPanning => _panning;
+        internal Vector ScrollRoom => new Vector(_scroller.ScrollableWidth, _scroller.ScrollableHeight);
         internal Vector ScrollOffset => new Vector(_scroller.HorizontalOffset, _scroller.VerticalOffset);
 
         private void InitPan()

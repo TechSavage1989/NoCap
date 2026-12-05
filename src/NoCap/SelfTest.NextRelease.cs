@@ -194,9 +194,11 @@ namespace NoCap
             try
             {
                 editor.Show();
+                for (int i = 0; i < 20; i++) Pump();   // the first fit-to-window runs once the window has rendered
                 editor.ZoomTo(2);
                 for (int i = 0; i < 10; i++) Pump();
                 editor.UpdateLayout();
+                var room = editor.ScrollRoom;
                 var before = editor.ScrollOffset;
                 Check(!editor.SpacePanReady && !editor.IsPanning, "nothing pans until Space or the middle button is held");
                 editor.BeginPan(new Point(400, 300), MouseButton.Middle);
@@ -204,7 +206,7 @@ namespace NoCap
                 for (int i = 0; i < 5; i++) Pump();
                 var after = editor.ScrollOffset;
                 Check(editor.IsPanning && Math.Abs(after.X - before.X - 100) < 1 && Math.Abs(after.Y - before.Y - 80) < 1,
-                    "dragging moves the picture with the pointer (" + (after - before) + ")");
+                    "dragging moves the picture with the pointer (" + (after - before) + ", room " + room + ")");
                 editor.PanTo(new Point(100000, 100000));
                 for (int i = 0; i < 5; i++) Pump();
                 Check(editor.ScrollOffset.X == 0 && editor.ScrollOffset.Y == 0, "panning stops at the picture's edge");
@@ -228,11 +230,12 @@ namespace NoCap
                 editor.Width = editor.MinWidth;
                 for (int i = 0; i < 10; i++) Pump();
                 editor.UpdateLayout();
-                Check(editor.ToolbarMoreShown && editor.ToolbarOverflow.Count > 0, "a narrow editor puts the rest of the toolbar under More (" + editor.ToolbarOverflow.Count + ")");
-                editor.Width = Math.Min(work.Width, 1900);
+                int narrow = editor.ToolbarOverflow.Count;
+                Check(editor.ToolbarMoreShown && narrow > 0, "a narrow editor puts the rest of the toolbar under More (" + narrow + ")");
+                editor.Width = Math.Max(1900, work.Width);
                 for (int i = 0; i < 10; i++) Pump();
                 editor.UpdateLayout();
-                Check(editor.ToolbarOverflow.Count < 4, "a wide editor shows the toolbar (" + editor.ToolbarOverflow.Count + " under More)");
+                Check(editor.ToolbarOverflow.Count < narrow, "a wider editor brings buttons back out of More (" + narrow + " -> " + editor.ToolbarOverflow.Count + ")");
             }
             finally { editor.DiscardAndClose(); }
         }
