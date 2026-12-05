@@ -385,7 +385,7 @@ namespace NoCap
                 _menu = menu;
                 PickerMenu.Open(menu);
             }
-            catch (Exception ex) { Log.Error("Picker menu couldn't open", ex); }
+            catch (Exception ex) { Log.Error("Picker menu couldn't open", ex); PickerMenu.Note("failed: " + ex); }
         }
 
         private void RunMenu(PickerMenuCommand cmd)

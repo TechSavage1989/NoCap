@@ -269,7 +269,7 @@ $f.Add_Shown({
                     if (Environment.Is64BitProcess == Environment.Is64BitOperatingSystem)
                         Check(read.Count > 1 && read[1].Name == "Beta notes.txt", View + " view: and their names (" + (read.Count > 1 ? read[1].Name : "none") + ")");
                 }
-                else Skip(View + " view: the list view's window isn't under its item here (covered?), so reading it directly was skipped");
+                else Skip(View + " view: the list view's window isn't under its item here (" + (hwndAt == IntPtr.Zero ? "none" : Native.ClassName(hwndAt) + " \"" + Native.WindowText(hwndAt) + "\"") + "), so reading it directly was skipped");
 
                 var vs = ScreenCapture.VirtualScreen;
                 using (var frozen = ScreenCapture.CaptureVirtualScreen(out var vb))
@@ -369,6 +369,13 @@ $f.Add_Shown({
                         picker.TestMove(c);
                         if (!picker.Chain.Any(x => x.IsTopLevel)) { free = icon; break; }
                     }
+                    if (free == null)
+                    {
+                        var first = picker.DesktopIcons[0];
+                        picker.TestMove(new Point(first.Bounds.X + first.Bounds.Width / 2 - vb.X, first.Bounds.Y + first.Bounds.Height / 2 - vb.Y));
+                        var cover = picker.Chain.FirstOrDefault(x => x.IsTopLevel);
+                        Line("  info covered by: " + (cover == null ? "?" : Native.ClassName(cover.Handle) + " \"" + cover.Title + "\" " + cover.Bounds));
+                    }
                     if (free == null) { Skip("desktop icons: every icon is covered by a window here, so the picker can't be pointed at one"); return; }
                     var centre = new Point(free.Bounds.X + free.Bounds.Width / 2 - vb.X, free.Bounds.Y + free.Bounds.Height / 2 - vb.Y);
                     picker.TestMove(centre);
@@ -447,6 +454,7 @@ $f.Add_Shown({
                     if (!real) { Skip("a right-click sent to the overlay didn't reach it here (input not delivered); opening the menu the way the click does"); picker.TestRightClick(new Point(at.X - vb.X, at.Y - vb.Y)); PkPump(400); }
                     else Check(true, "a right-click in the overlay opens its menu");
                     Check(picker.MenuOpen && !picker.IsDisposed && picker.Visible, "the overlay stays open under its menu");
+                    lock (PickerMenu.Trace) foreach (var t in PickerMenu.Trace) Line("  info menu: " + t);
                     var menu = picker.TestMenu;
                     var items = PkItems(menu);
                     var headers = items.Select(PkHeader).ToList();

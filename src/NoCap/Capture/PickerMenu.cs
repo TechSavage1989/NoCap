@@ -123,13 +123,32 @@ namespace NoCap.Capture
         public static void Open(ContextMenu menu)
         {
             menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+            Note("opening");
+            menu.Opened += (s, e) => Note("opened");
+            menu.Closed += (s, e) => Note("closed: " + new System.Diagnostics.StackTrace(1, false).ToString().Replace(Environment.NewLine, " | "));
             menu.IsOpen = true;
+            Note("IsOpen after opening: " + menu.IsOpen);
             try
             {
-                if (PresentationSource.FromVisual(menu) is HwndSource src && src.Handle != IntPtr.Zero) Native.SetForegroundWindow(src.Handle);
+                if (PresentationSource.FromVisual(menu) is HwndSource src && src.Handle != IntPtr.Zero) { Note("window " + src.Handle); Native.SetForegroundWindow(src.Handle); }
+                else Note("no window yet");
             }
-            catch (Exception ex) { Log.Warn("Picker menu focus: " + ex.Message); }
+            catch (Exception ex) { Log.Warn("Picker menu focus: " + ex.Message); Note("focus: " + ex.Message); }
             menu.Focus();
+            Note("IsOpen after focus: " + menu.IsOpen);
+        }
+
+        /// <summary>What happened to the last menus (for the self-test log).</summary>
+        internal static readonly List<string> Trace = new List<string>();
+        private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+
+        internal static void Note(string what)
+        {
+            lock (Trace)
+            {
+                if (Trace.Count > 60) Trace.RemoveAt(0);
+                Trace.Add(Clock.ElapsedMilliseconds + " ms " + (what.Length > 1500 ? what.Substring(0, 1500) : what));
+            }
         }
 
         /// <summary>The menu's own window (for the self-test's "is it on top" check), or zero.</summary>
