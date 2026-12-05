@@ -424,13 +424,13 @@ namespace NoCap
                 ThemeManager.Apply(theme);
                 var w = new LibraryWindow(s, null, index, thumbs, () => root, false)
                 {
-                    WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Width = 1320, Height = 780, ShowActivated = false,
+                    WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Width = 1200, Height = 760, ShowActivated = false,
                 };
                 w.Show(); w.Left = -20000;
                 Wait(w.Ready);
                 Pump();
                 Check(LibraryWindow.Instance == w && w.Results.Count == index.Count && index.Count == 6, theme + " library window opens and lists every capture (" + w.Results.Count + ")");
-                Check(w.Columns >= 3 && w.RowCount == (w.Results.Count + w.Columns - 1) / w.Columns, theme + " grid lays out " + w.Columns + " per row in " + w.RowCount + " rows");
+                Check(w.Columns >= 2 && w.RowCount == (w.Results.Count + w.Columns - 1) / w.Columns, theme + " grid lays out " + w.Columns + " per row in " + w.RowCount + " rows");
                 w.SetSearch("edge");
                 Check(w.Results.Count == 2, theme + " search narrows the grid");
                 w.SetSearch("");

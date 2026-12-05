@@ -33,6 +33,7 @@ NoCap is for anyone who takes a lot of screenshots and wants Snagit-style captur
 
 ## Screenshots
 
+<p align="center"><b>Library: every capture with where it came from</b><br><img src="docs/images/library.png" width="760" alt="NoCap library window, dark theme, a grid of captures with details and tags"></p>
 <p align="center"><b>Settings</b><br><img src="docs/images/settings-general.png" width="700" alt="NoCap settings, General page, light theme"></p>
 <p align="center"><b>Hotkeys you can record</b><br><img src="docs/images/settings-hotkeys.png" width="700" alt="NoCap settings, Hotkeys page, dark theme"></p>
 <p align="center"><b>Update notice</b><br><img src="docs/images/update-notice.png" width="420" alt="NoCap update notice showing version 0.1.0 to 0.2.0"></p>

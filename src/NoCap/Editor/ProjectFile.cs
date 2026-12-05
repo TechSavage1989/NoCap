@@ -143,7 +143,7 @@ namespace NoCap.Editor
             if (d == null || !Enum.TryParse(d.Kind, out Tool kind)) return null; // a tool from a newer NoCap is skipped
             var a = new Annotation
             {
-                Kind = kind, A = P(d.A), B = P(d.B), Colour = ImageOps.ParseColour(d.Colour, Colors.Red), Stroke = d.Stroke > 0 ? d.Stroke : 4, Text = d.Text ?? "",
+                Kind = kind, A = P(d.A), B = P(d.B), Colour = ImageOps.ParseColour(d.Colour, Colors.Red), Stroke = Math.Max(0, d.Stroke), Text = d.Text ?? "", // stroke kept as saved: stamps use 0
                 Number = d.Number, Fill = ImageOps.ParseColour(d.Fill, Colors.Transparent), Font = d.Font ?? "", FontPx = d.FontPx, Shadow = d.Shadow,
                 Tail = P(d.Tail), Source = P(d.Source), Zoom = d.Zoom > 0 ? d.Zoom : 2, StampId = d.StampId ?? "",
             };

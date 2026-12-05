@@ -336,16 +336,19 @@ namespace NoCap
                 Check(data.Version == ProjectFile.Version, "project format version " + data.Version);
                 var got = other.Items;
                 Check(got.Count == items.Count && got.Select(a => a.Kind).SequenceEqual(items.Select(a => a.Kind)), "every item comes back in order (" + got.Count + ")");
-                bool same = true;
+                var diffs = new List<string>();
                 for (int i = 0; i < Math.Min(got.Count, items.Count); i++)
                 {
                     var x = items[i]; var y = got[i];
-                    same &= x.A == y.A && x.B == y.B && x.Colour == y.Colour && x.Stroke == y.Stroke && x.Text == y.Text && x.Number == y.Number && x.Fill == y.Fill
-                            && x.Font == y.Font && x.FontPx == y.FontPx && x.Shadow == y.Shadow && x.Shape == y.Shape && x.Tail == y.Tail && x.Source == y.Source
-                            && x.Zoom == y.Zoom && x.StampId == y.StampId && (x.Points == null ? y.Points == null : x.Points.SequenceEqual(y.Points))
-                            && (x.StampData == null ? y.StampData == null : x.StampData.SequenceEqual(y.StampData));
+                    void D(bool ok, string field) { if (!ok) diffs.Add(x.Kind + "." + field); }
+                    D(x.A == y.A && x.B == y.B, "A/B"); D(x.Colour == y.Colour, "Colour"); D(x.Stroke == y.Stroke, "Stroke"); D(x.Text == y.Text, "Text");
+                    D(x.Number == y.Number, "Number"); D(x.Fill == y.Fill, "Fill"); D(x.Font == y.Font && x.FontPx == y.FontPx, "Font"); D(x.Shadow == y.Shadow, "Shadow");
+                    D(x.Shape == y.Shape, "Shape"); D(x.Tail == y.Tail, "Tail"); D(x.Source == y.Source && x.Zoom == y.Zoom, "Magnify"); D(x.StampId == y.StampId, "StampId");
+                    D(x.Points == null ? y.Points == null : y.Points != null && x.Points.SequenceEqual(y.Points), "Points");
+                    D(x.StampData == null ? y.StampData == null : y.StampData != null && x.StampData.SequenceEqual(y.StampData), "StampData");
                 }
-                Check(same, "items keep their points, colours, text, fonts, shapes, numbers and stamps");
+                bool same = diffs.Count == 0;
+                Check(same, "items keep their points, colours, text, fonts, shapes, numbers and stamps" + (same ? "" : ": " + string.Join(", ", diffs)));
                 Check(got.Where(a => a.Kind == Tool.Step).Select(a => a.Number).SequenceEqual(new[] { 1, 2 }), "step numbers survive");
                 Check(ReadPixels(other.CurrentImage).SequenceEqual(ReadPixels(editor.CurrentImage)), "base image comes back pixel for pixel");
                 Check(other.Info != null && other.Info.AppName == info.AppName && other.Info.WindowTitle == info.WindowTitle && other.Info.Time == info.Time, "capture info survives");
