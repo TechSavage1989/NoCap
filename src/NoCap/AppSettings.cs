@@ -114,6 +114,12 @@ namespace NoCap
         [DataMember(Order = 162)] public bool EditorAutoCopy { get; set; }      // copy the finished image after every change
         [DataMember(Order = 163)] public double EditorPanelWidth { get; set; }  // the tool settings sidebar
         [DataMember(Order = 164)] public double EditorRecentHeight { get; set; } // the recent captures strip
+        [DataMember(Order = 165)] public string EditorSeamStyle { get; set; }   // cut out: Straight, Torn or Wave
+        [DataMember(Order = 166)] public int EditorSeamDepth { get; set; }
+        [DataMember(Order = 167)] public int EditorSeamSize { get; set; }
+        [DataMember(Order = 168)] public bool EditorSeamLine { get; set; }      // off: the two parts just meet
+        [DataMember(Order = 169)] public string EditorSeamLineColour { get; set; }
+        [DataMember(Order = 170)] public int EditorSeamLineWidth { get; set; }
         // ---- output (200-249) ----
         /// <summary>PDF page: "image" (the capture's size at 96 dpi), "a4" or "letter" (fitted and centred).</summary>
         [DataMember(Order = 200)] public string PdfPageSize { get; set; }
@@ -190,6 +196,12 @@ namespace NoCap
             EditorAutoCopy = true;
             EditorPanelWidth = 236;
             EditorRecentHeight = 70;
+            EditorSeamStyle = "Straight";
+            EditorSeamDepth = 7;
+            EditorSeamSize = 36;
+            EditorSeamLine = false;
+            EditorSeamLineColour = "#73000000";
+            EditorSeamLineWidth = 1;
             PdfPageSize = "image"; // output
             // library and text recognition
             GrabTextKeepLineBreaks = true;

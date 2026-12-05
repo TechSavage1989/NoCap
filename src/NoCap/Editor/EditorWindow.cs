@@ -52,7 +52,6 @@ namespace NoCap.Editor
         private string _stampId = "check";
         private byte[] _stampData;
         private bool _cutHorizontal = true;
-        private SeamStyle _seam = SeamStyle.Torn;
         private double _zoom = 1;
 
         // visuals
@@ -453,12 +452,21 @@ namespace NoCap.Editor
             Redraw();
         }
 
+        /// <summary>What the item will be when the mouse is let go: a magnifier shows its area and loupe where they'll land, so nothing jumps on release.</summary>
+        internal Annotation DraftPreview(Annotation d)
+        {
+            if (d.Kind != Tool.Magnify) return d;
+            var preview = d.Clone();
+            PlaceMagnifier(preview, (d.B - d.A).Length < 3);
+            return preview;
+        }
+
         private void Redraw()
         {
             _layer.Children.Clear();
             var editing = _textEdit?.Target;
             foreach (var a in _doc.Items) if (a != editing) _layer.Children.Add(a.Render(_doc.Image));
-            if (_draft != null && _draft.Kind != Tool.Crop && _draft.Kind != Tool.CutOut) _layer.Children.Add(_draft.Render(_doc.Image));
+            if (_draft != null && _draft.Kind != Tool.Crop && _draft.Kind != Tool.CutOut) _layer.Children.Add(DraftPreview(_draft).Render(_doc.Image));
             if (editing != null && editing.Kind == Tool.Callout) { var shell = editing.Clone(); shell.Text = ""; _layer.Children.Add(shell.Render(_doc.Image)); }
             DrawSelection();
             if (_undoButton != null) { _undoButton.IsEnabled = _doc.UndoStack.Count > 0; _redoButton.IsEnabled = _doc.RedoStack.Count > 0; }
@@ -603,7 +611,20 @@ namespace NoCap.Editor
         }
 
         /// <summary>Removes a horizontal band (rows start..end) or a vertical one (columns) and joins the rest.</summary>
-        public void CutOut(int start, int end, bool horizontalBand, SeamStyle seam)
+        public void CutOut(int start, int end, bool horizontalBand, SeamStyle seam) => CutOut(start, end, horizontalBand, SeamOptions.Of(seam, line: true));
+
+        /// <summary>The cut out seam as set in the sidebar (and saved in settings).</summary>
+        internal SeamOptions Seam => new SeamOptions
+        {
+            Style = Enum.TryParse(_settings.EditorSeamStyle, out SeamStyle st) ? st : SeamStyle.Straight,
+            Depth = _settings.EditorSeamDepth > 0 ? _settings.EditorSeamDepth : 7,
+            Size = _settings.EditorSeamSize > 0 ? _settings.EditorSeamSize : 36,
+            Line = _settings.EditorSeamLine,
+            LineColour = ImageOps.ParseColour(_settings.EditorSeamLineColour, SeamOptions.ShadeLine),
+            LineWidth = _settings.EditorSeamLineWidth > 0 ? _settings.EditorSeamLineWidth : 1,
+        };
+
+        public void CutOut(int start, int end, bool horizontalBand, SeamOptions seam)
         {
             if (start > end) { int t = start; start = end; end = t; }
             int limit = horizontalBand ? _doc.Image.PixelHeight : _doc.Image.PixelWidth;

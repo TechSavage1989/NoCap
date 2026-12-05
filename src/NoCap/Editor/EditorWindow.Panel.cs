@@ -398,16 +398,57 @@ namespace NoCap.Editor
                 b.Click += (s, e) => { _cutHorizontal = h; RefreshProperties(); };
                 p.Children.Add(b);
             }
+            var current = Seam;
             var seam = Section("Seam");
             foreach (SeamStyle st in Enum.GetValues(typeof(SeamStyle)))
             {
-                var b = new ToggleButton { Style = (Style)Application.Current.Resources["Nc.Tool"], Content = st.ToString(), IsChecked = _seam == st, Margin = new Thickness(0, 0, 4, 4) };
+                var b = new ToggleButton { Style = (Style)Application.Current.Resources["Nc.Tool"], Content = st.ToString(), IsChecked = current.Style == st, Margin = new Thickness(0, 0, 4, 4) };
                 AutomationName(b, st + " seam");
                 var style = st;
-                b.Click += (s, e) => { _seam = style; RefreshProperties(); };
+                b.Click += (s, e) => SetSeam(o => o.EditorSeamStyle = style.ToString());
                 seam.Children.Add(b);
             }
+            if (current.Style != SeamStyle.Straight)
+            {
+                SeamCombo(Section("Edge depth"), "Edge depth", new[] { 3, 5, 7, 10, 14, 20, 30, 40 }, current.Depth, v => v + " px", v => SetSeam(o => o.EditorSeamDepth = v));
+                var sizes = current.Style == SeamStyle.Wave ? new[] { 16, 24, 36, 54, 80, 120, 200 } : new[] { 12, 24, 36, 54, 80, 120 };
+                SeamCombo(Section(current.Style == SeamStyle.Wave ? "Wave length" : "Tear size"), current.Style == SeamStyle.Wave ? "Wave length" : "Tear size",
+                    sizes, current.Size, v => v + " px", v => SetSeam(o => o.EditorSeamSize = v));
+            }
+            var line = new CheckBox { Content = "Draw a line along the join", IsChecked = current.Line, Margin = new Thickness(0, 12, 0, 0) };
+            AutomationName(line, "Draw a line along the join");
+            line.Click += (s, e) => SetSeam(o => o.EditorSeamLine = line.IsChecked == true);
+            _props.Children.Add(line);
+            if (current.Line)
+            {
+                var colours = Section("Line colour");
+                colours.Children.Add(Swatch(SeamOptions.ShadeLine, "Shade (darkens the join)", current.LineColour == SeamOptions.ShadeLine, () => SetSeam(o => o.EditorSeamLineColour = ImageOps.Hex(SeamOptions.ShadeLine))));
+                foreach (var (name, hex) in Palette)
+                {
+                    var c = ImageOps.ParseColour(hex, Colors.Black);
+                    colours.Children.Add(Swatch(c, name + " line", c == current.LineColour, () => SetSeam(o => o.EditorSeamLineColour = ImageOps.Hex(c))));
+                }
+                SeamCombo(Section("Line width"), "Seam line width", new[] { 1, 2, 3, 4, 6, 8 }, current.LineWidth, v => v + " px", v => SetSeam(o => o.EditorSeamLineWidth = v));
+            }
             Hint("Drag across the part to remove. The two sides are joined.");
+        }
+
+        private void SeamCombo(Panel host, string name, int[] values, int current, Func<int, string> label, Action<int> set)
+        {
+            var combo = new ComboBox { Width = 120 };
+            foreach (var v in values) combo.Items.Add(new ComboBoxItem { Content = label(v), Tag = v });
+            combo.SelectedItem = combo.Items.Cast<ComboBoxItem>().OrderBy(i => Math.Abs((int)i.Tag - current)).First();
+            AutomationName(combo, name);
+            combo.SelectionChanged += (s, e) => { if (combo.SelectedItem is ComboBoxItem i) set((int)i.Tag); };
+            host.Children.Add(combo);
+        }
+
+        /// <summary>Changes a cut out seam setting, saves it, and shows the matching controls.</summary>
+        internal void SetSeam(Action<AppSettings> change)
+        {
+            change(_settings);
+            _saveSettings?.Invoke();
+            Dispatcher.BeginInvoke(new Action(RefreshProperties));
         }
 
         private void CropSection()

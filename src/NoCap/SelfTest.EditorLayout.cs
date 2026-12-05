@@ -120,5 +120,72 @@ namespace NoCap
             catch (Exception ex) { Fail("own editor in the picker: " + ex); }
             finally { tool.Close(); editor.DiscardAndClose(); Pump(); }
         }
-    }
+    
+        /// <summary>A magnifier lands exactly where the drag showed it: the area dragged over stays put, the loupe sits beside it.</summary>
+        private static void EditorMagnifierStays(EditorWindow editor)
+        {
+            int before = editor.Items.Count;
+            var (shown, added) = editor.TestDragMagnifier(new Point(100, 120), new Point(180, 180));
+            var src = added.SourceRect;
+            Check(Math.Abs(src.X - 100) < 1 && Math.Abs(src.Y - 120) < 1 && Math.Abs(src.Right - 180) < 1 && Math.Abs(src.Bottom - 180) < 1,
+                "the magnified area is the area dragged over (" + src + ")");
+            Check(shown.A == added.A && shown.B == added.B && shown.Source == added.Source && Math.Abs(shown.Zoom - added.Zoom) < 1e-9,
+                "the magnifier doesn't move when the mouse is let go (shown " + shown.Box + ", added " + added.Box + ")");
+            Check(!added.Box.IntersectsWith(src), "the loupe sits beside the area, not on it");
+            var (_, click) = editor.TestDragMagnifier(new Point(300, 200), new Point(300, 200));
+            Check(Math.Abs(click.Source.X - 300) < 1 && Math.Abs(click.Source.Y - 200) < 1, "a click magnifies around the spot clicked");
+            while (editor.Items.Count > before) editor.Undo();
+            editor.SelectTool(Tool.Select);
+        }
+
+        /// <summary>Cut out joins the parts with no line by default; a line, its colour and width, and the edge depth and size are settings.</summary>
+        private static void EditorCutOutSeams(EditorWindow editor, AppSettings settings)
+        {
+            var keep = (settings.EditorSeamStyle, settings.EditorSeamDepth, settings.EditorSeamSize, settings.EditorSeamLine, settings.EditorSeamLineColour, settings.EditorSeamLineWidth);
+            try
+            {
+                var fresh = new AppSettings();
+                Check(fresh.EditorSeamStyle == "Straight" && !fresh.EditorSeamLine, "cut out joins the edges with no line by default");
+                // two flat colours: no line means every pixel is one of them
+                var topC = Hex("#1E88E5"); var bottomC = Hex("#FDD835");
+                int Argb(Color k) => (k.A << 24) | (k.R << 16) | (k.G << 8) | k.B;
+                int top = Argb(topC), bottom = Argb(bottomC), red = Argb(Colors.Red);
+                var img = Solid(120, 200, topC, new Int32Rect(0, 100, 120, 100), bottomC);
+                var plain = ReadPixels(ImageOps.CutOut(img, 80, 120, true, new SeamOptions()));
+                bool clean = true;
+                for (int y = 0; y < 160; y++) for (int x = 0; x < 120; x++) { var c = Px(plain, 120, x, y); if (c != top && c != bottom) clean = false; }
+                Check(clean && Px(plain, 120, 60, 79) == top && Px(plain, 120, 60, 80) == bottom, "with no line the two parts meet directly");
+                var lined = ReadPixels(ImageOps.CutOut(img, 80, 120, true, new SeamOptions { Line = true, LineColour = Colors.Red, LineWidth = 3 }));
+                Check(Px(lined, 120, 60, 79) == red && Px(lined, 120, 60, 80) == red && Px(lined, 120, 60, 81) == red && Px(lined, 120, 60, 77) == top,
+                    "a 3 px red line marks the join when turned on");
+                var shade = ReadPixels(ImageOps.CutOut(img, 80, 120, true, SeamOptions.Of(SeamStyle.Straight, line: true)));
+                Check(Near(Px(shade, 120, 60, 80), Color.FromRgb((byte)(bottomC.R * 0.55), (byte)(bottomC.G * 0.55), (byte)(bottomC.B * 0.55)), 2), "the shade line still darkens the join like before");
+
+                int Reach(SeamOptions o)
+                {
+                    var px = ReadPixels(ImageOps.CutOut(img, 80, 120, true, o));
+                    int lo = 160, hi = 0;
+                    for (int x = 0; x < 120; x++) for (int y = 0; y < 160; y++) if (Px(px, 120, x, y) == bottom) { lo = Math.Min(lo, y); hi = Math.Max(hi, y); break; }
+                    return hi - lo;
+                }
+                int shallow = Reach(new SeamOptions { Style = SeamStyle.Wave, Depth = 3, Size = 30 });
+                int deep = Reach(new SeamOptions { Style = SeamStyle.Wave, Depth = 15, Size = 30 });
+                Check(deep > shallow + 15 && shallow <= 7, "edge depth changes how far a wavy edge reaches (" + shallow + " vs " + deep + " px)");
+                int torn = Reach(new SeamOptions { Style = SeamStyle.Torn, Depth = 12, Size = 24 });
+                Check(torn >= 8, "a torn edge reaches about its depth (" + torn + " px)");
+
+                settings.EditorSeamStyle = "Wave"; settings.EditorSeamDepth = 12; settings.EditorSeamSize = 54; settings.EditorSeamLine = true; settings.EditorSeamLineColour = "#E53935"; settings.EditorSeamLineWidth = 2;
+                var s = editor.Seam;
+                Check(s.Style == SeamStyle.Wave && s.Depth == 12 && s.Size == 54 && s.Line && s.LineColour == Hex("#E53935") && s.LineWidth == 2, "the editor cuts with the seam chosen in its sidebar");
+                editor.SelectTool(Tool.CutOut); Pump();
+                editor.SetSeam(o => o.EditorSeamLine = false); Pump();
+                Check(!editor.Seam.Line, "turning the line off sticks");
+                editor.SelectTool(Tool.Select);
+            }
+            finally
+            {
+                (settings.EditorSeamStyle, settings.EditorSeamDepth, settings.EditorSeamSize, settings.EditorSeamLine, settings.EditorSeamLineColour, settings.EditorSeamLineWidth) = keep;
+            }
+        }
+}
 }

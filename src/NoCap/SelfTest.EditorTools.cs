@@ -40,6 +40,8 @@ namespace NoCap
                 EditorFit(editor);
                 EditorAutoCopy(editor, settings);
                 EditorResize(editor, settings);
+                EditorMagnifierStays(editor);
+                EditorCutOutSeams(editor, settings);
             }
             finally { editor.DiscardAndClose(); }
             EditorArgs(dir);

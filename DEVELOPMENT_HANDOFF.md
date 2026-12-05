@@ -13,7 +13,7 @@ Everything planned for phase 1 (the owner moved all of phase 2 in on Dec 5 2026)
 | --- | --- | --- | --- |
 | Core | root, `Capture/`, `Editor/`, `Updates/`, `Themes/`, `Ui/` | 1–99 | Tray app, single instance, hotkeys, region/last/window/full screen, editor basics, auto-save and copy, updater |
 | Capture modes | `Capture/` | 100–149 (100–111 used) | Fixed, delayed, multi-region, scrolling capture, window child elements, open file or clipboard, presets, capture info |
-| Editor tools | `Editor/` | 150–199 (150–164 used) | Pen, callouts, blur, spotlight, magnifier, stamps, cut out, border/shadow/torn edge, rotate/resize/auto-crop, colour picker, per-tool presets (`ToolPresets.cs`, `EditorWindow.Presets.cs`), effect outlines, quick styles for mixed selections, smart redact button, tabs, `.nocap` projects |
+| Editor tools | `Editor/` | 150–199 (150–170 used) | Pen, callouts, blur, spotlight, magnifier, stamps, cut out, border/shadow/torn edge, rotate/resize/auto-crop, colour picker, per-tool presets (`ToolPresets.cs`, `EditorWindow.Presets.cs`), effect outlines, quick styles for mixed selections, smart redact button, tabs, `.nocap` projects |
 | Outputs | `Output/` | 200–249 | TIFF, GIF, WebP (lossless), PDF; Send to print, Outlook (MAPI), Word, PowerPoint, OneNote, Open with, copy as file |
 | Library and text | `Library/`, `Text/` | 250–299 | Library window with search, tags and filters; grab text and smart redact via Windows OCR (Windows 10+, hidden on Windows 7) |
 | Recording | `Recording/` | 300–349 (300–312 used) | MP4 (Media Foundation, WASAPI mic and system audio) and GIF recording, review and trim window, save a frame |
@@ -54,6 +54,7 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 - Own windows in the picker: `ScreenCapture.IsCapturableOwnWindow` lets NoCap's own titled windows through (not tool, no-activate or click-through windows, and never the picker itself). Their parts come from the WPF visual tree on the UI thread (`Capture/OwnWindowParts.cs`), never UI Automation, which would deadlock on our own UI thread.
 - GIF output: `GifOutput` (fps, max width, colours, dither, loop) is stored in settings 310–312; the review window re-encodes with it so the preview matches the saved file. Recording runs at the chosen fps, so the review can only lower it (`RecordingExport.ResampleFrames`).
 - Copy after every change: `EditorWindow.QueueAutoCopy` waits 350 ms after the last change (and until a drag ends) before copying `RenderFinal`.
+- Cut out seams: `SeamOptions` in `Editor/ImageOps.cs` (shape, depth, size, optional line with colour and width), settings 165–170; no line is the default. The magnifier drag preview runs `PlaceMagnifier` on a copy (`DraftPreview`), so release changes nothing.
 - Resizable panes: `EditorWindow.Layout.cs` (sidebar 200–520 px, recent strip 44–240 px), saved in settings 163–164.
 
 ## Not yet verified

@@ -80,6 +80,23 @@ namespace NoCap.Editor
 
     internal enum SeamStyle { Straight, Torn, Wave }
 
+    /// <summary>How a cut out joins the two parts: the edge shape, how deep and wide its teeth or waves are, and an optional line along the join.</summary>
+    internal sealed class SeamOptions
+    {
+        public const int MinDepth = 2, MaxDepth = 40, MinSize = 8, MaxSize = 200;
+        /// <summary>The line colour that darkens the pixels under it (v0.1.0-0.1.1's join mark).</summary>
+        public static readonly Color ShadeLine = Color.FromArgb(0x73, 0, 0, 0);
+
+        public SeamStyle Style = SeamStyle.Straight;
+        public int Depth = 7;          // how far a torn or wavy edge reaches either side, px
+        public int Size = 36;          // wave length, or roughly four tears, px
+        public bool Line;              // draw a line along the join (off: the edges just meet)
+        public Color LineColour = ShadeLine;
+        public int LineWidth = 1;
+
+        public static SeamOptions Of(SeamStyle style, bool line = false) => new SeamOptions { Style = style, Line = line };
+    }
+
     [Flags]
     internal enum Sides { None = 0, Top = 1, Bottom = 2, Left = 4, Right = 8, All = 15 }
 
@@ -250,7 +267,11 @@ namespace NoCap.Editor
 
         /// <summary>Removes rows [start, end) (horizontal band) or columns (vertical band) and joins the two parts along a straight, torn or wavy seam.</summary>
         public static BitmapSource CutOut(BitmapSource image, int start, int end, bool horizontalBand, SeamStyle seam)
+            => CutOut(image, start, end, horizontalBand, SeamOptions.Of(seam, line: true));
+
+        public static BitmapSource CutOut(BitmapSource image, int start, int end, bool horizontalBand, SeamOptions seam)
         {
+            seam = seam ?? new SeamOptions();
             var src = Pixels.From(image);
             if (!horizontalBand) src = src.Transpose();
             int H = src.Height, W = src.Width;
@@ -258,8 +279,9 @@ namespace NoCap.Editor
             int band = end - start;
             if (band <= 0 || band >= H) return image;
             int outH = H - band;
-            int amp = seam == SeamStyle.Straight ? 0 : Math.Max(0, Math.Min(7, Math.Min(band / 2, Math.Min(start, H - end))));
-            var offsets = SeamProfile(W, amp, seam, 17);
+            int depth = Math.Max(SeamOptions.MinDepth, Math.Min(SeamOptions.MaxDepth, seam.Depth));
+            int amp = seam.Style == SeamStyle.Straight ? 0 : Math.Max(0, Math.Min(depth, Math.Min(band / 2, Math.Min(start, H - end))));
+            var offsets = SeamProfile(W, amp, seam.Style, 17, seam.Size);
             var d = new Pixels(W, outH);
             for (int y = 0; y < outH; y++)
                 for (int x = 0; x < W; x++)
@@ -267,32 +289,47 @@ namespace NoCap.Editor
                     int sy = y < start + offsets[x] ? y : y + band;
                     Buffer.BlockCopy(src.Data, src.Index(x, Clamp(sy, H)), d.Data, d.Index(x, y), 4);
                 }
-            // a soft dark line marks the join
-            for (int x = 0; x < W; x++)
-            {
-                int y = start + offsets[x];
-                if (y < 0 || y >= outH) continue;
-                int i = d.Index(x, y);
-                for (int c = 0; c < 3; c++) d.Data[i + c] = (byte)(d.Data[i + c] * 0.55);
-            }
+            if (seam.Line) DrawSeamLine(d, start, offsets, seam.LineColour, Math.Max(1, Math.Min(8, seam.LineWidth)));
             return (horizontalBand ? d : d.Transpose()).ToBitmap();
         }
 
-        /// <summary>Per-column offset in [-amp, amp]: zero, a sine wave or a seeded jagged tear.</summary>
-        private static int[] SeamProfile(int length, int amp, SeamStyle style, int seed)
+        /// <summary>A line of the given colour and width along the join, joined up where a torn or wavy edge steps.</summary>
+        private static void DrawSeamLine(Pixels d, int start, int[] offsets, Color colour, int width)
         {
+            double a = colour.A / 255.0;
+            int W = d.Width, H = d.Height, before = (width - 1) / 2;
+            for (int x = 0; x < W; x++)
+            {
+                int y = start + offsets[x];
+                int prev = x > 0 ? start + offsets[x - 1] : y;
+                int top = Math.Min(y, prev) - before, bottom = Math.Max(y, prev) - before + width - 1;
+                for (int yy = Math.Max(0, top); yy <= Math.Min(H - 1, bottom); yy++)
+                {
+                    int i = d.Index(x, yy);   // premultiplied BGRA
+                    d.Data[i] = (byte)Math.Round(d.Data[i] * (1 - a) + colour.B * a);
+                    d.Data[i + 1] = (byte)Math.Round(d.Data[i + 1] * (1 - a) + colour.G * a);
+                    d.Data[i + 2] = (byte)Math.Round(d.Data[i + 2] * (1 - a) + colour.R * a);
+                    d.Data[i + 3] = (byte)Math.Round(d.Data[i + 3] * (1 - a) + 255 * a);   // premultiplied: "over"
+                }
+            }
+        }
+
+        /// <summary>Per-column offset in [-amp, amp]: zero, a sine wave or a seeded jagged tear. size is the wave length (a tear is about a quarter of it).</summary>
+        private static int[] SeamProfile(int length, int amp, SeamStyle style, int seed, int size = 36)
+        {
+            size = Math.Max(SeamOptions.MinSize, Math.Min(SeamOptions.MaxSize, size));
             var o = new int[length];
             if (amp <= 0 || style == SeamStyle.Straight) return o;
             if (style == SeamStyle.Wave)
             {
-                for (int i = 0; i < length; i++) o[i] = (int)Math.Round(amp * Math.Sin(i * 2 * Math.PI / 36.0));
+                for (int i = 0; i < length; i++) o[i] = (int)Math.Round(amp * Math.Sin(i * 2 * Math.PI / size));
                 return o;
             }
             var rnd = new Random(seed);
             int x = 0; double v = 0;
             while (x < length)
             {
-                int step = 4 + rnd.Next(9);
+                int step = Math.Max(2, size / 9) + rnd.Next(Math.Max(1, size / 4));
                 double next = (rnd.NextDouble() * 2 - 1) * amp;
                 for (int i = 0; i < step && x + i < length; i++) o[x + i] = (int)Math.Round(v + (next - v) * i / step);
                 x += step; v = next;
