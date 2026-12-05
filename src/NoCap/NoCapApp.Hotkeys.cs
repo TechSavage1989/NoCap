@@ -71,6 +71,8 @@ namespace NoCap
         private void NoteReleaseOnlyKey(HotkeyGesture g)
         {
             if (HoldKeys == null || !HoldKeys.Hooked || Settings.HoldTipShown) return;
+            // they chose their own keys for scrolling capture (a macro key, F13...), so they know how to start one
+            if (HoldTipNotNeeded(Settings)) return;
             bool releaseOnly = !HoldKeys.IsDown((int)g.Key) && HoldKeys.LastPressMs >= 0 && HoldKeys.LastPressMs < 25 && HoldKeys.SinceReleaseMs < 500;
             if (!releaseOnly) { _releaseOnlyPresses = 0; return; }
             if (++_releaseOnlyPresses < 3) return;
@@ -80,6 +82,13 @@ namespace NoCap
             Log.Info("The region key arrives only when it's let go, so holding it can't be told from a tap");
             Tray?.Balloon("Holding " + g.DisplayText + " can't work on this keyboard",
                 "It only tells Windows about the key when you let go. " + (scroll != null ? "Press " + scroll + " for a scrolling capture instead." : "Set a scrolling capture shortcut in Settings > Hotkeys."), false);
+        }
+
+        internal static bool HoldTipNotNeeded(AppSettings s)
+        {
+            string own = s.GetHotkey(CaptureAction.Scrolling) ?? "";
+            AppSettings.DefaultHotkeys.TryGetValue(CaptureAction.Scrolling, out var def);
+            return own.Length > 0 && !string.Equals(own, def ?? "", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

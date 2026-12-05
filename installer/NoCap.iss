@@ -46,8 +46,8 @@ Root: HKCU; Subkey: "Software\Classes\.nocap"; ValueType: string; ValueName: "";
 Root: HKCU; Subkey: "Software\Classes\NoCap.Project"; ValueType: string; ValueName: ""; ValueData: "NoCap project"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\NoCap.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\NoCap.exe,0"
 Root: HKCU; Subkey: "Software\Classes\NoCap.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\NoCap.exe"" ""%1"""
-; "Edit with NoCap" on pictures' right-click menu (this user only)
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\image\shell\NoCap.Edit"; ValueType: string; ValueName: ""; ValueData: "Edit with NoCap"; Flags: uninsdeletekey
+; "Open in NoCap Editor" on pictures' right-click menu (this user only)
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\image\shell\NoCap.Edit"; ValueType: string; ValueName: ""; ValueData: "Open in NoCap Editor"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\image\shell\NoCap.Edit"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\NoCapEditor.ico"",0"
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\image\shell\NoCap.Edit\command"; ValueType: string; ValueName: ""; ValueData: """{app}\NoCap.exe"" --editor ""%1"""
 

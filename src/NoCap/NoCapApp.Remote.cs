@@ -15,7 +15,8 @@ namespace NoCap
             RemoteKeys = new RemoteKeyHook(
                 () => Settings.RemoteShortcutsFirst,
                 () => Settings.RemoteApps ?? new List<string>(RemoteKeyHook.DefaultApps),
-                ShortcutBindings);
+                ShortcutBindings,
+                () => true); // ahead of every window, not only remote ones: apps and Windows that grab PrtScn too
             RemoteKeys.Start();
         }
 
@@ -23,6 +24,7 @@ namespace NoCap
         internal IReadOnlyList<KeyValuePair<HotkeyGesture, Action>> ShortcutBindings()
         {
             var list = new List<KeyValuePair<HotkeyGesture, Action>>();
+            if (HotkeysSuspended) return list; // Settings is recording new keys
             foreach (CaptureAction a in Enum.GetValues(typeof(CaptureAction)))
             {
                 if (!HotkeyGesture.TryParse(Settings.GetHotkey(a), out var g) || g.IsEmpty) continue;

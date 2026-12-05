@@ -4,13 +4,15 @@ using Microsoft.Win32;
 namespace NoCap.Editor
 {
     /// <summary>
-    /// The "Edit with NoCap" entry on pictures' right-click menu in File Explorer, for this user only (HKCU). The
+    /// The "Open in NoCap Editor" entry (called "Edit with NoCap" up to 0.1.9) on pictures' right-click menu in File Explorer, for this user only (HKCU). The
     /// installer adds it itself; a portable copy can add or remove it from Settings. It points at this NoCap.exe.
     /// </summary>
     internal static class ExplorerVerb
     {
         public const string KeyPath = @"Software\Classes\SystemFileAssociations\image\shell\NoCap.Edit";
-        public const string Label = "Edit with NoCap";
+        public const string Label = "Open in NoCap Editor";
+        /// <summary>What earlier versions called the entry.</summary>
+        public const string OldLabel = "Edit with NoCap";
 
         public static string Command(string exe) => "\"" + exe + "\" --editor \"%1\"";
 
@@ -59,7 +61,7 @@ namespace NoCap.Editor
             return "\"" + (ico ?? exe) + "\",0";
         }
 
-        /// <summary>An entry made by an earlier NoCap (with the capture icon) gets the editor icon; true when it changed.</summary>
+        /// <summary>An entry made by an earlier NoCap gets the editor icon and today's name; true when it changed.</summary>
         public static bool RefreshIcon(string exe, string keyPath = KeyPath)
         {
             try
@@ -69,9 +71,10 @@ namespace NoCap.Editor
                 {
                     if (k == null) return false;
                     string want = IconValue(exe);
-                    if (string.Equals(k.GetValue("Icon") as string, want, StringComparison.OrdinalIgnoreCase)) return false;
-                    k.SetValue("Icon", want);
-                    return true;
+                    bool changed = false;
+                    if (!string.Equals(k.GetValue("Icon") as string, want, StringComparison.OrdinalIgnoreCase)) { k.SetValue("Icon", want); changed = true; }
+                    if (!string.Equals(k.GetValue("") as string, Label, StringComparison.Ordinal)) { k.SetValue("", Label); changed = true; } // "Edit with NoCap" from 0.1.9 and earlier
+                    return changed;
                 }
             }
             catch (Exception ex) { Log.Warn("Couldn't update the Edit with NoCap icon: " + ex.Message); return false; }

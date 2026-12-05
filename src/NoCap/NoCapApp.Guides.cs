@@ -34,8 +34,7 @@ namespace NoCap
                 if (collector != null && collector.IsLoaded) { if (collector.WindowState == System.Windows.WindowState.Minimized) collector.WindowState = System.Windows.WindowState.Normal; collector.Activate(); }
                 else GuideHost.ShowHome();
             };
-            int at = Tray.EditorItem != null ? menu.Items.IndexOf(Tray.EditorItem) + 1 : menu.Items.Count;
-            menu.Items.Insert(Math.Max(0, at), item);
+            Tray.AddFileItem(item); // library and files group
             menu.Opening += (s, e) =>
             {
                 var c = GuideSession.Collector;

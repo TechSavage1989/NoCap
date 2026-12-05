@@ -376,7 +376,7 @@ namespace NoCap
                 content.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
                 var r = new RadioButton { GroupName = "appicon" + GetHashCode(), Content = content, IsChecked = AppIcons.Normalize(S.AppIcon) == style, Margin = new Thickness(0, 4, 22, 4), VerticalContentAlignment = VerticalAlignment.Center };
                 AutomationProperties.SetName(r, "App icon: " + name);
-                r.Checked += (s, e) => { S.AppIcon = style; AppIcons.SetStyle(style); _app.SaveSettingsSoon(); };
+                r.Checked += (s, e) => { bool switched = AppIcons.Normalize(S.AppIcon) != AppIcons.Normalize(style); S.AppIcon = style; AppIcons.SetStyle(style); _app.SaveSettingsSoon(); if (switched) ShortcutIcons.UpdateSoon(style, onlyIfNew: false); };
                 icons.Children.Add(r);
             }
 
@@ -559,10 +559,11 @@ namespace NoCap
                 _app.RemoteKeys?.Refresh();
             };
             var listRow = Row("Remote-access apps", "Program names, one per line (mstsc is Remote Desktop, ScreenConnect.WindowsClient is ScreenConnect).", new StackPanel { Children = { list, reset } });
-            var on = Check("Shortcuts work inside remote sessions", "On by default: when Remote Desktop, ScreenConnect or another app below is in front, NoCap takes its shortcuts instead of the remote computer. Other keys still go through.",
+            var on = Check("NoCap's shortcuts come first, in every app", "On by default: NoCap takes its own shortcuts before Remote Desktop, ScreenConnect, other remote sessions, apps that catch PrtScn and Windows' Snipping Tool. Other keys still go through.",
                 S.RemoteShortcutsFirst, v => { S.RemoteShortcutsFirst = v; _app.SaveSettingsSoon(); listRow.IsEnabled = v; _app.RemoteKeys?.Refresh(); });
             listRow.IsEnabled = S.RemoteShortcutsFirst;
-            return Card("Remote sessions", on, listRow);
+            listRow.Visibility = Visibility.Collapsed; // every window counts now, so the list no longer decides anything
+            return Card("Shortcuts over other apps", on, listRow);
         }
 
         private Border BuildSnippingWarning()
@@ -627,6 +628,7 @@ namespace NoCap
         {
             if (!_recording) _app.SuspendHotkeys(); // so pressing the current keys doesn't take a capture
             _recording = true;
+            _savedWhileRecording = false;
             box.Text = "Press keys...";
             box.SetResourceReference(Control.BorderBrushProperty, "Nc.AccentText");
         }
@@ -635,6 +637,9 @@ namespace NoCap
         {
             if (!_recording) return;
             _recording = false;
+            _savedWhileRecording = false;
+            // a "keys already used" note was about keys that were turned down; the box shows the shortcut that stands
+            foreach (var t in _hotkeyStatus.Values) if (t.Text.Contains(" is already used for ") || t.Text.Contains(" is in use by another app")) t.Visibility = Visibility.Collapsed;
             var reg = _app.TryRegisterHotkeys();
             ShowHotkeyProblems(reg);
             foreach (var kv in _hotkeyBoxes)
@@ -657,6 +662,9 @@ namespace NoCap
                 return;
             }
             if (fromKeyUp && key != Key.Snapshot) return;
+            // a key that sends another key while held (a keyboard macro: hold PrtScn, get F13) lets go of PrtScn after the
+            // shortcut was already set; that late PrtScn release isn't a new choice
+            if (fromKeyUp && _savedWhileRecording) return;
             var vk = (WinForms.Keys)KeyInterop.VirtualKeyFromKey(key);
             bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0, shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0, alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
             bool win = Keyboard.IsKeyDown(Key.LWin) || Keyboard.IsKeyDown(Key.RWin);
@@ -698,6 +706,7 @@ namespace NoCap
                     return;
                 }
             }
+            if (_recording) _savedWhileRecording = true;
             S.SetHotkey(action, g.IsEmpty ? "" : g.ToString());
             _app.SaveSettingsSoon();
             if (_hotkeyBoxes.TryGetValue(action, out var box)) box.Text = g.DisplayText;
@@ -705,6 +714,33 @@ namespace NoCap
             UpdateSnippingWarning();
             if (!_recording) ShowHotkeyProblems(_app.TryRegisterHotkeys());
         }
+
+        private bool _savedWhileRecording;
+
+        /// <summary>Self-test: a keyboard macro key that sends one key while PrtScn is held, then lets go of PrtScn.</summary>
+        internal void TestMacroKey(CaptureAction action, Key sent)
+        {
+            var box = _hotkeyBoxes[action];
+            StartRecording(box);
+            var src = PresentationSource.FromVisual(box);
+            box.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, src, 0, sent) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            box.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, src, 0, Key.Snapshot) { RoutedEvent = Keyboard.PreviewKeyUpEvent });
+        }
+
+        /// <summary>Self-test: tries keys that another shortcut has, then leaves the box.</summary>
+        internal string TestConflictThenLeave(CaptureAction action, string taken)
+        {
+            var box = _hotkeyBoxes[action];
+            StartRecording(box);
+            ApplyHotkey(action, taken);
+            string whileThere = HotkeyNote(action);
+            StopRecording(box);
+            return whileThere;
+        }
+
+        /// <summary>The note under a shortcut row, or null when none shows (self-test).</summary>
+        internal string HotkeyNote(CaptureAction action) =>
+            _hotkeyStatus.TryGetValue(action, out var t) && t.Visibility == Visibility.Visible ? t.Text : null;
 
         private void ShowStatus(CaptureAction action, string text, bool warning)
         {

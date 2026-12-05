@@ -81,6 +81,7 @@ namespace NoCap
             bool firstRun = !File.Exists(AppPaths.SettingsFile);
             Settings = AppSettings.Load();
             NoCap.Ui.AppIcons.SetStyle(Settings.AppIcon);   // before the tray and any window take their icon
+            if (!Environment.GetCommandLineArgs().Contains("--self-test")) NoCap.Ui.ShortcutIcons.UpdateSoon(Settings.AppIcon, onlyIfNew: true); // desktop and Start menu shortcuts show it too
             LoadThemeResources(this);
             ThemeManager.Apply(Settings.Theme);
             ThemeManager.WatchSystemTheme();
@@ -156,9 +157,10 @@ namespace NoCap
             return failures;
         }
 
-        public System.Collections.Generic.Dictionary<CaptureAction, string> TryRegisterHotkeys() { var r = _hotkeys.RegisterAll(Settings); UpdateHoldKey(); return r; }
+        public System.Collections.Generic.Dictionary<CaptureAction, string> TryRegisterHotkeys() { HotkeysSuspended = false; var r = _hotkeys.RegisterAll(Settings); UpdateHoldKey(); return r; }
+        internal volatile bool HotkeysSuspended;
         public bool IsHotkeyAvailable(HotkeyGesture g) => _hotkeys.IsAvailable(g);
-        public void SuspendHotkeys() => _hotkeys.UnregisterAll();
+        public void SuspendHotkeys() { HotkeysSuspended = true; _hotkeys.UnregisterAll(); }
 
         public void Capture(CaptureAction action, int delaySeconds = 0)
         {
