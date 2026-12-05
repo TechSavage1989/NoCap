@@ -8,7 +8,7 @@ NoCap is a free Windows screenshot and screen-recording tool in the spirit of Sn
 ## Working with the owner
 - The owner never merges or releases by hand. Claude pushes, opens the PR, merges when checks are green, and publishes signed releases.
 - Messages that need the owner start with **⚠️ ACTION NEEDED:**; a published release starts with **🚀 PUBLISHED:**. Every message ends with a short status line.
-- v0.1.0 was published Dec 5 2026 with all of phase 1, v0.1.1 the same day. Every later code change bumps the version; docs-only changes don't.
+- v0.1.0 was published Dec 5 2026 with all of phase 1, v0.1.1 and v0.1.2 the same day. Every later code change bumps the version; docs-only changes don't.
 
 ## Rules
 - Never re-run checks that already passed on unchanged code. Record what was verified, at which commit, in DEVELOPMENT_HANDOFF.md.
@@ -32,3 +32,5 @@ NoCap is a free Windows screenshot and screen-recording tool in the spirit of Sn
 - Region picker: never turn WinForms double buffering back on or invalidate the whole form per mouse move; that was the v0.1.0 lag. Add new overlay parts to `OverlayRects` so only their strips repaint.
 - Editor-only guides (selection, effect outlines) go on `_overlay`, never in `Annotation.Render`, so they never reach `RenderFinal` (saved and copied images).
 - Preset previews are cached by look (`ToolPreset.LookKey`); a change to how a tool renders needs no cache work, but a new look field must be added to `LookKey`.
+- Never read NoCap's own windows through UI Automation from the UI thread (it deadlocks); use `Capture/OwnWindowParts.cs`, which walks the WPF visual tree.
+- Anything that changes the editor's picture must go through `MarkDirty`, which also drives copy after every change.

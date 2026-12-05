@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 
 namespace NoCap.Recording
 {
@@ -12,6 +13,7 @@ namespace NoCap.Recording
         public static readonly int[] GifWidthChoices = { 480, 640, 800, 1024, 1280, 0 };
         public static readonly int[] GifSecondsChoices = { 10, 20, 30, 60, 120 };
         public static readonly string[] Qualities = { "Low", "Medium", "High" };
+        public static readonly int[] GifColourChoices = { 32, 64, 128, 256 };
 
         /// <summary>Stored GIF frames stop the recording beyond this (deflated bytes on disk).</summary>
         public const long GifStoreLimitBytes = 1L << 30;
@@ -20,6 +22,19 @@ namespace NoCap.Recording
         public static int GifFps(AppSettings s) => Clamp(s.GifFps, 2, 30, 10);
         public static int GifMaxWidth(AppSettings s) => s.GifMaxWidth <= 0 ? 0 : Math.Max(120, Math.Min(3840, s.GifMaxWidth));
         public static int GifMaxSeconds(AppSettings s) => Clamp(s.GifMaxSeconds, 5, 600, 30);
+        public static int GifColours(AppSettings s) => Array.IndexOf(GifColourChoices, s.GifColors) >= 0 ? s.GifColors : 256;
+
+        /// <summary>The GIF output the settings ask for (frame rate, size, colours, dithering and looping).</summary>
+        public static GifOutput GifOutputOf(AppSettings s) => new GifOutput
+        {
+            Fps = GifFps(s), MaxWidth = GifMaxWidth(s), Colours = GifColours(s), Dither = s.GifDither, Loop = s.GifLoop,
+        };
+
+        public static void Store(AppSettings s, GifOutput o)
+        {
+            s.GifFps = o.Fps; s.GifMaxWidth = o.MaxWidth; s.GifColors = o.Colours; s.GifDither = o.Dither; s.GifLoop = o.Loop;
+        }
+
         public static string Quality(AppSettings s) => Array.IndexOf(Qualities, s.RecordQuality) >= 0 ? s.RecordQuality : "Medium";
 
         private static int Clamp(int v, int min, int max, int fallback) => v <= 0 ? fallback : Math.Max(min, Math.Min(max, v));
@@ -62,5 +77,42 @@ namespace NoCap.Recording
             for (int i = 2; File.Exists(path); i++) path = Path.Combine(folder, stem + " (" + i + ")." + ext);
             return path;
         }
+    }
+
+    /// <summary>How a GIF is written: frame rate, largest width, palette size, dithering and looping.</summary>
+    internal sealed class GifOutput
+    {
+        public int Fps = 10;          // frames per second (a GIF recording can't go above the rate it was recorded at)
+        public int MaxWidth = 800;    // 0: the recorded size
+        public int Colours = 256;     // palette entries per frame
+        public bool Dither = true;
+        public bool Loop = true;      // false: play once
+
+        public GifOutput Copy() => (GifOutput)MemberwiseClone();
+        public string Key => Fps + "/" + MaxWidth + "/" + Colours + "/" + Dither + "/" + Loop;
+        /// <summary>Same look, ignoring looping (the presets don't set it).</summary>
+        public bool SameQuality(GifOutput o) => o != null && o.Fps == Fps && o.MaxWidth == MaxWidth && o.Colours == Colours && o.Dither == Dither;
+
+        public GifEncoderOptions EncoderOptions() => new GifEncoderOptions { Dither = Dither, MaxColours = Colours, LoopCount = Loop ? 0 : -1 };
+    }
+
+    /// <summary>A named GIF quality: the review window shows these as tiles with a preview of what each does.</summary>
+    internal sealed class GifPreset
+    {
+        public string Name, Summary;
+        public GifOutput Output;
+
+        public static readonly GifPreset[] All =
+        {
+            new GifPreset { Name = "Small", Summary = "For chat and email", Output = new GifOutput { Fps = 8, MaxWidth = 480, Colours = 64, Dither = false } },
+            new GifPreset { Name = "Balanced", Summary = "Good for most things", Output = new GifOutput { Fps = 10, MaxWidth = 800, Colours = 256, Dither = true } },
+            new GifPreset { Name = "Smooth", Summary = "Smoother motion", Output = new GifOutput { Fps = 20, MaxWidth = 800, Colours = 256, Dither = true } },
+            new GifPreset { Name = "Best", Summary = "Full size and rate", Output = new GifOutput { Fps = 30, MaxWidth = 0, Colours = 256, Dither = true } },
+        };
+
+        /// <summary>The preset whose quality matches, or null (Custom).</summary>
+        public static GifPreset Matching(GifOutput o) => All.FirstOrDefault(p => p.Output.SameQuality(o));
+
+        public string Describe() => Output.Fps + " fps · " + (Output.MaxWidth > 0 ? "up to " + Output.MaxWidth + " px" : "full size") + " · " + Output.Colours + " colours";
     }
 }

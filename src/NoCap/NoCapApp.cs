@@ -87,6 +87,7 @@ namespace NoCap
             _pipeline = new CapturePipeline(this);
             Tray = new TrayIcon(this);
             _hotkeys = new HotkeyManager();
+            NoCap.Capture.OwnWindowParts.Install();
             _hotkeys.Pressed += OnHotkey;
             RetryHotkeysAfterStartup(RegisterHotkeys(showProblems: true));
             StartupRegistration.Sync(Settings.StartWithWindows);

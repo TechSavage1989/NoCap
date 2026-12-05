@@ -47,7 +47,7 @@ namespace NoCap
             NoCapApp.LoadThemeResources(app);
             ThemeManager.Apply(ThemeManager.Dark);
 
-            var settings = new AppSettings { CaptureFolder = Path.Combine(_dir, "captures"), Theme = ThemeManager.Dark };
+            var settings = new AppSettings { CaptureFolder = Path.Combine(_dir, "captures"), Theme = ThemeManager.Dark, EditorAutoCopy = false }; // the copy-after-change test turns it on
             var sample = new FakeHandler(ReleaseResponder("v0.2.0", SampleNotes, ok: true));
             var updates = new UpdateService(settings, sample);
             app.InitForSelfTest(settings, updates);

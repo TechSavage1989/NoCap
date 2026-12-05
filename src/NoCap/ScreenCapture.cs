@@ -18,6 +18,7 @@ namespace NoCap
         public string Label;   // capture modes: UI Automation element description, e.g. "Button: OK"
         public bool IsScreen;  // a whole monitor (the outermost level of the picker's chain)
         public bool IsDesktop; // the desktop window: the picker offers the monitor instead
+        public bool IsOwn;     // one of NoCap's own windows (its parts come from WPF, not UI Automation)
     }
 
     /// <summary>GDI screen capture. Works from Windows 7 onwards on every monitor.</summary>
@@ -108,6 +109,25 @@ namespace NoCap
             finally { bmp.UnlockBits(data); }
         }
 
+        /// <summary>
+        /// The parts of one of NoCap's own windows (toolbar, panels, buttons, the picture), filled in by the app so the
+        /// picker can offer them like another app's controls. Asking UI Automation about our own windows from inside
+        /// the process could wait on the very thread that runs the picker.
+        /// </summary>
+        public static Func<IntPtr, Rectangle, string, List<SnapTarget>> OwnWindowParts;
+
+        /// <summary>
+        /// NoCap's own windows that can be captured: the editor, settings, library and review windows. Toasts, the
+        /// recording bar and other tool windows stay out, like the picker itself.
+        /// </summary>
+        internal static bool IsCapturableOwnWindow(IntPtr h, string title)
+        {
+            int ex = Native.GetWindowLong(h, Native.GWL_EXSTYLE);
+            if ((ex & Native.WS_EX_TOOLWINDOW) != 0 || (ex & Native.WS_EX_NOACTIVATE) != 0) return false;
+            if ((ex & NoCap.Capture.CaptureNative.WS_EX_TRANSPARENT) != 0 && (ex & NoCap.Capture.CaptureNative.WS_EX_LAYERED) != 0) return false;
+            return !string.IsNullOrWhiteSpace(title) && RegionSelector.OpenHandle != h;
+        }
+
         /// <summary>Visible windows and their larger child controls, top of the z-order first.</summary>
         public static List<SnapTarget> SnapTargets(IntPtr ignoreOwnWindowsOf = default)
         {
@@ -118,11 +138,20 @@ namespace NoCap
             {
                 if (!Native.IsWindowVisible(h) || Native.IsIconic(h) || Native.IsCloaked(h)) return true;
                 Native.GetWindowThreadProcessId(h, out uint pid);
-                if (pid == ownPid) return true;
                 int ex = Native.GetWindowLong(h, Native.GWL_EXSTYLE);
                 var r = Rectangle.Intersect(Native.VisibleBounds(h), screen);
                 if (r.Width < 8 || r.Height < 8) return true;
                 string title = Native.WindowText(h);
+                if (pid == ownPid)
+                {
+                    if (!IsCapturableOwnWindow(h, title)) return true;
+                    List<SnapTarget> parts = null;
+                    try { parts = OwnWindowParts?.Invoke(h, r, title); }
+                    catch (Exception ex2) { Log.Warn("Own window parts: " + ex2.Message); }
+                    if (parts != null) result.AddRange(parts.OrderBy(c => (long)c.Bounds.Width * c.Bounds.Height));
+                    result.Add(new SnapTarget { Handle = h, Bounds = r, Title = title, IsTopLevel = true, IsOwn = true });
+                    return true;
+                }
                 string cls = Native.ClassName(h);
                 if (cls == "Progman" || cls == "WorkerW") { result.Add(new SnapTarget { Handle = h, Bounds = r, Title = "Desktop", IsTopLevel = true, IsDesktop = true }); return true; }
                 if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && string.IsNullOrEmpty(title) && cls != "Shell_TrayWnd") return true;

@@ -252,8 +252,8 @@ namespace NoCap.Editor
                     return;
                 case Tool.CutOut:
                     if (tiny) { Redraw(); return; }
-                    if (_cutHorizontal) CutOut((int)Math.Round(Math.Min(d.A.Y, d.B.Y)), (int)Math.Round(Math.Max(d.A.Y, d.B.Y)), true, _seam);
-                    else CutOut((int)Math.Round(Math.Min(d.A.X, d.B.X)), (int)Math.Round(Math.Max(d.A.X, d.B.X)), false, _seam);
+                    if (_cutHorizontal) CutOut((int)Math.Round(Math.Min(d.A.Y, d.B.Y)), (int)Math.Round(Math.Max(d.A.Y, d.B.Y)), true, Seam);
+                    else CutOut((int)Math.Round(Math.Min(d.A.X, d.B.X)), (int)Math.Round(Math.Max(d.A.X, d.B.X)), false, Seam);
                     return;
                 case Tool.Stamp:
                     if (tiny)
@@ -306,7 +306,20 @@ namespace NoCap.Editor
             d.Tail = new Point(Math.Max(0, Math.Min(ImageRect.Right, tail.X)), Math.Max(0, Math.Min(ImageRect.Bottom, tail.Y)));
         }
 
-        /// <summary>The drag marks the area to enlarge; the loupe goes beside it (right, left, below or above, whichever fits).</summary>
+        /// <summary>Test hook: a magnifier drag from a to b, as the mouse does it. Returns what the drag showed just before release and the item that was added.</summary>
+        internal (Annotation Shown, Annotation Added) TestDragMagnifier(Point a, Point b)
+        {
+            SelectTool(Tool.Magnify);
+            var d = NewItem(Tool.Magnify, a);
+            d.B = b;
+            var shown = DraftPreview(d).Clone();
+            PlaceMagnifier(d, (d.B - d.A).Length < 3);
+            AddAnnotation(d);
+            return (shown, d);
+        }
+
+        /// <summary>The drag marks the area to enlarge, which stays where it was dragged; the loupe goes beside it (right, left, below or above, whichever fits).
+        /// The drag preview uses this too, so the result on release is exactly what was shown.</summary>
         internal void PlaceMagnifier(Annotation d, bool tiny)
         {
             var img = ImageRect;

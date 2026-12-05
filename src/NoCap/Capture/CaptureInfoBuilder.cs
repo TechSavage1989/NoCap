@@ -49,7 +49,7 @@ namespace NoCap.Capture
         public static CaptureInfo ForImport(string mode, string title, DateTime time) =>
             new CaptureInfo { Time = time, Mode = mode, WindowTitle = title ?? "", Monitor = "" };
 
-        /// <summary>The top-level window of another process that is visible at a screen point, ignoring NoCap's own windows.</summary>
+        /// <summary>The top-level window visible at a screen point (NoCap's own editor and settings count; its toasts and bars don't).</summary>
         public static IntPtr TopWindowAt(Point p)
         {
             uint own = (uint)Process.GetCurrentProcess().Id;
@@ -58,8 +58,8 @@ namespace NoCap.Capture
             {
                 if (!Native.IsWindowVisible(h) || Native.IsIconic(h) || Native.IsCloaked(h)) return true;
                 Native.GetWindowThreadProcessId(h, out uint pid);
-                if (pid == own) return true;
                 if (!Native.VisibleBounds(h).Contains(p)) return true;
+                if (pid == own && !ScreenCapture.IsCapturableOwnWindow(h, Native.WindowText(h))) return true;
                 int ex = Native.GetWindowLong(h, Native.GWL_EXSTYLE);
                 if ((ex & CaptureNative.WS_EX_TRANSPARENT) != 0 && (ex & CaptureNative.WS_EX_LAYERED) != 0) return true; // click-through overlays
                 found = h;

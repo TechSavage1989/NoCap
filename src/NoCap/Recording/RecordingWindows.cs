@@ -11,6 +11,7 @@ namespace NoCap.Recording
     {
         public const string Pause = "M5.5,3 V13 M10.5,3 V13";
         public const string Play = "M4.5,2.5 L13,8 L4.5,13.5 Z";
+        public const string Loop = "M3,9 V6.5 A2.5,2.5 0 0 1 5.5,4 H12 M10,2 L12,4 L10,6 M13,7 V9.5 A2.5,2.5 0 0 1 10.5,12 H4 M6,10 L4,12 L6,14";
         public const string Stop = "M3.5,3.5 H12.5 V12.5 H3.5 Z";
         public const string Cancel = "M4,4 L12,12 M12,4 L4,12";
         public const string Mic = "M8,1.5 A2.5,2.5 0 0 0 5.5,4 V7.5 A2.5,2.5 0 0 0 10.5,7.5 V4 A2.5,2.5 0 0 0 8,1.5 Z M3,7.5 A5,5 0 0 0 13,7.5 M8,12.5 V14.5 M5.5,14.5 H10.5";

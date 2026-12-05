@@ -154,7 +154,7 @@ namespace NoCap.Recording
                 if (gif)
                 {
                     GifFrameStore.CleanupStale();
-                    _store = new GifFrameStore(output.Width, output.Height);
+                    _store = new GifFrameStore(output.Width, output.Height) { Fps = fps };
                     sink = () => new GifSink(_store);
                 }
                 else
@@ -287,7 +287,7 @@ namespace NoCap.Recording
                 if (_store != null)
                 {
                     // NoCap is closing: make the GIF now, untrimmed, so the recording isn't lost
-                    RecordingExport.StoreToGif(_store, RecordingSettings.NextPath(_app.Settings, "gif", _startedAt), new TrimPlan(_store.EndTime), RecordingSettingsDither(), null, System.Threading.CancellationToken.None);
+                    RecordingExport.StoreToGif(_store, RecordingSettings.NextPath(_app.Settings, "gif", _startedAt), new TrimPlan(_store.EndTime), WholeStore(RecordingSettings.GifOutputOf(_app.Settings)), null, System.Threading.CancellationToken.None);
                     _store.Delete();
                     _store = null;
                 }
@@ -295,6 +295,7 @@ namespace NoCap.Recording
             catch (Exception ex) { Log.Error("Recording stop at exit failed", ex); }
         }
 
-        private bool RecordingSettingsDither() => _app.Settings.GifDither;
+        /// <summary>The settings' colours, dithering and looping at the size and rate the frames were recorded.</summary>
+        private static GifOutput WholeStore(GifOutput o) { o.Fps = 0; o.MaxWidth = 0; return o; }
     }
 }
