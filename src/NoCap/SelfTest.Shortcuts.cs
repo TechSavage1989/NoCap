@@ -111,20 +111,30 @@ namespace NoCap
         private static void TrayOrder()
         {
             var app = System.Windows.Application.Current as NoCapApp;
-            if (app?.Tray == null) { Skip("tray order: no tray"); return; }
-            var order = app.Tray.MenuOrder();
+            if (app == null) { Skip("tray order: no app"); return; }
+            var tray = app.Tray;
+            bool own = tray == null;
+            if (own) tray = new TrayIcon(app);
+            try { TrayOrderOf(tray, !own); }
+            finally { if (own) tray.Dispose(); }
+        }
+
+        private static void TrayOrderOf(TrayIcon tray, bool withGuides)
+        {
+            if (!withGuides) tray.AddFileItem(new ToolStripMenuItem("Guides")); // as the guide builder adds it
+            var order = tray.MenuOrder();
             Line("  tray: " + string.Join(" | ", order));
             int I(string text) => order.FindIndex(t => t == text || (t?.StartsWith(text) ?? false));
             int region = I("Capture region"), rec = I("Record video"), lib = I("Library"), folder = I("Open captures folder"), set = I("Settings"), upd = I("Check for updates"), ed = I("Open editor"), exit = I("Exit NoCap");
             Check(region >= 0 && rec > region && lib > rec && folder > rec && set > Math.Max(lib, folder) && upd > set, "the tray goes captures, recording, library and files, settings");
             Check(exit == order.Count - 1 && ed == exit - 1, "Open editor sits directly above Exit NoCap");
-            Check(app.Tray.EditorItem.Font.Bold && app.Tray.EditorItem.Image != null, "and keeps its icon and bold text");
+            Check(tray.EditorItem.Font.Bold && tray.EditorItem.Image != null, "and keeps its icon and bold text");
             int guides = order.FindIndex(t => t != null && (t == "Guides" || t.StartsWith("Guide:")));
             Check(guides > rec && guides < set, "Guides is with the library and files");
             Check(order.First() != "-" && !order.Zip(order.Skip(1), (a, b) => a == "-" && b == "-").Any(x => x), "no empty groups");
             var before = string.Join("|", order);
-            app.Tray.Arrange();
-            Check(string.Join("|", app.Tray.MenuOrder()) == before, "putting it in order again changes nothing");
+            tray.Arrange();
+            Check(string.Join("|", tray.MenuOrder()) == before, "putting it in order again changes nothing");
         }
 
         private static void ShortcutIconFiles()

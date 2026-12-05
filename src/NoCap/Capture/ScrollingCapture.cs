@@ -248,6 +248,8 @@ namespace NoCap.Capture
         /// drawing); if it still doesn't fit, the step is undone and halved; at the smallest step, or after four back-offs
         /// in a row, the capture stops there rather than guess.
         /// </summary>
+        private const int SettleMs = 1500;
+
         private static async Task<StitchResult> AutoPassAsync(Pass p, int maxLength, Outcome outcome)
         {
             var stitcher = NewStitcher(p.Area, p.Horizontal, Options(p.Area, p.Horizontal, maxLength));
@@ -255,7 +257,7 @@ namespace NoCap.Capture
             p.PatternUnproven = p.Pattern != null;
             Park(p.Area, p.StartCursor);
             int backoffs = 0;
-            bool backedOff = false, looked = false;
+            bool backedOff = false, looked = false, settled = false;
             int lastNotches = 0; bool lastByPattern = false;
             for (int frame = 0; ; frame++)
             {
@@ -277,6 +279,14 @@ namespace NoCap.Capture
                 {
                     // nothing moved, but maybe not because the page ended: the wheel may be over a sidebar or a box
                     // that keeps the wheel for itself, or the element's own scrolling stopped. Scroll again from elsewhere.
+                }
+                else if (stitcher.Frames > 0 && lastNotches > 0 && !settled && stitcher.IsUnmoved(px))
+                {
+                    // nowhere moved: the app may just be busy and still have the wheel turns queued. Wait once before calling it the end.
+                    settled = true;
+                    Note("nothing moved anywhere; waiting once in case the page is busy");
+                    if (await WaitOrInterrupt(c, SettleMs)) { outcome.StopReason = c.Reason; break; }
+                    continue;
                 }
                 else
                 {
@@ -307,7 +317,7 @@ namespace NoCap.Capture
                         if (await WaitOrInterrupt(c, p.Delay)) { outcome.StopReason = c.Reason; break; }
                         continue;
                     }
-                    backoffs = 0; looked = false;
+                    backoffs = 0; looked = false; settled = false;
                     p.Tried.Clear();
                 }
                 c.Show(stitcher, p.Horizontal, p.Label, step != null && step.Shift > 0 ? "Enter stops · Esc cancels" : null);
