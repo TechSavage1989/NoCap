@@ -3,17 +3,19 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
 using System.Windows.Threading;
 
 namespace NoCap.Capture
 {
     /// <summary>
-    /// Keeps NoCap's shortcuts working while a remote-access window (Remote Desktop, ScreenConnect, AnyDesk...) has focus.
-    /// Those clients hook the keyboard and send PrtScn to the remote machine, so a registered hotkey never fires.
-    /// While such a window is in front, NoCap puts its own low-level keyboard hook ahead of the client's (the newest hook
-    /// is asked first, so it's put back each time the window comes to the front), takes its own shortcuts and lets every
-    /// other key through. It runs on the UI thread's message loop: no extra thread, and no hook at all with other apps in front.
+    /// Keeps NoCap's shortcuts working whatever window has focus: Remote Desktop, ScreenConnect and other remote-access
+    /// clients (which hook the keyboard and send PrtScn to the remote machine), apps that hook PrtScn for themselves, and
+    /// Windows' own "Print screen opens screen capture" setting. NoCap puts its own low-level keyboard hook ahead of the
+    /// others (the newest hook is asked first, so it's put back each time a window comes to the front and every couple of
+    /// seconds), takes its own shortcuts and lets every other key through. The hook runs on a thread of its own, so a busy
+    /// UI never makes Windows drop it; if Windows drops it anyway, the registered hotkeys still work as before.
     /// </summary>
     internal sealed class RemoteKeyHook : IDisposable
     {
@@ -21,87 +23,138 @@ namespace NoCap.Capture
         public static readonly string[] DefaultApps =
         {
             "mstsc", "msrdc", "Windows365", "RDCMan", "mRemoteNG", "RemoteDesktopManager", "RemoteDesktopManager64", "royalts",
-            "ScreenConnect.WindowsClient", "ConnectWiseControl.Client", "AnyDesk", "TeamViewer", "rustdesk", "parsecd",
+            "ScreenConnect.WindowsClient", "ConnectWiseControl.Client", "ConnectWiseControl.WindowsClient", "ScreenConnect.ClientService",
+            "AnyDesk", "TeamViewer", "rustdesk", "parsecd",
             "strwinclt", "SRDesktop", "vmconnect", "vmware", "vmplayer", "VirtualBoxVM", "wfica32", "CDViewer", "vncviewer", "tvnviewer",
         };
 
+        private const int RehookMs = 2000;
         private readonly Dispatcher _ui;
         private readonly Func<bool> _enabled;
+        private readonly Func<bool> _everywhere;
         private readonly Func<IEnumerable<string>> _apps;
         private readonly Func<IReadOnlyList<KeyValuePair<HotkeyGesture, Action>>> _bindings;
         private readonly WinEventDelegate _winEvent;
         private readonly LowLevelKeyboardProc _keyProc;
         private readonly HashSet<Keys> _held = new HashSet<Keys>();
-        private readonly DispatcherTimer _rehook;
+        private readonly object _gate = new object();
+        private Thread _thread;
+        private volatile uint _threadId;
         private IntPtr _eventHook, _keyHook;
+        private volatile string _activeApp;
 
         /// <summary>Process name of the remote window that's in front, or null.</summary>
-        public string ActiveRemoteApp { get; private set; }
+        public string ActiveRemoteApp => _activeApp;
+        /// <summary>Process name of the window in front when it last changed.</summary>
+        public string ForegroundApp { get; private set; }
         public bool Hooked => _keyHook != IntPtr.Zero;
-        /// <summary>Shortcuts taken from a remote window since start (for the log and the self-test).</summary>
+        /// <summary>Shortcuts taken from another window since start (for the log and the self-test).</summary>
         public int Taken { get; private set; }
+        /// <summary>Self-test only: also take keys that were sent by a program, not typed.</summary>
+        internal bool TakeInjected { get; set; }
 
-        public RemoteKeyHook(Func<bool> enabled, Func<IEnumerable<string>> apps, Func<IReadOnlyList<KeyValuePair<HotkeyGesture, Action>>> bindings)
+        public RemoteKeyHook(Func<bool> enabled, Func<IEnumerable<string>> apps, Func<IReadOnlyList<KeyValuePair<HotkeyGesture, Action>>> bindings, Func<bool> everywhere = null)
         {
             _ui = Dispatcher.CurrentDispatcher;
             _enabled = enabled; _apps = apps; _bindings = bindings;
+            _everywhere = everywhere ?? (() => false);
             _winEvent = OnWinEvent;
             _keyProc = OnKey;
-            // the client puts its own hook back when it's activated; ours goes in just after so it's asked first
-            _rehook = new DispatcherTimer(DispatcherPriority.Input, _ui) { Interval = TimeSpan.FromMilliseconds(250) };
-            _rehook.Tick += (s, e) => { _rehook.Stop(); if (ActiveRemoteApp != null) Hook(); };
         }
 
         public void Start()
         {
-            if (_eventHook != IntPtr.Zero) return;
+            if (_thread != null) return;
+            using (var ready = new ManualResetEventSlim())
+            {
+                _thread = new Thread(() => Loop(ready)) { IsBackground = true, Name = "NoCap shortcut keys", Priority = ThreadPriority.Highest };
+                _thread.Start();
+                ready.Wait(3000);
+            }
+        }
+
+        private void Loop(ManualResetEventSlim ready)
+        {
+            _threadId = GetCurrentThreadId();
+            PeekMessage(out MSG msg, IntPtr.Zero, 0, 0, PM_NOREMOVE); // makes this thread's message queue
             _eventHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _winEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
-            Refresh(GetForegroundWindow());
+            SetTimer(IntPtr.Zero, IntPtr.Zero, RehookMs, IntPtr.Zero);
+            try { Refresh(GetForegroundWindow()); } catch (Exception ex) { Log.Warn("Shortcut keys: " + ex.Message); }
+            try { ready.Set(); } catch (ObjectDisposedException) { }
+            while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
+            {
+                try
+                {
+                    if (msg.message == WM_TIMER && msg.hwnd == IntPtr.Zero) { if (_keyHook != IntPtr.Zero) Hook(); continue; } // stay first in line
+                    if (msg.message == WM_REFRESH) { Refresh(GetForegroundWindow()); continue; }
+                }
+                catch (Exception ex) { Log.Warn("Shortcut keys: " + ex.Message); }
+                TranslateMessage(ref msg);
+                DispatchMessage(ref msg);
+            }
+            Unhook();
+            if (_eventHook != IntPtr.Zero) { UnhookWinEvent(_eventHook); _eventHook = IntPtr.Zero; }
         }
 
         /// <summary>Checks the window in front again (after the settings change).</summary>
-        public void Refresh() => Refresh(GetForegroundWindow());
+        public void Refresh()
+        {
+            if (_threadId != 0) PostThreadMessage(_threadId, WM_REFRESH, IntPtr.Zero, IntPtr.Zero);
+        }
 
         /// <summary>True while one of NoCap's shortcut keys, taken from a remote window, is held (hold to capture).</summary>
-        public bool IsHeld(Keys key) => _held.Contains(key);
+        public bool IsHeld(Keys key) { lock (_gate) return _held.Contains(key); }
 
         public static bool IsRemoteApp(string process, IEnumerable<string> apps) =>
             !string.IsNullOrEmpty(process) && apps != null && apps.Any(a => string.Equals(a?.Trim(), process, StringComparison.OrdinalIgnoreCase));
 
-        private void OnWinEvent(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time) => Refresh(hwnd);
+        private void OnWinEvent(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time)
+        {
+            try { Refresh(hwnd); } catch (Exception ex) { Log.Warn("Shortcut keys: " + ex.Message); }
+        }
+
+        /// <summary>Whether NoCap's hook should be first in line with this process's window in front.</summary>
+        internal bool ShouldHook(string process) => _enabled() && (_everywhere() || IsRemoteApp(process, _apps()));
 
         internal void Refresh(IntPtr hwnd)
         {
-            string process = _enabled() ? ProcessOf(hwnd) : null;
-            ActiveRemoteApp = IsRemoteApp(process, _apps()) ? process : null;
-            if (ActiveRemoteApp == null) { _rehook.Stop(); Unhook(); return; }
-            Hook();
-            _rehook.Stop(); _rehook.Start();
+            string process = ProcessOf(hwnd);
+            ForegroundApp = process;
+            _activeApp = IsRemoteApp(process, _apps()) ? process : null;
+            if (ShouldHook(process)) Hook(); else Unhook();
         }
 
         private void Hook()
         {
-            Unhook();
-            _keyHook = SetWindowsHookEx(WH_KEYBOARD_LL, _keyProc, GetModuleHandle(null), 0);
-            if (_keyHook == IntPtr.Zero) Log.Warn("Keyboard hook for remote windows not set: error " + Marshal.GetLastWin32Error());
+            // the new hook goes in before the old one comes out, so no key slips past in between
+            var fresh = SetWindowsHookEx(WH_KEYBOARD_LL, _keyProc, GetModuleHandle(null), 0);
+            if (fresh == IntPtr.Zero) { Log.Warn("Keyboard hook for shortcuts not set: error " + Marshal.GetLastWin32Error()); return; }
+            var old = _keyHook;
+            _keyHook = fresh;
+            if (old != IntPtr.Zero) UnhookWindowsHookEx(old);
         }
 
         private void Unhook()
         {
             if (_keyHook != IntPtr.Zero) { UnhookWindowsHookEx(_keyHook); _keyHook = IntPtr.Zero; }
-            _held.Clear();
+            lock (_gate) _held.Clear();
         }
 
         private IntPtr OnKey(int code, IntPtr wParam, IntPtr lParam)
         {
-            if (code >= 0)
+            try
             {
-                var k = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
-                bool injected = (k.flags & LLKHF_INJECTED) != 0;
-                int msg = wParam.ToInt32();
-                if (!injected && Decide((Keys)k.vkCode, msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN, ModifiersDown())) return new IntPtr(1);
+                if (code >= 0)
+                {
+                    var k = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
+                    bool injected = (k.flags & LLKHF_INJECTED) != 0;
+                    int msg = wParam.ToInt32();
+                    bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+                    if ((!injected || TakeInjected) && Decide((Keys)k.vkCode, down, ModifiersDown())) return new IntPtr(1);
+                }
             }
-            return CallNextHookEx(_keyHook, code, wParam, lParam);
+            catch (Exception ex) { Log.Warn("Shortcut keys: " + ex.Message); }
+            return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
         }
 
         /// <summary>
@@ -110,16 +163,19 @@ namespace NoCap.Capture
         /// </summary>
         internal bool Decide(Keys key, bool down, (bool Ctrl, bool Shift, bool Alt, bool Win) mods)
         {
-            if (!down) return _held.Remove(key);
-            if (_held.Contains(key)) return true; // auto-repeat of a key we took
+            lock (_gate)
+            {
+                if (!down) return _held.Remove(key);
+                if (_held.Contains(key)) return true; // auto-repeat of a key we took
+            }
             foreach (var b in _bindings() ?? new List<KeyValuePair<HotkeyGesture, Action>>())
             {
                 var g = b.Key;
                 if (g.IsEmpty || g.Key != key || g.Ctrl != mods.Ctrl || g.Shift != mods.Shift || g.Alt != mods.Alt || g.Win != mods.Win) continue;
-                _held.Add(key);
+                lock (_gate) _held.Add(key);
                 Taken++;
                 var fire = b.Value;
-                Log.Info("Shortcut " + g + " taken from " + (ActiveRemoteApp ?? "a remote window"));
+                Log.Info("Shortcut " + g + " taken ahead of " + (ForegroundApp ?? "the window in front"));
                 _ui.BeginInvoke(fire);
                 return true;
             }
@@ -142,13 +198,27 @@ namespace NoCap.Capture
 
         public void Dispose()
         {
-            _rehook.Stop();
-            Unhook();
-            if (_eventHook != IntPtr.Zero) { UnhookWinEvent(_eventHook); _eventHook = IntPtr.Zero; }
+            var t = _thread;
+            if (t == null) return;
+            if (_threadId != 0) PostThreadMessage(_threadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+            t.Join(2000);
+            _thread = null; _threadId = 0;
         }
 
         // ---- native ----
         private const int WH_KEYBOARD_LL = 13, WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104;
+        private const uint WM_TIMER = 0x0113, WM_QUIT = 0x0012, WM_REFRESH = 0x8000 + 41, PM_NOREMOVE = 0;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public int x, y; }
+
+        [DllImport("user32.dll")] private static extern int GetMessage(out MSG msg, IntPtr hwnd, uint min, uint max);
+        [DllImport("user32.dll")] private static extern bool PeekMessage(out MSG msg, IntPtr hwnd, uint min, uint max, uint remove);
+        [DllImport("user32.dll")] private static extern bool TranslateMessage(ref MSG msg);
+        [DllImport("user32.dll")] private static extern IntPtr DispatchMessage(ref MSG msg);
+        [DllImport("user32.dll")] private static extern bool PostThreadMessage(uint thread, uint msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")] private static extern UIntPtr SetTimer(IntPtr hwnd, IntPtr id, uint ms, IntPtr fn);
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
         private const uint LLKHF_INJECTED = 0x10, EVENT_SYSTEM_FOREGROUND = 0x0003, WINEVENT_OUTOFCONTEXT = 0;
         private const int VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_LWIN = 0x5B, VK_RWIN = 0x5C;
 

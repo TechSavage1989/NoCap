@@ -89,6 +89,7 @@ namespace NoCap.Capture
             CaptureNative.FlushComposition();
             await Task.Delay(200); // the picker must be gone from the screen before the first frame
             var outcome = await ScrollingCapture.RunAsync(area, window, s, manual);
+            if (outcome.Cancelled) return null;   // Esc or the preview's Cancel
             Sound(s);
             var info = CaptureInfoBuilder.ForWindow(window, area, (manual ? CaptureAction.ScrollingManual : CaptureAction.Scrolling).ToString(), title);
             return new CaptureResult

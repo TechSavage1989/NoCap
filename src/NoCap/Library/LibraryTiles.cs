@@ -102,6 +102,7 @@ namespace NoCap.Library
             MouseEnter += (s, e) => { _hover = true; UpdateLook(); };
             MouseLeave += (s, e) => { _hover = false; UpdateLook(); _pressAt = null; };
             MouseLeftButtonDown += OnDown;
+            MouseRightButtonUp += (s, e) => { if (Item == null) return; _owner.FocusGrid(); _owner.ShowTileMenu(this); e.Handled = true; };
             MouseMove += OnMove;
             MouseLeftButtonUp += (s, e) =>
             {

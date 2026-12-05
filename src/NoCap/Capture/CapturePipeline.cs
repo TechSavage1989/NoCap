@@ -31,6 +31,9 @@ namespace NoCap
         /// <summary>Called after a capture is auto-saved (file path, what it came from). The library indexes it.</summary>
         public static Action<string, CaptureInfo> Captured { get; set; }
 
+        /// <summary>Guides area: a guide that collects steps takes the capture (it keeps its own copy). True = nothing else happens to it.</summary>
+        public static Func<CaptureResult, bool> TakeCapture { get; set; }
+
         public async void Run(CaptureAction action, int delaySeconds = 0, CapturePreset preset = null)
         {
             if (_busy)
@@ -118,6 +121,8 @@ namespace NoCap
         private void Deliver(CaptureResult r)
         {
             var s = Effective;
+            try { if (TakeCapture?.Invoke(r) == true) return; }
+            catch (Exception ex) { Log.Warn("Guide capture hook failed: " + ex.Message); }
             if (s.AutoSave)
             {
                 try

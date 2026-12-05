@@ -13,6 +13,7 @@ namespace NoCap.Capture
         public Rectangle Bounds;     // physical screen pixels
         public string Name = "";
         public string Kind = "";     // localized control type: "button", "pane", "document" ...
+        public int TypeId;           // UI Automation control type id (0: unknown), to tell items from panes in any language
         internal AutomationElement Element;
 
         public string Label
@@ -113,6 +114,7 @@ namespace NoCap.Capture
                     hit.Bounds = Rectangle.FromLTRB((int)Math.Floor(r.Left), (int)Math.Floor(r.Top), (int)Math.Ceiling(r.Right), (int)Math.Ceiling(r.Bottom));
                 hit.Name = el.Cached.Name ?? "";
                 hit.Kind = el.Cached.ControlType?.LocalizedControlType ?? "";
+                hit.TypeId = el.Cached.ControlType?.Id ?? 0;
             }
             catch { }
             return hit;
@@ -150,6 +152,7 @@ namespace NoCap.Capture
             public Rectangle Bounds;
             public string Name = "", Kind = "";
             public bool Leafish, Decoration;
+            public int TypeId;
             public AutomationElement Element;      // worker thread only
             public bool ChildrenCached;            // worker thread only
             public List<Node> Children;            // null until loaded
@@ -337,6 +340,7 @@ namespace NoCap.Capture
                 n.Name = el.Cached.Name ?? "";
                 var t = el.Cached.ControlType;
                 n.Kind = t?.LocalizedControlType ?? "";
+                n.TypeId = t?.Id ?? 0;
                 n.Leafish = t != null && LeafishTypes.Contains(t);
                 n.Decoration = t == ControlType.Text || t == ControlType.Image;
             }
@@ -344,7 +348,7 @@ namespace NoCap.Capture
             return n;
         }
 
-        private static ElementHit Hit(Node n) => new ElementHit { Bounds = n.Bounds, Name = n.Name, Kind = n.Kind };
+        private static ElementHit Hit(Node n) => new ElementHit { Bounds = n.Bounds, Name = n.Name, Kind = n.Kind, TypeId = n.TypeId };
 
         /// <summary>For the self-test: a tree built from plain nodes.</summary>
         internal void Seed(IntPtr window, Node root) { lock (_gate) _roots[window] = root; }

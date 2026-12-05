@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -27,14 +29,14 @@ namespace NoCap
             var delayed = new ToolStripMenuItem("Capture region after a delay");
             foreach (var secs in new[] { 3, 5, 10 })
                 delayed.DropDownItems.Add(Item(secs + " seconds", () => app.Capture(CaptureAction.Region, secs)));
+            var openFolder = Item("Open captures folder", app.OpenCaptureFolder);
+            var settings = Item("Settings", () => app.ShowSettings());
+            var updates = Item("Check for updates", () => app.ShowSettings("updates", checkNow: true));
+            var exit = Item("Exit NoCap", app.Quit);
             menu.Items.AddRange(new ToolStripItem[]
             {
                 _region, _last, _full, _window, delayed, new ToolStripSeparator(),
-                Item("Open captures folder", app.OpenCaptureFolder),
-                Item("Settings", () => app.ShowSettings()),
-                Item("Check for updates", () => app.ShowSettings("updates", checkNow: true)),
-                new ToolStripSeparator(),
-                Item("Exit NoCap", app.Quit),
+                openFolder, settings, updates, new ToolStripSeparator(), exit,
             });
             // ---- capture modes area: fixed, multi-area, scrolling, open image, presets ----
             NoCap.Capture.CaptureModesTray.Install(menu, app, menu.Items.IndexOf(delayed) + 1);
@@ -77,6 +79,12 @@ namespace NoCap
             };
             // ---- end library ----
 
+            _recordingItems.UnionWith(new ToolStripItem[] { recVideo, recGif, recStop });
+            _fileItems.UnionWith(new ToolStripItem[] { library, openFolder });
+            _settingsItems.UnionWith(new ToolStripItem[] { settings, updates });
+            _bottomItems.AddRange(new ToolStripItem[] { editor, exit });
+            Arrange();
+
             _icon = new NotifyIcon
             {
                 Icon = LoadIcon(),
@@ -88,6 +96,48 @@ namespace NoCap
             NoCap.Ui.AppIcons.Changed += OnIconChanged;
             _icon.BalloonTipClicked += (s, e) => app.OpenCaptureFolder();
         }
+
+        private readonly HashSet<ToolStripItem> _recordingItems = new HashSet<ToolStripItem>();
+        private readonly HashSet<ToolStripItem> _fileItems = new HashSet<ToolStripItem>();
+        private readonly HashSet<ToolStripItem> _settingsItems = new HashSet<ToolStripItem>();
+        private readonly List<ToolStripItem> _bottomItems = new List<ToolStripItem>();
+
+        /// <summary>Adds an item to the library and files group (after the library) and puts the menu back in order.</summary>
+        internal void AddFileItem(ToolStripItem item)
+        {
+            if (!TrayMenu.Items.Contains(item)) TrayMenu.Items.Add(item);
+            _fileItems.Add(item);
+            Arrange();
+        }
+
+        /// <summary>
+        /// Puts the tray menu in its fixed order, whatever order the areas added their items in: captures, then recording,
+        /// then library and files, then settings, then Open editor directly above Exit NoCap.
+        /// </summary>
+        internal void Arrange()
+        {
+            var items = TrayMenu.Items.Cast<ToolStripItem>().Where(i => !(i is ToolStripSeparator)).ToList();
+            var captures = items.Where(i => !_recordingItems.Contains(i) && !_fileItems.Contains(i) && !_settingsItems.Contains(i) && !_bottomItems.Contains(i)).ToList();
+            var groups = new List<List<ToolStripItem>>
+            {
+                captures,
+                items.Where(_recordingItems.Contains).ToList(),
+                items.Where(_fileItems.Contains).ToList(),
+                items.Where(_settingsItems.Contains).ToList(),
+                _bottomItems.Where(items.Contains).ToList(),
+            };
+            TrayMenu.SuspendLayout();
+            TrayMenu.Items.Clear();
+            foreach (var g in groups.Where(g => g.Count > 0))
+            {
+                if (TrayMenu.Items.Count > 0) TrayMenu.Items.Add(new ToolStripSeparator());
+                foreach (var i in g) TrayMenu.Items.Add(i);
+            }
+            TrayMenu.ResumeLayout();
+        }
+
+        /// <summary>The menu's item texts in order, with "-" for a separator (self-test).</summary>
+        internal List<string> MenuOrder() => TrayMenu.Items.Cast<ToolStripItem>().Select(i => i is ToolStripSeparator ? "-" : i.Text).ToList();
 
         private static ToolStripMenuItem Item(string text, Action action)
         {

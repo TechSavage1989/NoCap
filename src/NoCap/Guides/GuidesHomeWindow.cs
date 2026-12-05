@@ -1,0 +1,229 @@
+using System;
+using System.Globalization;
+using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using NoCap.Editor;
+using NoCap.Themes;
+using NoCap.Ui;
+
+namespace NoCap.Guides
+{
+    /// <summary>What guide windows need from the app (set by NoCapApp.InitGuides, or by the self-test).</summary>
+    internal static class GuideHost
+    {
+        public static AppSettings Settings { get; set; }
+        public static Action SaveSettings { get; set; } = () => { };
+        public static Action Capture { get; set; }
+        public static Func<bool> IsCapturing { get; set; } = () => false;
+        public static GuideStore Store { get; set; } = GuideStore.Default;
+
+        /// <summary>Opens a guide (or brings its window forward). collect: new captures become its steps.</summary>
+        public static GuideWindow Open(Guide g, bool collect)
+        {
+            var open = GuideSession.Windows.FirstOrDefault(w => w.Guide.Id == g.Id && w.IsLoaded);
+            if (open == null)
+            {
+                open = new GuideWindow(g, Store, Settings, SaveSettings, Capture, IsCapturing);
+                open.Show();
+            }
+            if (open.WindowState == WindowState.Minimized) open.WindowState = WindowState.Normal;
+            open.Activate();
+            if (collect) GuideSession.SetCollector(open, true);
+            return open;
+        }
+
+        /// <summary>Starts a new, empty guide that collects captures straight away.</summary>
+        public static GuideWindow NewGuide()
+        {
+            try { return Open(Store.Create(), collect: true); }
+            catch (Exception ex) { Log.Error("New guide failed", ex); NcDialog.Error(null, "Couldn't start a guide", "NoCap couldn't create the guide's folder.", ex); return null; }
+        }
+
+        /// <summary>Starts a guide from a template (its steps, text and any pictures), collecting captures.</summary>
+        public static GuideWindow FromTemplate(Guide template)
+        {
+            try
+            {
+                var g = Store.Copy(template, asTemplate: false, keepImages: true, title: template.Title.EndsWith(" template", StringComparison.OrdinalIgnoreCase) ? template.Title.Substring(0, template.Title.Length - 9) : template.Title);
+                return Open(g, collect: true);
+            }
+            catch (Exception ex) { Log.Error("Guide from template failed", ex); NcDialog.Error(null, "Couldn't start from the template", "The details below are also in the log.", ex); return null; }
+        }
+
+        public static void ShowHome() => GuidesHomeWindow.ShowFor();
+
+        /// <summary>Editor Send to: adds the finished picture as the next step of the open guide, or starts a guide with it.</summary>
+        public static void AddFromEditor(EditorContext ctx)
+        {
+            if (ctx?.Image == null) return;
+            var w = GuideSession.Target ?? NewGuide();
+            if (w == null) return;
+            w.AddCapture(ctx.Image, null, ctx.Info != null ? (!string.IsNullOrWhiteSpace(ctx.Info.Source) ? ctx.Info.Source : ctx.Info.WindowTitle) : ctx.Title);
+            if (w.WindowState == WindowState.Minimized) w.WindowState = WindowState.Normal;
+            w.Activate();
+        }
+    }
+
+    /// <summary>Every guide and template: start a new guide, open one, start from a template, delete.</summary>
+    internal sealed class GuidesHomeWindow : Window
+    {
+        public static GuidesHomeWindow Instance { get; private set; }
+
+        private readonly StackPanel _guides = new StackPanel();
+        private readonly StackPanel _templates = new StackPanel();
+
+        public static GuidesHomeWindow ShowFor()
+        {
+            if (Instance != null && Instance.IsLoaded)
+            {
+                if (Instance.WindowState == WindowState.Minimized) Instance.WindowState = WindowState.Normal;
+                Instance.Refresh();
+                Instance.Activate();
+                return Instance;
+            }
+            try
+            {
+                var w = new GuidesHomeWindow();
+                w.Show();
+                w.Activate();
+                return w;
+            }
+            catch (Exception ex) { Log.Error("Guides window failed", ex); NcDialog.Error(null, "Couldn't open guides", "The details below are also in the log.", ex); return null; }
+        }
+
+        public GuidesHomeWindow()
+        {
+            Instance = this;
+            Title = "NoCap guides";
+            Style = (Style)Application.Current.Resources["NcWindow"];
+            Icon = AppIcons.WindowIcon;
+            Width = 880; Height = 640; MinWidth = 640; MinHeight = 420;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+            var root = new DockPanel { Margin = new Thickness(20) };
+            var head = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
+            var newGuide = new Button { Content = "New guide", Style = (Style)Application.Current.Resources["Nc.Primary"], VerticalAlignment = VerticalAlignment.Top };
+            newGuide.ToolTip = "Start an empty guide. Every capture you take while it's open becomes the next step.";
+            newGuide.Click += (s, e) => GuideHost.NewGuide();
+            DockPanel.SetDock(newGuide, Dock.Right);
+            head.Children.Add(newGuide);
+            var intro = new StackPanel();
+            intro.Children.Add(new TextBlock { Text = "Guides", Style = (Style)Application.Current.Resources["Nc.Heading"], FontSize = 20 });
+            intro.Children.Add(new TextBlock { Text = "Step-by-step runbooks and tutorials. Start a guide, then capture as usual: each capture becomes the next numbered step. Export to Word, an interactive checklist page or Markdown, in an engineering or a client-facing version.", Style = (Style)Application.Current.Resources["Nc.Muted"], Margin = new Thickness(0, 4, 16, 0) });
+            head.Children.Add(intro);
+            DockPanel.SetDock(head, Dock.Top);
+            root.Children.Add(head);
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+            grid.Children.Add(Card("Your guides", _guides));
+            var t = Card("Templates", _templates);
+            Grid.SetColumn(t, 2);
+            grid.Children.Add(t);
+            root.Children.Add(grid);
+            Content = root;
+
+            Refresh();
+            Action changed = () => { if (IsLoaded) Refresh(); };
+            GuideSession.Changed += changed;
+            Activated += (s, e) => Refresh();
+            Loaded += (s, e) => ThemeManager.ApplyTitleBar(this);
+            Closed += (s, e) => { GuideSession.Changed -= changed; if (Instance == this) Instance = null; };
+        }
+
+        public int GuideCount => _guides.Children.OfType<Border>().Count();
+        public int TemplateCount => _templates.Children.OfType<Border>().Count();
+
+        private static Border Card(string title, StackPanel list)
+        {
+            var card = new Border { Style = (Style)Application.Current.Resources["Nc.Card"] };
+            var dock = new DockPanel();
+            var h = new TextBlock { Text = title, Style = (Style)Application.Current.Resources["Nc.Heading"], Margin = new Thickness(0, 0, 0, 10) };
+            DockPanel.SetDock(h, Dock.Top);
+            dock.Children.Add(h);
+            dock.Children.Add(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            card.Child = dock;
+            return card;
+        }
+
+        public void Refresh()
+        {
+            var store = GuideHost.Store;
+            _guides.Children.Clear();
+            _templates.Children.Clear();
+            var guides = store.List(templates: false);
+            var templates = store.List(templates: true);
+            foreach (var g in guides)
+            {
+                var guide = g;
+                bool collecting = GuideSession.Collector?.Guide.Id == g.Id;
+                _guides.Children.Add(Row(g, (collecting ? "Adding captures · " : "") + StepCount(g) + " · edited " + When(g.Modified),
+                    ("Open", "Open " + g.DisplayTitle, () => GuideHost.Open(guide, collect: false), true),
+                    ("Delete", "Delete " + g.DisplayTitle, () => Delete(guide), false)));
+            }
+            foreach (var t in templates)
+            {
+                var template = t;
+                _templates.Children.Add(Row(t, StepCount(t),
+                    ("Use", "Start a guide from " + t.DisplayTitle, () => GuideHost.FromTemplate(template), true),
+                    ("Delete", "Delete the template " + t.DisplayTitle, () => Delete(template), false)));
+            }
+            if (guides.Count == 0) _guides.Children.Add(Muted("No guides yet. Press New guide, then capture each step as you work."));
+            if (templates.Count == 0) _templates.Children.Add(Muted("No templates yet. In a guide, More > Save as template keeps its steps for next time, with client details swapped for placeholders."));
+        }
+
+        private static TextBlock Muted(string text) => new TextBlock { Text = text, Style = (Style)Application.Current.Resources["Nc.Muted"] };
+
+        private static string StepCount(Guide g) => g.Steps.Count == 1 ? "1 step" : g.Steps.Count + " steps";
+
+        private static string When(string iso) =>
+            DateTime.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t)
+                ? t.ToLocalTime().ToString("d MMM yyyy HH:mm", CultureInfo.CurrentCulture) : "";
+
+        private Border Row(Guide g, string sub, params (string Label, string Name, Action Run, bool Primary)[] actions)
+        {
+            var dock = new DockPanel();
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            foreach (var a in actions)
+            {
+                var b = new Button { Content = a.Label, MinWidth = 0, Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(12, 0, 12, 0) };
+                if (a.Primary) b.Style = (Style)Application.Current.Resources["Nc.Primary"];
+                b.MinWidth = 0;
+                AutomationProperties.SetName(b, a.Name);
+                var run = a.Run;
+                b.Click += (s, e) => run();
+                buttons.Children.Add(b);
+            }
+            DockPanel.SetDock(buttons, Dock.Right);
+            dock.Children.Add(buttons);
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(new TextBlock { Text = g.DisplayTitle, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+            var st = new TextBlock { Text = sub, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
+            st.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
+            text.Children.Add(st);
+            dock.Children.Add(text);
+            var row = new Border { Child = dock, Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 0, 6), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1) };
+            row.SetResourceReference(Border.BackgroundProperty, "Nc.Raised");
+            row.SetResourceReference(Border.BorderBrushProperty, "Nc.Line");
+            return row;
+        }
+
+        private void Delete(Guide g)
+        {
+            string what = g.IsTemplate ? "template" : "guide";
+            if (NcDialog.Ask(this, "Delete this " + what + "?", "\"" + g.DisplayTitle + "\" and its pictures are deleted. Files you exported stay where they are.", null, "Delete", "Cancel", true, DialogKind.Confirm) != true) return;
+            try
+            {
+                var open = GuideSession.Windows.FirstOrDefault(w => w.Guide.Id == g.Id);
+                if (open != null) { open.Close(); if (open.IsVisible) return; }
+                GuideHost.Store.Delete(g);
+            }
+            catch (Exception ex) { NcDialog.Error(this, "Couldn't delete it", GuideHost.Store.FolderFor(g), ex); }
+            Refresh();
+        }
+    }
+}

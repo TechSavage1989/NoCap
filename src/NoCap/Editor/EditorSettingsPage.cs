@@ -25,7 +25,7 @@ namespace NoCap.Editor
                 Check("Show recent captures under the image", "Thumbnails of the newest files in your captures folder. Click one to open it in a tab.", s.EditorShowRecent, v => { s.EditorShowRecent = v; save?.Invoke(); }),
                 Check("Outline blur, pixelate, spotlight and highlight areas", "A dashed line in the editor only, so you can see where they are. It's never saved or copied with the picture.", s.EditorEffectOutlines, v => { s.EditorEffectOutlines = v; save?.Invoke(); }),
                 Check("Copy the picture after every change", "The finished image goes to the clipboard a moment after each edit, so pasting always gives the latest version without pressing Copy.", s.EditorAutoCopy, v => { s.EditorAutoCopy = v; save?.Invoke(); }),
-                Check("Show \"Edit with NoCap\" when you right-click a picture in File Explorer", "For your account only. It opens this copy of NoCap, so turn it off and on again if you move NoCap.exe.",
+                Check("Show \"Open in NoCap Editor\" when you right-click a picture in File Explorer", "For your account only. It opens this copy of NoCap, so turn it off and on again if you move NoCap.exe.",
                     ExplorerVerb.IsAdded(), v => { if (v) ExplorerVerb.Add(AppPaths.ExecutablePath); else ExplorerVerb.Remove(); })));
 
             var customize = new Button { Content = Icons.WithText(Icons.Gear, "Customize toolbar"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 8, 0) };

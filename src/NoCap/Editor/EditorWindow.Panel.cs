@@ -770,11 +770,7 @@ namespace NoCap.Editor
         private void ShowSendTo(UIElement anchor)
         {
             var m = new PopupMenu(anchor);
-            var actions = EditorExtensions.SendTo.Where(a =>
-            {
-                try { return a.Run != null && (a.IsAvailable == null || a.IsAvailable()); }
-                catch (Exception ex) { Log.Warn("Send to '" + a.Label + "' check failed: " + ex.Message); return false; }
-            }).ToList();
+            var actions = NoCap.Library.CaptureFiles.SendToActions(); // the same list the recent strip and library menus show
             if (actions.Count == 0) m.Note("Nothing to send to yet.");
             foreach (var group in actions.GroupBy(a => a.Group ?? ""))
             {

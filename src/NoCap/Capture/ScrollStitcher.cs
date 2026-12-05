@@ -24,9 +24,11 @@ namespace NoCap.Capture
     {
         public int Shift;        // new rows this frame added
         public bool IsEnd;       // the frame is identical to the previous one: nothing moved
-        public bool NoOverlap;   // no overlap found; the whole frame body was appended
+        public bool NoOverlap;   // no confident overlap found; the whole frame body was appended (or, when Rejected, nothing)
+        public bool Ambiguous;   // more than one position fitted about equally well (repeated rows): treated as no overlap
+        public string Detail = "";   // how the match went (for the log)
         public bool Truncated;   // the maximum length was reached
-        public bool Rejected;    // no overlap and AppendWithoutOverlap is off: the frame wasn't used
+        public bool Rejected;    // no confident overlap and AppendWithoutOverlap is off: the frame wasn't used
     }
 
     internal sealed class StitchResult
@@ -34,6 +36,8 @@ namespace NoCap.Capture
         public int Width, Height;
         public int[] Pixels;     // BGRA, Width * Height
         public int Header, Footer;
+        /// <summary>The columns that scroll (BandLeft inclusive, BandRight exclusive); columns outside stayed put (a sidebar).</summary>
+        public int BandLeft, BandRight;
         public List<int> Shifts = new List<int>();
         public int Frames;
         public int NoOverlapCount;
@@ -43,22 +47,35 @@ namespace NoCap.Capture
 
     /// <summary>
     /// Joins the frames of a scrolling capture into one tall image. Pure: works on BGRA int arrays, no screen or UI.
-    /// Rows are compared by 64-bit hashes. The first two frames decide which rows stay fixed (a sticky header at the
-    /// top, a footer or status bar at the bottom); those are kept once. Every later frame's body is matched against the
-    /// previous body to find how far it moved, and only the new rows are appended. A frame identical to the previous
-    /// one means scrolling reached the end.
+    /// <para>
+    /// The first two different frames decide what scrolls. Columns that are identical in both (a sidebar, a fixed
+    /// panel beside the page) are left out of the moving band; rows identical within the band at the top and bottom
+    /// are a fixed header and footer. Only the band is matched and appended, so fixed parts are kept exactly once:
+    /// the header at the top, the footer at the bottom, and a sidebar at its own height in the first view (below it,
+    /// the sidebar's own bottom edge continues, as if the window were taller; nothing of it is repeated).
+    /// </para>
+    /// <para>
+    /// Rows are compared by 64-bit hashes over the band. A new frame is placed only where the overlap is confident:
+    /// enough rows that appear once in the previous view must agree, at most 5% of the rows with anything on them may
+    /// differ, and no other position may fit nearly as well (repeated or blank rows prove nothing). Otherwise the frame
+    /// is rejected (a live capture then looks again or takes a smaller step) and nothing is guessed. A frame identical
+    /// to the previous one means scrolling reached the end; it is never appended.
+    /// </para>
     /// </summary>
     internal sealed class ScrollStitcher
     {
         private readonly int _w, _h;
         private readonly StitchOptions _o;
         private int[] _first, _prev;
-        private ulong[] _firstHash, _prevHash;
+        private ulong[] _prevHash;
         private bool[] _prevPlain;
         private readonly List<int[]> _chunks = new List<int[]>();   // each chunk is whole rows, width _w
         private int _length;    // rows appended so far (footer not included)
         private bool _layoutKnown;
         private int _hint;
+        private int _bandL, _bandR;      // moving columns
+        private int[] _sideFill;         // colour for each column outside the band, below the first view
+        private int _footer0;            // the fixed footer found with the layout (before any floating bar joined it)
         private readonly StitchResult _r = new StitchResult();
 
         public ScrollStitcher(int width, int height, StitchOptions options = null)
@@ -66,48 +83,68 @@ namespace NoCap.Capture
             if (width <= 0 || height <= 0) throw new ArgumentException("Frames need a size.");
             _w = width; _h = height; _o = options ?? new StitchOptions();
             _r.Width = width;
+            _bandL = 0; _bandR = width;
         }
 
+        public int Width => _w;
         public int Length => _layoutKnown ? _length + _r.Footer : (_first != null ? _h : 0);
         public int Frames => _r.Frames;
         public bool Finished => _r.ReachedEnd || _r.Truncated;
         /// <summary>Rows that scroll (frame height minus header and footer); known after two different frames.</summary>
         public int BodyHeight => _layoutKnown ? _h - _r.Header - _r.Footer : _h;
+        public int BandLeft => _bandL;
+        public int BandRight => _bandR;
+        public int Header => _r.Header;
+        public int Footer => _r.Footer;
 
         public StitchStep Add(int[] frame)
         {
             if (frame == null || frame.Length != _w * _h) throw new ArgumentException("Every frame must be " + _w + " x " + _h + ".");
             var step = new StitchStep();
             if (Finished) { step.IsEnd = _r.ReachedEnd; step.Truncated = _r.Truncated; return step; }
-            var hash = RowHashes(frame);
-            var plain = PlainRows(frame);
             if (_first == null)
             {
-                _first = frame; _firstHash = hash; _prev = frame; _prevHash = hash; _prevPlain = plain;
+                _first = frame; _prev = frame;
+                _prevHash = RowHashes(frame, _bandL, _bandR); _prevPlain = PlainRows(frame, _bandL, _bandR);
                 _r.Frames = 1;
                 if (_h > _o.MaxLength) { _r.Truncated = true; step.Truncated = true; }
                 return step;
             }
-            if (Unmoved(hash)) { _r.ReachedEnd = true; step.IsEnd = true; return step; }
+            if (Unmoved(RowHashes(frame, _bandL, _bandR))) { _r.ReachedEnd = true; step.IsEnd = true; return step; }
 
             bool firstMove = !_layoutKnown;
-            int header = firstMove ? 0 : _r.Header, body = firstMove ? _h : _h - _r.Header - _r.Footer;
+            int header = _r.Header, footer = _r.Footer, bandL = _bandL, bandR = _bandR;
+            ulong[] prevHash = _prevHash, hash;
+            bool[] prevPlain = _prevPlain, plain;
             if (firstMove)
             {
-                // rows identical in both frames at the top and bottom are a fixed header and footer
-                ProposeLayout(hash, out header, out int footer);
-                body = _h - header - footer;
+                // which columns move, then which rows of those stay put at the top and bottom (sticky header, footer)
+                DetectBand(_first, frame, out bandL, out bandR);
+                prevHash = RowHashes(_first, bandL, bandR);
+                hash = RowHashes(frame, bandL, bandR);
+                ProposeLayout(prevHash, hash, out header, out footer);
+                if (WidenOverQuietColumns(_first, frame, header, _h - footer, ref bandL, ref bandR))
+                {
+                    prevHash = RowHashes(_first, bandL, bandR);
+                    hash = RowHashes(frame, bandL, bandR);
+                }
+                prevPlain = PlainRows(_first, bandL, bandR);
             }
-            var match = FindShift(_prevHash, _prevPlain, hash, plain, header, body);
+            else hash = RowHashes(frame, bandL, bandR);
+            plain = PlainRows(frame, bandL, bandR);
+            int body = _h - header - footer;
+
+            var match = FindShift(prevHash, prevPlain, hash, plain, header, body, firstMove ? _first : _prev, frame, bandL, bandR);
             bool noOverlap = match.Shift <= 0;
             if (noOverlap)
             {
-                _r.NoOverlapCount++; step.NoOverlap = true;
+                _r.NoOverlapCount++; step.NoOverlap = true; step.Ambiguous = match.Ambiguous;
+                step.Detail = (match.Ambiguous ? "ambiguous" : "no confident overlap") + "; closest: " + match.Note + (firstMove ? "; moving columns " + bandL + "-" + bandR : "");
                 if (!_o.AppendWithoutOverlap) { step.Rejected = true; return step; }
                 match.Shift = body; match.Lead = match.Trail = 0;
             }
             _r.Frames++;
-            if (firstMove) CommitLayout(header, _h - header - body);
+            if (firstMove) CommitLayout(header, footer, bandL, bandR);
             // a bar floating over the scrolling part (a chat's message box, a "new messages" chip) stays put while the
             // content moves under it: count it with the footer or header so it's kept once instead of with every step
             if (match.Trail > 0) GrowFooter(match.Trail);
@@ -117,17 +154,18 @@ namespace NoCap.Capture
             int room = _o.MaxLength - _r.Footer - _length;
             int take = Math.Min(shift, Math.Max(0, room));
             if (take < shift) { _r.Truncated = true; step.Truncated = true; }
-            if (take > 0) AppendRows(frame, header + body - shift, take);
+            if (take > 0) AppendBandRows(frame, header + body - shift, take);
             _length += take;
             _r.Shifts.Add(shift);
             step.Shift = shift;
+            if (!noOverlap) step.Detail = "shift " + shift + ", rows " + match.Evidence + ", pinned " + match.Proof + (match.Lead + match.Trail > 0 ? ", bars " + match.Lead + "/" + match.Trail : "");
             if (!noOverlap) _hint = shift;
             _prev = frame; _prevHash = hash; _prevPlain = plain;
             return step;
         }
 
         /// <summary>True when this frame would end the capture (nothing moved since the last frame added). Changes nothing.</summary>
-        public bool IsUnmoved(int[] frame) => _prevHash != null && frame != null && frame.Length == _w * _h && Unmoved(RowHashes(frame));
+        public bool IsUnmoved(int[] frame) => _prevHash != null && frame != null && frame.Length == _w * _h && Unmoved(RowHashes(frame, _bandL, _bandR));
 
         public StitchResult Finish()
         {
@@ -147,17 +185,146 @@ namespace NoCap.Capture
             var px = new int[total * _w];
             int at = 0;
             foreach (var c in _chunks) { Array.Copy(c, 0, px, at, c.Length); at += c.Length; }
+            if (_layoutKnown && _sideFill != null) ComposeSides(px, total);
             _r.Pixels = px;
             _r.Height = total;
+            _r.BandLeft = _bandL; _r.BandRight = _bandR;
             return _r;
         }
 
-        private void ProposeLayout(ulong[] second, out int top, out int bottom)
+        /// <summary>
+        /// The result so far, shrunk to fit <paramref name="maxWidth"/> columns and showing its newest (last) rows when it
+        /// is taller than <paramref name="maxHeight"/>. For the live preview; changes nothing. Each output pixel averages
+        /// up to 3 x 3 source pixels so text stays readable when shrunk.
+        /// </summary>
+        public int[] SampleTail(int maxWidth, int maxHeight, out int width, out int height)
+        {
+            width = height = 0;
+            if (_first == null || maxWidth <= 0 || maxHeight <= 0) return new int[0];
+            int total = Length;
+            double scale = Math.Min(1.0, maxWidth / (double)_w);
+            width = Math.Max(1, (int)Math.Round(_w * scale));
+            int scaledTotal = Math.Max(1, (int)Math.Round(total * scale));
+            height = Math.Min(maxHeight, scaledTotal);
+            int skip = scaledTotal - height;   // scaled rows above what is shown
+            var starts = new List<int>(_chunks.Count);
+            int acc = 0;
+            foreach (var c in _chunks) { starts.Add(acc); acc += c.Length / _w; }
+            var outPx = new int[width * height];
+            double step = 1 / scale;
+            int sub = scale < 0.99 ? 3 : 1;
+            var rowArr = new int[sub][]; var rowOff = new int[sub];
+            for (int y = 0; y < height; y++)
+            {
+                double sy0 = (skip + y) * step;
+                for (int k = 0; k < sub; k++)
+                {
+                    int sy = Math.Min(total - 1, (int)(sy0 + (k + 0.5) * step / sub));
+                    VirtualRow(sy, starts, out rowArr[k], out rowOff[k]);
+                }
+                for (int x = 0; x < width; x++)
+                {
+                    double sx0 = x * step;
+                    int b = 0, g = 0, r = 0, n = 0;
+                    for (int ky = 0; ky < sub; ky++)
+                        for (int kx = 0; kx < sub; kx++)
+                        {
+                            int sx = Math.Min(_w - 1, (int)(sx0 + (kx + 0.5) * step / sub));
+                            int p = rowArr[ky][rowOff[ky] + sx];
+                            b += p & 0xFF; g += (p >> 8) & 0xFF; r += (p >> 16) & 0xFF; n++;
+                        }
+                    outPx[y * width + x] = unchecked((int)0xFF000000) | ((r / n) << 16) | ((g / n) << 8) | (b / n);
+                }
+            }
+            return outPx;
+        }
+
+        /// <summary>Where row <paramref name="row"/> of the result so far lives: an array and the offset of its first pixel.</summary>
+        private void VirtualRow(int row, List<int> starts, out int[] arr, out int offset)
+        {
+            if (!_layoutKnown) { arr = _first; offset = Math.Min(row, _h - 1) * _w; return; }
+            if (row >= _length) { arr = _prev; offset = Math.Min(_h - 1, _h - _r.Footer + (row - _length)) * _w; return; }
+            int lo = 0, hi = starts.Count - 1;
+            while (lo < hi) { int mid = (lo + hi + 1) / 2; if (starts[mid] <= row) lo = mid; else hi = mid - 1; }
+            arr = _chunks[lo]; offset = (row - starts[lo]) * _w;
+        }
+
+        // ---------------- layout: which columns and rows move ----------------
+
+        /// <summary>
+        /// The columns that changed between two frames, as one band. Runs of changed columns separated by short unchanged
+        /// gaps (a margin, the space between words) are joined; the run with the most change wins, so a blinking caret
+        /// or a hover highlight in a sidebar doesn't pull the sidebar into the band.
+        /// </summary>
+        internal void DetectBand(int[] a, int[] b, out int left, out int right)
+        {
+            var diff = new int[_w];
+            for (int y = 0; y < _h; y++)
+            {
+                int row = y * _w;
+                for (int x = 0; x < _w; x++) if (a[row + x] != b[row + x]) diff[x]++;
+            }
+            int gapMax = Math.Max(8, _w / 32);
+            left = 0; right = _w;
+            long bestSum = -1;
+            int x0 = 0;
+            while (x0 < _w)
+            {
+                while (x0 < _w && diff[x0] == 0) x0++;
+                if (x0 >= _w) break;
+                int x1 = x0, gap = 0, lastChanged = x0;
+                long sum = 0;
+                while (x1 < _w)
+                {
+                    if (diff[x1] > 0) { sum += diff[x1]; lastChanged = x1; gap = 0; }
+                    else if (++gap > gapMax) break;
+                    x1++;
+                }
+                if (sum > bestSum) { bestSum = sum; left = x0; right = lastChanged + 1; }
+                x0 = lastChanged + 1;
+            }
+            if (bestSum <= 0) { left = 0; right = _w; return; }
+            // a band too narrow to hold anything readable is noise: keep the whole width
+            if (right - left < Math.Max(8, _w / 16)) { left = 0; right = _w; }
+        }
+
+        /// <summary>
+        /// Grows the band over neighbouring columns that are the page's own background colour from top to bottom of the
+        /// body in both frames (a page margin): they look the same either way, and content that appears there later is
+        /// then kept. Stops at any other colour, such as a sidebar's edge line, so fixed panels stay out.
+        /// </summary>
+        private bool WidenOverQuietColumns(int[] a, int[] b, int top, int bottom, ref int left, ref int right)
+        {
+            if ((left == 0 && right == _w) || bottom - top < 2) return false;
+            var counts = new Dictionary<int, int>();
+            int bg = 0, bgCount = 0;
+            for (int y = top; y < bottom; y += 2)
+                for (int x = left; x < right; x += 2)
+                {
+                    int c = a[y * _w + x];
+                    counts.TryGetValue(c, out int n);
+                    counts[c] = ++n;
+                    if (n > bgCount) { bgCount = n; bg = c; }
+                }
+            bool Quiet(int x)
+            {
+                for (int y = top; y < bottom; y++) if (a[y * _w + x] != bg || b[y * _w + x] != bg) return false;
+                return true;
+            }
+            int l = left, r = right;
+            while (l > 0 && Quiet(l - 1)) l--;
+            while (r < _w && Quiet(r)) r++;
+            bool changed = l != left || r != right;
+            left = l; right = r;
+            return changed;
+        }
+
+        private void ProposeLayout(ulong[] first, ulong[] second, out int top, out int bottom)
         {
             top = 0;
-            while (top < _h && _firstHash[top] == second[top]) top++;
+            while (top < _h && first[top] == second[top]) top++;
             bottom = 0;
-            while (bottom < _h - top && _firstHash[_h - 1 - bottom] == second[_h - 1 - bottom]) bottom++;
+            while (bottom < _h - top && first[_h - 1 - bottom] == second[_h - 1 - bottom]) bottom++;
             // keep enough body rows to find overlaps; give up the footer first, then the header
             int minBody = MinBody;
             if (_h - top - bottom < minBody) bottom = Math.Max(0, _h - top - minBody);
@@ -166,15 +333,73 @@ namespace NoCap.Capture
 
         private int MinBody => Math.Max(_o.MinOverlap * 2, _h / 6);
 
-        private void CommitLayout(int top, int bottom)
+        private void CommitLayout(int top, int bottom, int bandL, int bandR)
         {
             _r.Header = top; _r.Footer = bottom;
+            _bandL = bandL; _bandR = bandR;
             _layoutKnown = true;
-            // the first frame contributes its header and body; the footer is added once, from the last frame
+            _sideFill = SideFill(_first, top, _h - bottom);
+            // the first frame contributes its header and body (sidebar included); the footer is added once, from the last frame
             int keep = Math.Min(_h - bottom, Math.Max(0, _o.MaxLength - bottom));
             if (keep < _h - bottom) _r.Truncated = true;
             AppendRows(_first, 0, keep);
             _length = keep;
+            _footer0 = bottom;
+        }
+
+        /// <summary>
+        /// What the fixed columns beside the band show below the first view. When the bottom of a fixed strip is quiet
+        /// (its last rows are the same, like a sidebar's background and its edge line), each column carries on in its own
+        /// colour, as a taller window would look. Otherwise the strip's most common colour fills it. Nothing is repeated.
+        /// </summary>
+        private int[] SideFill(int[] frame, int top, int bottom)
+        {
+            if (_bandL == 0 && _bandR == _w) return null;
+            var fill = new int[_w];
+            foreach (var (from, to) in new[] { (0, _bandL), (_bandR, _w) })
+            {
+                if (to <= from) continue;
+                int last = Math.Max(top, bottom - 1);
+                bool quiet = true;
+                for (int k = 1; k <= 3 && quiet; k++)
+                {
+                    int y = last - k;
+                    if (y < top) break;
+                    for (int x = from; x < to && quiet; x++) quiet = frame[y * _w + x] == frame[last * _w + x];
+                }
+                if (quiet) { for (int x = from; x < to; x++) fill[x] = frame[last * _w + x]; continue; }
+                var counts = new Dictionary<int, int>();
+                int bestColour = frame[last * _w + from], bestCount = 0;
+                for (int y = top; y < bottom; y += 2)
+                    for (int x = from; x < to; x += 2)
+                    {
+                        int c = frame[y * _w + x];
+                        counts.TryGetValue(c, out int n);
+                        counts[c] = ++n;
+                        if (n > bestCount) { bestCount = n; bestColour = c; }
+                    }
+                for (int x = from; x < to; x++) fill[x] = bestColour;
+            }
+            return fill;
+        }
+
+        /// <summary>
+        /// The fixed columns beside the band, drawn once: the first view's down to the fixed footer at the top, the
+        /// footer's own at the bottom, and their bottom edge carried on in between. A floating bar that joined the
+        /// footer later belongs to the band only, so the sidebar's bottom never shows twice.
+        /// </summary>
+        private void ComposeSides(int[] px, int total)
+        {
+            int f0 = Math.Min(_footer0, total);
+            for (int r = 0; r < total; r++)
+            {
+                int[] from; int offset;
+                if (r >= total - f0) { from = _prev; offset = (_h - (total - r)) * _w; }
+                else if (r < _h - _footer0) { from = _first; offset = r * _w; }
+                else { from = _sideFill; offset = 0; }
+                Array.Copy(from, offset, px, r * _w, _bandL);
+                Array.Copy(from, offset + _bandR, px, r * _w + _bandR, _w - _bandR);
+            }
         }
 
         /// <summary>Moves rows from the bottom of the scrolling part into the footer, taking them back off the result.</summary>
@@ -204,24 +429,44 @@ namespace NoCap.Capture
 
         internal struct Match
         {
-            public int Shift;   // rows the content moved; 0 = no overlap found
+            public int Shift;   // rows the content moved; 0 = no confident overlap found
             public int Lead;    // rows at the top of the scrolling part that didn't move (a floating bar)
             public int Trail;   // rows at the bottom of the scrolling part that didn't move
             public int Evidence;
+            public int Proof;   // agreeing rows that occur only once in the previous view
+            public bool Ambiguous;
+            public string Note;
         }
 
         /// <summary>
         /// How many rows the body moved between two frames. Plain rows (one colour, like the blank space between chat
-        /// messages) prove nothing, so only rows with something on them count: an overlap needs enough of them, and at
-        /// least <see cref="StitchOptions.MinMatch"/> of those must agree. A band at the bottom (or top) of the overlap that
-        /// disagrees is a bar floating over the content, reported as Trail (or Lead) rather than ruining the match.
-        /// Of the shifts that qualify, the one with the most agreeing rows wins; on a tie the one nearest the last shift.
+        /// messages) prove nothing, and neither do rows that occur more than once in the previous view (card edges, the
+        /// inside of text boxes, list separators), since they agree at many offsets. A shift qualifies only when enough
+        /// rows with something on them agree, at least <see cref="StitchOptions.MinMatch"/> of them, and enough of the
+        /// agreeing rows are ones that occur once (they pin the position). A band at the bottom (or top) of the overlap
+        /// that disagrees is a bar floating over the content, reported as Trail (or Lead) rather than ruining the match.
+        /// The best-scoring shift wins; when another shift well apart from it has about as much proof, the match is
+        /// ambiguous and no shift is returned.
         /// </summary>
-        internal Match FindShift(ulong[] prev, bool[] prevPlain, ulong[] cur, bool[] curPlain, int header, int body)
+        internal Match FindShift(ulong[] prev, bool[] prevPlain, ulong[] cur, bool[] curPlain, int header, int body,
+            int[] prevPx = null, int[] curPx = null, int left = 0, int right = 0)
         {
             var best = new Match();
             int bestScore = int.MinValue;
             int minEvidence = Math.Max(_o.MinOverlap, Math.Min(16, body / 8));
+            int minProof = Math.Max(_o.MinOverlap, Math.Min(10, body / 10));
+            var seen = new Dictionary<ulong, int>();
+            for (int i = 0; i < body; i++)
+            {
+                if (prevPlain[header + i]) continue;
+                seen.TryGetValue(prev[header + i], out int c);
+                seen[prev[header + i]] = c + 1;
+            }
+            var once = new bool[body];
+            for (int i = 0; i < body; i++) once[i] = !prevPlain[header + i] && seen[prev[header + i]] == 1;
+            var candidates = new List<Match>();
+            int nearD = 0, nearN = 0, nearM = 0, nearU = -1, nearLead = 0, nearTrail = 0, nearRuns = 0;
+            string nearBad = "";
             var same = new bool[body];
             var plain = new bool[body];
             for (int d = 1; d <= body - _o.MinOverlap; d++)
@@ -233,23 +478,68 @@ namespace NoCap.Capture
                     plain[i] = same[i] && prevPlain[header + d + i] && curPlain[header + i];
                 }
                 int trail = Band(same, plain, overlap, fromEnd: true);
+                // a floating bar stays where it is on screen while the content moves under it; rows that merely differ
+                // (a hover fading, a caret) aren't one
+                if (trail > 0 && !Stays(prevPx, curPx, left, right, header + body - trail, header + body, -d)) trail = 0;
                 int lead = Band(same, plain, overlap - trail, fromEnd: false);
+                if (lead > 0 && !Stays(prevPx, curPx, left, right, header, header + lead, d)) lead = 0;
                 if (lead + trail > body / 2) continue;
-                int n = 0, m = 0;
+                int n = 0, m = 0, u = 0, runs = 0, firstBad = -1, lastBad = -1;
+                bool inRun = false;
                 for (int i = lead; i < overlap - trail; i++)
                 {
                     if (plain[i]) continue;
                     n++;
-                    if (!same[i]) m++;
+                    if (!same[i])
+                    {
+                        m++;
+                        if (!inRun) { runs++; inRun = true; }
+                        if (firstBad < 0) firstBad = i;
+                        lastBad = i;
+                    }
+                    else { inRun = false; if (once[d + i]) u++; }
                 }
-                if (n < minEvidence || m > n * (1 - _o.MinMatch)) continue;
-                int score = n - 10 * m - 2 * (lead + trail);
+                // rows that differ only by a slight shade (text part way through a fade, a colour animation) agree
+                if (m > n * (1 - _o.MinMatch) && prevPx != null && n >= minEvidence && m <= n / 2)
+                {
+                    m = 0; runs = 0; inRun = false; firstBad = lastBad = -1;
+                    for (int i = lead; i < overlap - trail; i++)
+                    {
+                        if (plain[i] || same[i]) { if (!plain[i]) inRun = false; continue; }
+                        if (NearRow(prevPx, curPx, left, right, header + d + i, header + i))
+                        {
+                            inRun = false;
+                            if (once[d + i]) u++;   // a row found only once still pins the place, a shade off or not
+                            continue;
+                        }
+                        m++;
+                        if (!inRun) { runs++; inRun = true; }
+                        if (firstBad < 0) firstBad = i;
+                        lastBad = i;
+                    }
+                }
+                if (u > nearU || (u == nearU && m < nearM)) { nearU = u; nearD = d; nearN = n; nearM = m; nearLead = lead; nearTrail = trail; nearRuns = runs; nearBad = firstBad < 0 ? "" : ", differing rows " + firstBad + "-" + lastBad; }
+                // a few rows that changed in a few spots (a blinking caret, a spinner, a hover fading) don't spoil a match
+                // that many rows found only once pin down; widespread differences, or a lot of changed rows, still do
+                bool spot = runs <= 4 && m <= Math.Max(24, body / 8) && u >= 2 * m * runs;
+                if (n < minEvidence || (m > n * (1 - _o.MinMatch) && !spot) || u < minProof) continue;
+                int score = n - 10 * m - 2 * (lead + trail) + 2 * u;
+                var cand = new Match { Shift = d, Lead = lead, Trail = trail, Evidence = n, Proof = u };
+                candidates.Add(cand);
                 if (score > bestScore || (score == bestScore && Closer(d, best.Shift)))
                 {
                     bestScore = score;
-                    best = new Match { Shift = d, Lead = lead, Trail = trail, Evidence = n };
+                    best = cand;
                 }
             }
+            if (best.Shift > 0)
+                foreach (var c in candidates)
+                    if (Math.Abs(c.Shift - best.Shift) > 2 && c.Proof * 2 >= best.Proof)
+                        return new Match { Ambiguous = true, Note = "shifts " + best.Shift + " and " + c.Shift + " both fit (" + best.Proof + " and " + c.Proof + " pinned rows)" };
+            string note = "shift " + nearD + ", " + nearN + " rows with content, " + nearM + " differ, " + Math.Max(0, nearU) + " pinned (need " + minEvidence + ", at most "
+                + (int)(nearN * (1 - _o.MinMatch)) + " differing, " + minProof + " pinned), " + nearRuns + " differing spot(s)" + nearBad + ", bars " + nearLead + "/" + nearTrail
+                + ", header " + header + ", body " + body;
+            if (best.Shift <= 0) best.Note = note + PixelNote(prev, prevPlain, cur, curPlain, prevPx, curPx, left, right, header, body, nearD);
             return best;
         }
 
@@ -280,6 +570,67 @@ namespace NoCap.Capture
             return last + 1;
         }
 
+        /// <summary>True when two rows differ nowhere by more than a slight shade (each colour channel within 24).</summary>
+        private bool NearRow(int[] a, int[] b, int left, int right, int ya, int yb)
+        {
+            CompareRange(left, right, out int x0, out int x1);
+            int ra = ya * _w, rb = yb * _w;
+            for (int x = x0; x < x1; x++)
+            {
+                int p = a[ra + x], q = b[rb + x];
+                if (p == q) continue;
+                if (Math.Abs((p & 0xFF) - (q & 0xFF)) > 24 || Math.Abs(((p >> 8) & 0xFF) - ((q >> 8) & 0xFF)) > 24 || Math.Abs(((p >> 16) & 0xFF) - ((q >> 16) & 0xFF)) > 24) return false;
+            }
+            return true;
+        }
+
+        /// <summary>For diagnosis: where the rows that differ at shift d differ (columns and how many pixels), a few of them.</summary>
+        private string PixelNote(ulong[] prev, bool[] prevPlain, ulong[] cur, bool[] curPlain, int[] prevPx, int[] curPx, int left, int right, int header, int body, int d)
+        {
+            if (prevPx == null || curPx == null || d <= 0) return "";
+            CompareRange(left, right, out int x0, out int x1);
+            var sb = new System.Text.StringBuilder("; where:");
+            int shown = 0;
+            for (int i = 0; i < body - d && shown < 10; i++)
+            {
+                int yp = header + d + i, yc = header + i;
+                if (prev[yp] == cur[yc] || (prevPlain[yp] && curPlain[yc])) continue;
+                int a = -1, b = -1, n = 0, pa = 0, ca = 0;
+                for (int x = x0; x < x1; x++)
+                    if (prevPx[yp * _w + x] != curPx[yc * _w + x]) { if (a < 0) { a = x; pa = prevPx[yp * _w + x]; ca = curPx[yc * _w + x]; } b = x; n++; }
+                sb.Append(" row ").Append(i).Append(" x ").Append(a).Append('-').Append(b).Append(" (").Append(n).Append(" px, ")
+                  .Append((ca & 0xFFFFFF).ToString("X6")).Append(" now, ").Append((pa & 0xFFFFFF).ToString("X6")).Append(" before);");
+                shown++;
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Whether rows [from, to) look more like they stayed put than like they moved with the content: more of their
+        /// pixels (in the compared columns) equal the other frame at the same place than at the moved place. For the
+        /// bottom rows <paramref name="moved"/> is -d (the previous frame's row y is the new frame's row y - d); for the
+        /// top rows it is d. Without the frames it can't tell and says yes.
+        /// </summary>
+        private bool Stays(int[] prevPx, int[] curPx, int left, int right, int from, int to, int moved)
+        {
+            if (prevPx == null || curPx == null) return true;
+            CompareRange(left, right, out int x0, out int x1);
+            long still = 0, along = 0;
+            for (int y = from; y < to; y++)
+            {
+                int ys = moved < 0 ? y : y + moved;          // row in the previous frame
+                int yc = moved < 0 ? y + moved : y;          // its moved place in the new frame
+                if (ys < 0 || ys >= _h || yc < 0 || yc >= _h) continue;
+                int rowP = y * _w, rowC = y * _w, rowS = ys * _w, rowM = yc * _w;
+                for (int x = x0; x < x1; x++)
+                {
+                    if (prevPx[rowP + x] == curPx[rowC + x]) still++;
+                    if (prevPx[rowS + x] == curPx[rowM + x]) along++;
+                }
+            }
+            return still > along;
+        }
+
         private bool Closer(int d, int than) => than <= 0 || (_hint > 0 ? Math.Abs(d - _hint) < Math.Abs(than - _hint) : d < than);
 
         private void AppendRows(int[] frame, int fromRow, int rows)
@@ -290,11 +641,35 @@ namespace NoCap.Capture
             _chunks.Add(chunk);
         }
 
-        /// <summary>Rows that are one colour across (ignoring the scrollbar edges): blank space carries no position.</summary>
-        private bool[] PlainRows(int[] frame)
+        /// <summary>New rows from a later frame: the band from the frame, the fixed columns beside it from <see cref="_sideFill"/>.</summary>
+        private void AppendBandRows(int[] frame, int fromRow, int rows)
         {
-            int left = _o.IgnoreLeft, right = _w - _o.IgnoreRight;
-            if (left < 0 || right <= left) { left = 0; right = _w; }
+            if (_sideFill == null) { AppendRows(frame, fromRow, rows); return; }
+            if (rows <= 0) return;
+            var chunk = new int[rows * _w];
+            int bw = _bandR - _bandL;
+            for (int y = 0; y < rows; y++)
+            {
+                int to = y * _w;
+                Array.Copy(_sideFill, 0, chunk, to, _bandL);
+                Array.Copy(frame, (fromRow + y) * _w + _bandL, chunk, to + _bandL, bw);
+                Array.Copy(_sideFill, _bandR, chunk, to + _bandR, _w - _bandR);
+            }
+            _chunks.Add(chunk);
+        }
+
+        /// <summary>The columns of [left, right) that are compared: the scrollbar edges of the band are left out.</summary>
+        private void CompareRange(int left, int right, out int from, out int to)
+        {
+            from = left + Math.Max(0, _o.IgnoreLeft);
+            to = right - Math.Max(0, _o.IgnoreRight);
+            if (to - from < (right - left) / 2) { from = left; to = right; }
+        }
+
+        /// <summary>Rows that are one colour across the compared columns: blank space carries no position.</summary>
+        private bool[] PlainRows(int[] frame, int bandL, int bandR)
+        {
+            CompareRange(bandL, bandR, out int left, out int right);
             var plain = new bool[_h];
             for (int y = 0; y < _h; y++)
             {
@@ -306,10 +681,9 @@ namespace NoCap.Capture
             return plain;
         }
 
-        private ulong[] RowHashes(int[] frame)
+        private ulong[] RowHashes(int[] frame, int bandL, int bandR)
         {
-            int left = _o.IgnoreLeft, right = _w - _o.IgnoreRight;
-            if (left < 0 || right <= left) { left = 0; right = _w; }
+            CompareRange(bandL, bandR, out int left, out int right);
             var hashes = new ulong[_h];
             for (int y = 0; y < _h; y++)
             {
@@ -326,8 +700,8 @@ namespace NoCap.Capture
         }
 
         /// <summary>
-        /// True when nothing scrolled: the frame equals the previous one, or nearly does (a blinking caret, a ticking
-        /// clock) and no exact shift explains the difference.
+        /// True when nothing scrolled: the frame equals the previous one (over the moving band, once that is known), or
+        /// nearly does (a blinking caret, a ticking clock) and no exact shift explains the difference.
         /// </summary>
         private bool Unmoved(ulong[] cur)
         {

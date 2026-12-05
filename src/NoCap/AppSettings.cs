@@ -106,6 +106,7 @@ namespace NoCap
         [DataMember(Order = 116)] public bool DimOutsideCaptureArea { get; set; }   // scrolling, video and GIF: dim the rest of the screen
         [DataMember(Order = 117)] public bool PickSmallestPart { get; set; }        // picker: highlight the control under the pointer instead of the window's content
         [DataMember(Order = 118)] public bool HoldTipShown { get; set; }            // "holding PrtScn can't work on this keyboard" was shown once
+        [DataMember(Order = 119)] public bool ShowScrollPreview { get; set; }       // scrolling capture: live preview beside the area
         // ---- end capture modes ----
         // editor (150-199)
         [DataMember(Order = 150)] public bool EditorOpenInTabs { get; set; }
@@ -163,6 +164,11 @@ namespace NoCap
         [DataMember(Order = 310)] public int GifColors { get; set; }
         [DataMember(Order = 311)] public bool GifLoop { get; set; }
         [DataMember(Order = 312)] public bool ReviewLoopPlayback { get; set; }
+        // ---- guides (350-399): process and tutorial documents (Guides/) ----
+        [DataMember(Order = 350)] public bool GuideMarkPointer { get; set; }       // new steps get a click marker where the pointer was
+        [DataMember(Order = 351)] public string GuideExportVariant { get; set; }   // "Engineering" or "Client"
+        [DataMember(Order = 352)] public string GuideExportFolder { get; set; }    // last export folder, or empty for Documents
+        // ---- end guides ----
 
         public ExtensionDataObject ExtensionData { get; set; }
 
@@ -198,6 +204,8 @@ namespace NoCap
             CapturePresets = NoCap.Capture.CapturePresets.Samples();
             HoldEnabled = true;
             HoldAction = nameof(CaptureAction.Scrolling);
+            GuideMarkPointer = true; // guides
+            GuideExportVariant = "Engineering";
             HoldMs = 450;
             // editor
             EditorOpenInTabs = true;
@@ -210,6 +218,7 @@ namespace NoCap
             RemoteShortcutsFirst = true;
             FileNamePattern = ImageFiles.DefaultNamePattern;
             DimOutsideCaptureArea = true;
+            ShowScrollPreview = true;
             RemoteApps = new List<string>(NoCap.Capture.RemoteKeyHook.DefaultApps);
             EditorPanelWidth = 236;
             EditorRecentHeight = 70;

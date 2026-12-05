@@ -29,6 +29,7 @@ NoCap is for anyone who takes a lot of screenshots and wants Snagit-style captur
 - **Grab text:** copy the text out of any part of the screen (Windows 10 and newer).
 - **Record the screen:** MP4 video with microphone and system sound, or an animated GIF with quality presets (Small, Balanced, Smooth, Best), then trim it, loop it to check the timing, and save a frame as a picture.
 - **Library:** every capture and recording in one searchable place, with the app, window, web address or remote computer it came from. Captures are named after the remote computer or app, or a pattern you choose.
+- **Guides for runbooks and tutorials:** start a guide from the tray (**Guides**) and capture as usual: each capture becomes the next numbered step, with a marker where you clicked. Give every step its own instructions, a command block and an engineer-only note, reorder by dragging, hide client details, and export a Word document (Calibri), an interactive HTML checklist or Markdown, in an engineering or a client-facing version. Save any guide as a reusable template.
 - **Save and share your way:** PNG, JPG, BMP, TIFF, GIF, WebP or PDF, and Send to print, Outlook, Word, PowerPoint, OneNote or any program you choose, including Microsoft Store apps, each with its own icon. Keep markup editable by saving a `.nocap` project.
 - **Saved and copied:** every capture is saved under `Pictures\NoCap\yyyy-MM` and copied to the clipboard, unless you turn that off. Edits are copied again after every change, so the clipboard always holds the finished picture.
 - **Light, dark or system theme** with a sun and moon toggle.
@@ -66,9 +67,12 @@ Get the latest release, [NoCap v0.1.1](https://github.com/TechSavage1989/NoCap/r
 ## How to use
 
 - **Region:** drag a box, or click once to take what's highlighted: the title bar takes the whole window, inside takes its content. The mouse wheel steps out and back in. Arrow keys nudge by a pixel, Shift+arrows by ten, Esc cancels.
-- **Scrolling capture:** NoCap scrolls down, right, or both (Settings > Capture), and steps back when it can't line up the next part. With **Scrolling capture: scroll it yourself** (tray menu or a shortcut you set), scroll with the mouse and press Enter when done.
+- **Scrolling capture:** NoCap scrolls down, right, or both (Settings > Capture), and steps back when it can't line up the next part. Sidebars, headers and footers that stay put are kept once. A live preview beside the area shows the picture growing; Enter or **Stop** finishes with what's captured, Esc or **Cancel** throws it away. With **Scrolling capture: scroll it yourself** (tray menu or a shortcut you set), scroll with the mouse and press Enter when done.
 - **Hold for scrolling:** hold PrtScn instead of tapping it for a scrolling capture of the window under the pointer. Change what holding does in **Settings > Hotkeys > Hold to capture**.
 - **Editor:** pick a tool on the left, choose a preset on the right, draw on the image, then **Save** or **Copy**. Right-click a preset to rename, move or remove it. Ctrl+Z and Ctrl+Y undo and redo, Ctrl+0 fits the picture to the window. Hold Space (or the middle mouse button) and drag to pan.
+- **Right-click menus:** right-click a shape for Copy, Cut, Duplicate, Delete, Bring to front, Send to back, Edit style and Save as preset; right-click the picture for Paste, Copy image, Crop to selection, Select all, Undo, Redo, Add step marker, Blur / redact selection, Grab text and Add to guide. Captures in the editor's recent strip and the library have Open in editor, Copy, Send to, Show in folder, Rename, Add to guide and Delete. The Apps key or Shift+F10 opens them from the keyboard.
+- **Drag captures out:** drag a thumbnail from the recent strip or the library into a chat, email, Word, Paint or a browser upload to drop the picture (with your unsaved edits), or onto the desktop or a folder to drop the file. The original stays where it was.
+- **Recent strip:** the mouse wheel scrolls it sideways (down goes to older captures), as do a tilt wheel and a touchpad swipe.
 - **Tray menu:** right-click the NoCap icon for every capture type, settings, and **Exit NoCap**.
 
 ## Updates and settings

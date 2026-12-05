@@ -76,6 +76,11 @@ namespace NoCap
             Section("Editor takes the shape of each capture", () => TestEditorFit(settings));
             Section("Window and content in a real Edge window", () => TestRealEdge());
             Section("Choose the app icon", () => TestAppIcons());
+            Section("Guide builder", () => TestGuides(settings));
+            Section("Right-click menus, dragging captures out and the recent strip", () => TestContextMenus(settings));
+            Section("Picker: single items and the right-click menu", () => TestPickerItems(settings));
+            Section("Scrolling capture: fixed parts once, live preview", () => TestScrolling(settings));
+            Section("Shortcuts ahead of every app, hotkey notes, tray order, shortcut icons", () => TestShortcutFixes(settings));
             Section("Windows and screenshots", () => TestWindows(app, settings, updates));
 
             Line("");
