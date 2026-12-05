@@ -15,6 +15,7 @@ namespace NoCap
         public Rectangle Bounds;
         public string Title;
         public bool IsTopLevel;
+        public string Label;   // capture modes: UI Automation element description, e.g. "Button: OK"
     }
 
     /// <summary>GDI screen capture. Works from Windows 7 onwards on every monitor.</summary>

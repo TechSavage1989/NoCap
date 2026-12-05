@@ -87,6 +87,33 @@ namespace NoCap
 
         public event Action<CaptureAction> Pressed;
 
+        // ---- capture presets (capture modes area): preset hotkeys share the registration and duplicate checks ----
+        private readonly Dictionary<int, string> _registeredPresets = new Dictionary<int, string>();
+        /// <summary>Raised with a preset's id when its hotkey is pressed.</summary>
+        public event Action<string> PresetPressed;
+        /// <summary>Preset id to the reason its hotkey couldn't be registered, from the last <see cref="RegisterAll"/>.</summary>
+        public Dictionary<string, string> PresetFailures { get; private set; } = new Dictionary<string, string>();
+
+        private void RegisterPresets(AppSettings settings, Dictionary<HotkeyGesture, CaptureAction> seen)
+        {
+            PresetFailures = new Dictionary<string, string>();
+            var seenPresets = new Dictionary<HotkeyGesture, string>();
+            foreach (var p in settings.CapturePresets ?? new List<NoCap.Capture.CapturePreset>())
+            {
+                if (p == null || string.IsNullOrWhiteSpace(p.Hotkey) || string.IsNullOrEmpty(p.Id)) continue;
+                if (!HotkeyGesture.TryParse(p.Hotkey, out var g)) { PresetFailures[p.Id] = $"\"{p.Hotkey}\" isn't a valid shortcut."; continue; }
+                if (g.IsEmpty) continue;
+                if (seen.TryGetValue(g, out var action)) { PresetFailures[p.Id] = $"{g.DisplayText} is already used for {Describe(action)}."; continue; }
+                if (seenPresets.TryGetValue(g, out var otherName)) { PresetFailures[p.Id] = $"{g.DisplayText} is already used for the preset \"{otherName}\"."; continue; }
+                seenPresets[g] = p.DisplayName;
+                int id = _nextId++;
+                if (Native.RegisterHotKey(Handle, id, g.Modifiers | Native.MOD_NOREPEAT, (uint)g.Key)) _registeredPresets[id] = p.Id;
+                else PresetFailures[p.Id] = $"{g.DisplayText} is in use by another app or by Windows.";
+            }
+            foreach (var f in PresetFailures) Log.Warn($"Hotkey for preset {f.Key}: {f.Value}");
+        }
+        // ---- end capture presets ----
+
         public HotkeyManager()
         {
             CreateHandle(new CreateParams { Caption = "NoCapHotkeys", Parent = new IntPtr(-3) /* HWND_MESSAGE */ });
@@ -112,6 +139,7 @@ namespace NoCap
                     failures[action] = $"{g.DisplayText} is in use by another app or by Windows.";
             }
             foreach (var f in failures) Log.Warn($"Hotkey for {f.Key}: {f.Value}");
+            RegisterPresets(settings, seen); // capture modes
             return failures;
         }
 
@@ -129,6 +157,8 @@ namespace NoCap
         {
             foreach (int id in _registered.Keys.ToList()) Native.UnregisterHotKey(Handle, id);
             _registered.Clear();
+            foreach (int id in _registeredPresets.Keys.ToList()) Native.UnregisterHotKey(Handle, id); // capture modes
+            _registeredPresets.Clear();
         }
 
         protected override void WndProc(ref Message m)
@@ -137,6 +167,12 @@ namespace NoCap
             {
                 try { Pressed?.Invoke(action); }
                 catch (Exception ex) { Log.Error("Hotkey action failed", ex); }
+                return;
+            }
+            if (m.Msg == Native.WM_HOTKEY && _registeredPresets.TryGetValue(m.WParam.ToInt32(), out var presetId)) // capture modes
+            {
+                try { PresetPressed?.Invoke(presetId); }
+                catch (Exception ex) { Log.Error("Preset hotkey failed", ex); }
                 return;
             }
             base.WndProc(ref m);
@@ -156,6 +192,13 @@ namespace NoCap
                 case CaptureAction.LastRegion: return "Capture the last region again";
                 case CaptureAction.FullScreen: return "Capture the full screen";
                 case CaptureAction.ActiveWindow: return "Capture the active window";
+                // capture modes
+                case CaptureAction.FixedRegion: return "Capture a fixed-size region";
+                case CaptureAction.DelayedRegion: return "Capture a region after a countdown";
+                case CaptureAction.MultiRegion: return "Capture several areas at once";
+                case CaptureAction.Scrolling: return "Scrolling capture";
+                case CaptureAction.OpenFile: return "Open an image file in the editor";
+                case CaptureAction.OpenClipboard: return "Open the clipboard image in the editor";
                 default: return a.ToString();
             }
         }

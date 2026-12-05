@@ -30,6 +30,9 @@
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Runtime.Serialization" />
     <Reference Include="System.Security" />
+    <!-- capture modes: UI Automation client (part of .NET Framework, nothing to ship) -->
+    <Reference Include="UIAutomationClient" />
+    <Reference Include="UIAutomationTypes" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="..\..\assets\NoCap.ico" Link="Assets\NoCap.ico" />

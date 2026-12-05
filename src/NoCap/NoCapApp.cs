@@ -139,9 +139,10 @@ namespace NoCap
         public void RegisterHotkeys(bool showProblems)
         {
             var failures = _hotkeys.RegisterAll(Settings);
-            if (showProblems && failures.Count > 0)
+            var presetProblems = PresetHotkeyProblems(); // capture modes
+            if (showProblems && (failures.Count > 0 || presetProblems.Count > 0))
             {
-                string list = string.Join("\n", failures.Select(f => HotkeyManager.Describe(f.Key) + ": " + f.Value));
+                string list = string.Join("\n", failures.Select(f => HotkeyManager.Describe(f.Key) + ": " + f.Value).Concat(presetProblems));
                 Tray.Balloon("Some shortcuts are taken", list + "\nChange them in Settings > Hotkeys.", true);
             }
         }
@@ -183,7 +184,7 @@ namespace NoCap
 
         public void OpenEditor(CaptureResult r)
         {
-            var editor = new EditorWindow(r.Image, r.SavedPath, r.Title, Settings, SaveSettingsSoon);
+            var editor = new EditorWindow(r.Image, r.SavedPath, r.Title, Settings, SaveSettingsSoon, r.Info);
             editor.Show();
             editor.Activate();
             editor.Topmost = true; editor.Topmost = false; // bring in front of whatever was captured

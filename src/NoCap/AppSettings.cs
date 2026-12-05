@@ -84,6 +84,17 @@ namespace NoCap
         [DataMember(Order = 20)] public bool PlayCaptureSound { get; set; }
         [DataMember(Order = 21)] public bool ShowMagnifier { get; set; }
 
+        // ---- capture modes (100-149) ----
+        [DataMember(Order = 100)] public int FixedRegionWidth { get; set; }
+        [DataMember(Order = 101)] public int FixedRegionHeight { get; set; }
+        [DataMember(Order = 102)] public int CaptureDelaySeconds { get; set; }
+        [DataMember(Order = 103)] public bool MultiRegionTransparent { get; set; }
+        [DataMember(Order = 104)] public int ScrollMaxLength { get; set; }
+        [DataMember(Order = 105)] public int ScrollStepDelayMs { get; set; }
+        [DataMember(Order = 106)] public bool ScrollHorizontal { get; set; }
+        [DataMember(Order = 107)] public List<NoCap.Capture.CapturePreset> CapturePresets { get; set; }
+        // ---- end capture modes ----
+
         public ExtensionDataObject ExtensionData { get; set; }
 
         public AppSettings() => SetDefaults();
@@ -107,6 +118,14 @@ namespace NoCap
             EditorStroke = 4;
             JpegQuality = 90;
             ShowMagnifier = true;
+            // capture modes
+            FixedRegionWidth = 1280;
+            FixedRegionHeight = 720;
+            CaptureDelaySeconds = 3;
+            MultiRegionTransparent = true;
+            ScrollMaxLength = 20000;
+            ScrollStepDelayMs = 250;
+            CapturePresets = NoCap.Capture.CapturePresets.Samples();
         }
 
         public static readonly IReadOnlyDictionary<CaptureAction, string> DefaultHotkeys = new Dictionary<CaptureAction, string>
@@ -115,6 +134,9 @@ namespace NoCap
             [CaptureAction.LastRegion] = "Shift+PrintScreen",
             [CaptureAction.FullScreen] = "Ctrl+PrintScreen",
             [CaptureAction.ActiveWindow] = "Alt+PrintScreen",
+            // capture modes
+            [CaptureAction.DelayedRegion] = "Ctrl+Shift+PrintScreen",
+            [CaptureAction.Scrolling] = "Ctrl+Alt+PrintScreen",
         };
 
         public string EffectiveCaptureFolder => string.IsNullOrWhiteSpace(CaptureFolder) ? AppPaths.DefaultCaptureFolder : CaptureFolder;
