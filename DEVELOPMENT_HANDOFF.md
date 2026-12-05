@@ -1,8 +1,8 @@
 # Development handoff
 
 ## Current state
-- Next release: **v0.1.4** (0.1.3 is held by PR #6, the TechSavageWorks move bridge). See `docs/releases/v0.1.4.md`.
-- Latest release: **v0.1.2** (Dec 5 2026, built and signed on the SERVER2025 runner): own-window picking, GIF loop and quality presets, copy after every change, resizable editor sidebar and recent strip. v0.1.1 was from PR #4 (Send to apps and icons, smooth capture overlay, window/part picking, hold-to-scroll, tool presets, effect outlines, editor fit on resize, startup hotkey retry and fix notice). v0.1.0 was from main at 98061b0. Next code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
+- Next release: **v0.1.5** (PR #6, the TechSavageWorks move bridge). See `docs/releases/v0.1.5.md`.
+- Latest release: **v0.1.4** (NoCap Editor app, remote-window shortcuts, scrolling capture fixes and directions, capture outline, Space pan); before it **v0.1.2** (Dec 5 2026, built and signed on the SERVER2025 runner): own-window picking, GIF loop and quality presets, copy after every change, resizable editor sidebar and recent strip. v0.1.1 was from PR #4 (Send to apps and icons, smooth capture overlay, window/part picking, hold-to-scroll, tool presets, effect outlines, editor fit on resize, startup hotkey retry and fix notice). v0.1.0 was from main at 98061b0. Next code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
 - Release assets: `NoCap.exe` (portable), `NoCap-Setup.exe` (per-user installer), `SHA256SUMS`; both programs signed by Azure Artifact Signing (CN=James Paull).
 - Repository: https://github.com/TechSavage1989/NoCap (public). Update feed: this repo's GitHub Releases.
 - Spec and feature matrix: the "Screenshot app spec and build plan" Claude Doc in the owner's no-cap channel.
@@ -71,6 +71,12 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 - Remote windows: `Capture/RemoteKeyHook.cs` sets a low-level keyboard hook only while a listed remote-access app is in front and takes only NoCap's own shortcuts (press and release); settings 112–113.
 - Picker default level: `RegionSelector.DefaultIndex`. A title or menu bar level, or a pointer where every level touches the window's top edge (a browser's tabs), highlights the window; otherwise the first level starting below the top edge (client area, a browser's page). Setting 117 `PickSmallestPart` restores the deepest level.
 - Naming: `ImageFiles.NameFromPattern` (setting 114, default `{source} {date} {time}`); `CaptureInfo.Host` comes from the remote client's title (`CaptureInfoBuilder.RemoteHost`) and is stored and searched in the library (`LibraryItem` 17).
+
+## v0.1.5 notes (repository move bridge)
+- The repository will move from the TechSavage1989 account to the TechSavageWorks organization. `UpdateService.Owners` lists both; `IsOwnAssetUrl` (download links) and `SafeReleaseUrl` (release page link) accept either owner, case-sensitively as before. The feed (`ApiUrl`), `ReleasesPage`, `SettingsWindow.RepoUrl` and the installer URLs stay on TechSavage1989 until the move; GitHub redirects them afterwards (the API answers from `api.github.com/repositories/<id>/...`, same host, so no extra check is involved).
+- App identity is unchanged: installer AppId, `AppPublisher`, `<Company>`.
+- After the move, `docs/CODE_SIGNING.md`'s federated credential subject (`repo:TechSavage1989/NoCap:environment:release`) no longer matches the OIDC subject; the Azure app also has org-wide credentials for `repo:TechSavageWorks*:environment:release` (owner id 365274365), so signing keeps working after the move. The workflows already use `github.repository`, so nothing else hard-codes the owner.
+- Self-test `TestRepositoryMove` and download case 3b: old owner, TechSavageWorks, `/repositories/<id>` API answer accepted; `evil` owner, another repo, http and a mismatched file name refused.
 
 ## Not yet verified
 - v0.1.4: the remote-window hook inside a real ScreenConnect or RDP session; scrolling capture on real chat pages and in the Both and manual modes (the stitcher and column joining are tested with synthetic pages); Space panning with a real key press (the pan itself is tested); Edit with NoCap from Explorer.

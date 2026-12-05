@@ -389,15 +389,16 @@ namespace NoCap
 
         // ---------------- update checks ----------------
 
-        private static string ReleaseJson(string tag, string notes, bool withAssets = true, string assetUrl = null, string assetDigest = null, long size = 1234)
+        private static string ReleaseJson(string tag, string notes, bool withAssets = true, string assetUrl = null, string assetDigest = null, long size = 1234, string owner = "TechSavage1989")
         {
             string esc(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n");
+            string root = "https://github.com/" + owner + "/NoCap/releases/";
             string assets = withAssets
-                ? "[{\"name\":\"NoCap.exe\",\"size\":" + size + ",\"browser_download_url\":\"" + (assetUrl ?? "https://github.com/TechSavage1989/NoCap/releases/download/" + tag + "/NoCap.exe") + "\"" + (assetDigest != null ? ",\"digest\":\"" + assetDigest + "\"" : "") + "},"
-                  + "{\"name\":\"NoCap-Setup.exe\",\"size\":" + size + ",\"browser_download_url\":\"https://github.com/TechSavage1989/NoCap/releases/download/" + tag + "/NoCap-Setup.exe\"},"
-                  + "{\"name\":\"SHA256SUMS\",\"size\":200,\"browser_download_url\":\"https://github.com/TechSavage1989/NoCap/releases/download/" + tag + "/SHA256SUMS\"}]"
+                ? "[{\"name\":\"NoCap.exe\",\"size\":" + size + ",\"browser_download_url\":\"" + (assetUrl ?? root + "download/" + tag + "/NoCap.exe") + "\"" + (assetDigest != null ? ",\"digest\":\"" + assetDigest + "\"" : "") + "},"
+                  + "{\"name\":\"NoCap-Setup.exe\",\"size\":" + size + ",\"browser_download_url\":\"" + root + "download/" + tag + "/NoCap-Setup.exe\"},"
+                  + "{\"name\":\"SHA256SUMS\",\"size\":200,\"browser_download_url\":\"" + root + "download/" + tag + "/SHA256SUMS\"}]"
                 : "[]";
-            return "{\"tag_name\":\"" + tag + "\",\"name\":\"NoCap " + tag + "\",\"html_url\":\"https://github.com/TechSavage1989/NoCap/releases/tag/" + tag + "\",\"draft\":false,\"prerelease\":false,\"body\":\"" + esc(notes) + "\",\"assets\":" + assets + "}";
+            return "{\"tag_name\":\"" + tag + "\",\"name\":\"NoCap " + tag + "\",\"html_url\":\"" + root + "tag/" + tag + "\",\"draft\":false,\"prerelease\":false,\"body\":\"" + esc(notes) + "\",\"assets\":" + assets + "}";
         }
 
         private static Func<HttpRequestMessage, HttpResponseMessage> ReleaseResponder(string tag, string notes, bool ok) => req =>
@@ -501,11 +502,46 @@ namespace NoCap
                 Check(svc.State.Kind == UpdateKind.Error && svc.State.Message.Contains("isn't ready"), "a release without the download waits instead of offering it");
             }
 
+            TestRepositoryMove(settings);
+
             using (var svc = new UpdateService(settings.Clone(), new FakeHandler(ReleaseResponder("v9.1.0", "", true))))
             {
                 Wait(svc.CheckAsync(true));
                 svc.Postpone("9.1.0");
                 Check(svc.IsPostponed("9.1.0") && !svc.IsPostponed("9.2.0"), "Later postpones only that version");
+            }
+        }
+
+        // The repository moves from TechSavage1989 to the TechSavageWorks organization. GitHub then answers the old
+        // API address from /repositories/<id>/... and lists links under the new owner; both owners must keep working.
+        private static void TestRepositoryMove(AppSettings settings)
+        {
+            const string oldDl = "https://github.com/TechSavage1989/NoCap/releases/download/v9.1.0/";
+            const string newDl = "https://github.com/TechSavageWorks/NoCap/releases/download/v9.1.0/";
+            Check(UpdateService.IsOwnAssetUrl(oldDl + "NoCap.exe", "NoCap.exe"), "move: an asset under TechSavage1989 is accepted");
+            Check(UpdateService.IsOwnAssetUrl(newDl + "NoCap.exe", "NoCap.exe"), "move: an asset under TechSavageWorks is accepted");
+            Check(!UpdateService.IsOwnAssetUrl("https://github.com/evil/NoCap/releases/download/v9.1.0/NoCap.exe", "NoCap.exe"), "move: an asset under another owner is refused");
+            Check(!UpdateService.IsOwnAssetUrl("https://github.com/TechSavageWorks/Other/releases/download/v9.1.0/NoCap.exe", "NoCap.exe"), "move: another repository is refused");
+            Check(!UpdateService.IsOwnAssetUrl("http://github.com/TechSavageWorks/NoCap/releases/download/v9.1.0/NoCap.exe", "NoCap.exe"), "move: plain http is refused");
+            Check(!UpdateService.IsOwnAssetUrl(newDl + "NoCap-Setup.exe", "NoCap.exe"), "move: a link to a different file is refused");
+            Check(UpdateService.SafeReleaseUrl("https://github.com/TechSavage1989/NoCap/releases/tag/v9.1.0") == "https://github.com/TechSavage1989/NoCap/releases/tag/v9.1.0", "move: an old-owner release link is kept");
+            Check(UpdateService.SafeReleaseUrl("https://github.com/TechSavageWorks/NoCap/releases/tag/v9.1.0") == "https://github.com/TechSavageWorks/NoCap/releases/tag/v9.1.0", "move: a TechSavageWorks release link is kept");
+            Check(UpdateService.SafeReleaseUrl("https://github.com/evil/NoCap/releases/tag/v9.1.0") == UpdateService.ReleasesPage, "move: another owner's release link falls back to NoCap's releases page");
+            Check(UpdateService.ApiUrl == "https://api.github.com/repos/TechSavage1989/NoCap/releases/latest", "move: the feed stays on the old address until the move (GitHub redirects it)");
+
+            // after the move: the API answer comes from /repositories/<id>/ and every link names TechSavageWorks
+            var moved = new FakeHandler(req =>
+            {
+                var r = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(ReleaseJson("v9.1.0", "", owner: "TechSavageWorks")) };
+                r.RequestMessage = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repositories/1234567890/releases/latest");
+                return r;
+            });
+            using (var svc = new UpdateService(settings.Clone(), moved))
+            {
+                Wait(svc.CheckAsync(manual: true));
+                var s = svc.State;
+                Check(s.Kind == UpdateKind.Available && s.Latest == "9.1.0", "move: a release served from /repositories/<id> under TechSavageWorks is offered (" + s.Kind + " " + s.Message + ")");
+                Check(s.ReleaseUrl == "https://github.com/TechSavageWorks/NoCap/releases/tag/v9.1.0", "move: the release link under TechSavageWorks is kept");
             }
         }
 
@@ -544,6 +580,22 @@ namespace NoCap
                 Wait(svc.CheckAsync(true));
                 Wait(svc.DownloadAsync());
                 Check(svc.State.Kind == UpdateKind.Error && svc.State.Message.Contains("unexpected address"), "an asset link outside NoCap's releases is refused: " + svc.State.Message);
+            }
+
+            // 3b. after the repository move: TechSavageWorks links download, another owner's are refused
+            var moved = DownloadHandler("v9.1.0", exe, realHash, owner: "TechSavageWorks");
+            using (var svc = new UpdateService(settings, moved))
+            {
+                Wait(svc.CheckAsync(true));
+                Wait(svc.DownloadAsync());
+                Check(svc.State.Kind == UpdateKind.Error && svc.State.Message.Contains("not 9.1.0"), "move: a TechSavageWorks download passes the address, hash, PE and product checks: " + svc.State.Message);
+            }
+            var evil = DownloadHandler("v9.1.0", exe, realHash, owner: "evil");
+            using (var svc = new UpdateService(settings, evil))
+            {
+                Wait(svc.CheckAsync(true));
+                Wait(svc.DownloadAsync());
+                Check(svc.State.Kind == UpdateKind.Error && svc.State.Message.Contains("unexpected address"), "move: a download listed under another owner is refused: " + svc.State.Message);
             }
 
             // 4. correct checksum: progress reported, then the version check catches a wrong build
@@ -588,10 +640,10 @@ namespace NoCap
             using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "").ToLowerInvariant();
         }
 
-        private static FakeHandler DownloadHandler(string tag, byte[] exe, string sumsHash, string redirectTo = null) => new FakeHandler(req =>
+        private static FakeHandler DownloadHandler(string tag, byte[] exe, string sumsHash, string redirectTo = null, string owner = "TechSavage1989") => new FakeHandler(req =>
         {
             string url = req.RequestUri.ToString();
-            if (url.Contains("api.github.com")) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(ReleaseJson(tag, SampleNotes, size: exe.Length)) };
+            if (url.Contains("api.github.com")) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(ReleaseJson(tag, SampleNotes, size: exe.Length, owner: owner)) };
             if (url.EndsWith("/SHA256SUMS")) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(sumsHash + "  NoCap.exe\n" + sumsHash + "  NoCap-Setup.exe\n") };
             var r = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(exe) };
             // GitHub redirects downloads to its asset host; the final address is what gets checked
