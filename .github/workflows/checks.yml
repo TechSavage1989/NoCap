@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      print_screenshots:
+        description: 'Print the README screenshots into the log (base64 zip) so they can be copied into docs/images'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,6 +58,22 @@ jobs:
           $p = Start-Process src/NoCap/bin/Release/net48/NoCap.exe -ArgumentList '--self-test', "`"$out`"" -Wait -PassThru
           Get-Content (Join-Path $out 'self-test.txt')
           if ($p.ExitCode -ne 0) { throw "self-test failed with exit code $($p.ExitCode)" }
+
+      - name: Print README screenshots
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.print_screenshots }}
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'nocap-selftest'
+          $zip = Join-Path $env:RUNNER_TEMP 'screenshots.zip'
+          $files = Get-ChildItem $out -Recurse -Filter *.png | Where-Object { $_.Length -lt 400KB }
+          $files | ForEach-Object { Write-Host ("{0}  {1} KB" -f $_.FullName.Substring($out.Length), [int]($_.Length / 1KB)) }
+          $stage = Join-Path $env:RUNNER_TEMP 'screenshots'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          foreach ($f in $files) { Copy-Item $f.FullName (Join-Path $stage ($f.FullName.Substring($out.Length + 1) -replace '[\\/]', '__')) }
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
+          Write-Host 'NOCAP-SCREENSHOTS-BEGIN'
+          [Convert]::ToBase64String([IO.File]::ReadAllBytes($zip)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Host $_ }
+          Write-Host 'NOCAP-SCREENSHOTS-END'
 
       - name: Build the installer
         shell: pwsh

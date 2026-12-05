@@ -84,6 +84,55 @@ namespace NoCap
         [DataMember(Order = 20)] public bool PlayCaptureSound { get; set; }
         [DataMember(Order = 21)] public bool ShowMagnifier { get; set; }
 
+        // ---- capture modes (100-149) ----
+        [DataMember(Order = 100)] public int FixedRegionWidth { get; set; }
+        [DataMember(Order = 101)] public int FixedRegionHeight { get; set; }
+        [DataMember(Order = 102)] public int CaptureDelaySeconds { get; set; }
+        [DataMember(Order = 103)] public bool MultiRegionTransparent { get; set; }
+        [DataMember(Order = 104)] public int ScrollMaxLength { get; set; }
+        [DataMember(Order = 105)] public int ScrollStepDelayMs { get; set; }
+        [DataMember(Order = 106)] public bool ScrollHorizontal { get; set; }
+        [DataMember(Order = 107)] public List<NoCap.Capture.CapturePreset> CapturePresets { get; set; }
+        // ---- end capture modes ----
+        // editor (150-199)
+        [DataMember(Order = 150)] public bool EditorOpenInTabs { get; set; }
+        [DataMember(Order = 151)] public List<NoCap.Editor.QuickStyle> EditorStyles { get; set; }
+        [DataMember(Order = 152)] public List<string> EditorRecentColors { get; set; }
+        [DataMember(Order = 153)] public bool EditorShowRecent { get; set; }
+        [DataMember(Order = 154)] public string EditorFont { get; set; }
+        [DataMember(Order = 155)] public string EditorFill { get; set; }
+        [DataMember(Order = 156)] public bool EditorShadow { get; set; }
+        [DataMember(Order = 157)] public string EditorRedactStyle { get; set; }
+        [DataMember(Order = 158)] public double EditorFontSize { get; set; }
+        // ---- output (200-249) ----
+        /// <summary>PDF page: "image" (the capture's size at 96 dpi), "a4" or "letter" (fitted and centred).</summary>
+        [DataMember(Order = 200)] public string PdfPageSize { get; set; }
+        /// <summary>Send to > Open with programs. Null until first seeded with editors found on this PC.</summary>
+        [DataMember(Order = 201)] public List<OpenWithProgram> OpenWithPrograms { get; set; }
+        /// <summary>Word and PowerPoint add to the open document or presentation instead of a new one.</summary>
+        [DataMember(Order = 202)] public bool OfficeUseActiveDocument { get; set; }
+        [DataMember(Order = 203)] public bool AfterCapturePrint { get; set; }
+        /// <summary>Name of an Open with program to run on every capture, or empty.</summary>
+        [DataMember(Order = 204)] public string AfterCaptureOpenWith { get; set; }
+        // ---- library and text recognition (250-299) ----
+        [DataMember(Order = 250)] public bool GrabTextKeepLineBreaks { get; set; }
+        [DataMember(Order = 251)] public bool LibraryReadText { get; set; }
+        [DataMember(Order = 252)] public int LibraryTileSize { get; set; }
+        [DataMember(Order = 253)] public string LibrarySort { get; set; }
+        [DataMember(Order = 254)] public string OcrLanguage { get; set; }
+        // ---- end library ----
+        // ---- recording (300-349); read through Recording.RecordingSettings, which clamps them ----
+        [DataMember(Order = 300)] public int RecordFps { get; set; }
+        [DataMember(Order = 301)] public string RecordQuality { get; set; }
+        [DataMember(Order = 302)] public bool RecordMicrophone { get; set; }
+        [DataMember(Order = 303)] public bool RecordSystemAudio { get; set; }
+        [DataMember(Order = 304)] public bool RecordShowCursor { get; set; }
+        [DataMember(Order = 305)] public bool RecordCountdown { get; set; }
+        [DataMember(Order = 306)] public int GifFps { get; set; }
+        [DataMember(Order = 307)] public int GifMaxWidth { get; set; }
+        [DataMember(Order = 308)] public int GifMaxSeconds { get; set; }
+        [DataMember(Order = 309)] public bool GifDither { get; set; }
+
         public ExtensionDataObject ExtensionData { get; set; }
 
         public AppSettings() => SetDefaults();
@@ -107,6 +156,37 @@ namespace NoCap
             EditorStroke = 4;
             JpegQuality = 90;
             ShowMagnifier = true;
+            // capture modes
+            FixedRegionWidth = 1280;
+            FixedRegionHeight = 720;
+            CaptureDelaySeconds = 3;
+            MultiRegionTransparent = true;
+            ScrollMaxLength = 20000;
+            ScrollStepDelayMs = 250;
+            CapturePresets = NoCap.Capture.CapturePresets.Samples();
+            // editor
+            EditorOpenInTabs = true;
+            EditorShowRecent = true;
+            EditorFont = "Segoe UI";
+            EditorFill = "";
+            EditorRedactStyle = "Pixelate";
+            PdfPageSize = "image"; // output
+            // library and text recognition
+            GrabTextKeepLineBreaks = true;
+            LibraryReadText = true;
+            LibraryTileSize = 180;
+            LibrarySort = "Newest";
+            OcrLanguage = "";
+            // recording (300-349)
+            RecordFps = Environment.OSVersion.Version < new Version(6, 2) ? 15 : 30; // Windows 7: lighter default
+            RecordQuality = "Medium";
+            RecordSystemAudio = true;
+            RecordShowCursor = true;
+            RecordCountdown = true;
+            GifFps = 10;
+            GifMaxWidth = 800;
+            GifMaxSeconds = 30;
+            GifDither = true;
         }
 
         public static readonly IReadOnlyDictionary<CaptureAction, string> DefaultHotkeys = new Dictionary<CaptureAction, string>
@@ -115,6 +195,14 @@ namespace NoCap
             [CaptureAction.LastRegion] = "Shift+PrintScreen",
             [CaptureAction.FullScreen] = "Ctrl+PrintScreen",
             [CaptureAction.ActiveWindow] = "Alt+PrintScreen",
+            // capture modes
+            [CaptureAction.DelayedRegion] = "Ctrl+Shift+PrintScreen",
+            [CaptureAction.Scrolling] = "Ctrl+Alt+PrintScreen",
+            [CaptureAction.GrabText] = "",      // library area: no default, pick one in Settings > Hotkeys
+            [CaptureAction.OpenLibrary] = "",
+            // recording: no default keys, the user picks them
+            [CaptureAction.RecordVideo] = "",
+            [CaptureAction.RecordGif] = "",
         };
 
         public string EffectiveCaptureFolder => string.IsNullOrWhiteSpace(CaptureFolder) ? AppPaths.DefaultCaptureFolder : CaptureFolder;

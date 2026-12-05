@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -9,21 +10,21 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using Path = System.IO.Path;
 using Microsoft.Win32;
+using NoCap.Capture;
 using NoCap.Themes;
 using NoCap.Ui;
 
 namespace NoCap.Editor
 {
-    /// <summary>Markup editor. Opens at the capture's real size, or the same aspect ratio fitted to the work area.</summary>
-    internal sealed class EditorWindow : Window
+    /// <summary>
+    /// Markup editor. Opens at the capture's real size, or the same aspect ratio fitted to the work area.
+    /// Holds one or more images as tabs, each with its own undo history. Input handling is in EditorWindow.Input.cs,
+    /// the properties panel and menus in EditorWindow.Panel.cs.
+    /// </summary>
+    internal sealed partial class EditorWindow : Window
     {
-        private sealed class State
-        {
-            public BitmapSource Image;
-            public List<Annotation> Items;
-        }
-
         private static readonly (string Name, string Hex)[] Palette =
         {
             ("Red", "#E53935"), ("Orange", "#FB8C00"), ("Yellow", "#FDD835"), ("Green", "#43A047"),
@@ -32,73 +33,95 @@ namespace NoCap.Editor
 
         private readonly AppSettings _settings;
         private readonly Action _saveSettings;
-        private BitmapSource _image;
-        private List<Annotation> _items = new List<Annotation>();
-        private readonly Stack<State> _undo = new Stack<State>();
-        private readonly Stack<State> _redo = new Stack<State>();
-        private string _savedPath;
-        private bool _dirty;
+        private readonly List<EditorDocument> _docs = new List<EditorDocument>();
+        private EditorDocument _doc;
+        private bool _closing;
 
+        // tool defaults (also what a new item gets)
         private Tool _tool = Tool.Arrow;
         private Color _colour;
         private double _stroke;
+        private Color _fill;
+        private string _font;
+        private double _fontPx;
+        private bool _shadow;
+        private ShapeKind _calloutShape = ShapeKind.Rounded;
+        private ShapeKind _focusShape = ShapeKind.Ellipse;
+        private double _magnifyZoom = 2;
+        private string _stampId = "check";
+        private byte[] _stampData;
+        private bool _cutHorizontal = true;
+        private SeamStyle _seam = SeamStyle.Torn;
         private double _zoom = 1;
 
         // visuals
         private readonly Grid _surface = new Grid();
         private readonly Image _imageView = new Image { Stretch = Stretch.Fill };
         private readonly Canvas _layer = new Canvas { ClipToBounds = true };
+        private readonly Canvas _editLayer = new Canvas();
         private readonly Canvas _overlay = new Canvas { IsHitTestVisible = false };
         private readonly ScaleTransform _scale = new ScaleTransform();
         private readonly ScrollViewer _scroller = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
         private readonly Dictionary<Tool, ToggleButton> _toolButtons = new Dictionary<Tool, ToggleButton>();
-        private readonly List<ToggleButton> _swatches = new List<ToggleButton>();
         private readonly TextBlock _sizeText = new TextBlock();
         private readonly TextBlock _zoomText = new TextBlock();
         private readonly Button _pathButton;
         private readonly TextBlock _statusText = new TextBlock();
-        private Button _undoButton, _redoButton;
+        private Button _undoButton, _redoButton, _redactButton, _grabButton, _recentToggle;
         private ToggleButton _themeToggle;
+        private readonly Border _tabHost = new Border();
+        private readonly StackPanel _tabPanel = new StackPanel { Orientation = Orientation.Horizontal };
+        private readonly Border _recentHost = new Border();
+        private readonly StackPanel _recentPanel = new StackPanel { Orientation = Orientation.Horizontal };
+        private readonly StackPanel _props = new StackPanel();
+        private int _recentGeneration;
+        private DateTime _recentLoaded = DateTime.MinValue;
 
-        // interaction
-        private Annotation _draft;
-        private Annotation _selected;
-        private Point _dragStart;
-        private bool _dragging;
-        private Point _moveOrigin;
-        private TextBox _textEditor;
+        public BitmapSource CurrentImage => _doc.Image;
+        public IReadOnlyList<Annotation> Items => _doc.Items;
+        public IReadOnlyList<EditorDocument> Tabs => _docs;
+        public int ActiveTab => _docs.IndexOf(_doc);
+        public Tool CurrentTool => _tool;
 
-        public BitmapSource CurrentImage => _image;
-        public IReadOnlyList<Annotation> Items => _items;
+        /// <summary>Where the current tab's capture came from (null when opened from a file).</summary>
+        public CaptureInfo Info { get; private set; }
 
-        public EditorWindow(BitmapSource image, string savedPath, string title, AppSettings settings, Action saveSettings)
+        public EditorWindow(BitmapSource image, string savedPath, string title, AppSettings settings, Action saveSettings, CaptureInfo info = null)
         {
-            _image = image ?? throw new ArgumentNullException(nameof(image));
-            _savedPath = savedPath;
+            if (image == null) throw new ArgumentNullException(nameof(image));
             _settings = settings;
             _saveSettings = saveSettings;
-            _colour = ParseColour(settings.EditorColor);
+            Info = info;
+            _colour = ImageOps.ParseColour(settings.EditorColor, Color.FromRgb(0xE5, 0x39, 0x35));
             _stroke = Math.Max(1, settings.EditorStroke);
+            _fill = ImageOps.ParseColour(settings.EditorFill, Colors.Transparent);
+            _font = string.IsNullOrWhiteSpace(settings.EditorFont) ? "Segoe UI" : settings.EditorFont;
+            _fontPx = Math.Max(0, settings.EditorFontSize);
+            _shadow = settings.EditorShadow;
 
             Style = (Style)Application.Current.Resources["NcWindow"];
-            Title = string.IsNullOrWhiteSpace(title) ? "NoCap editor" : title + " - NoCap";
             Icon = AppIcons.WindowIcon;
-            MinWidth = 560; MinHeight = 360;
+            MinWidth = 640; MinHeight = 420;
             ShowActivated = true;
 
-            var root = new DockPanel { LastChildFill = true };
-            root.Children.Add(BuildToolbar());
             _pathButton = new Button { Style = (Style)Application.Current.Resources["Nc.Link"], MinHeight = 22, Padding = new Thickness(4, 0, 4, 0), ToolTip = "Click to copy the file path" };
-            _pathButton.Click += (s, e) => { if (_savedPath != null) Flash(ClipboardHelper.TrySetText(_savedPath) ? "Path copied" : "Clipboard busy, try again"); };
+            _pathButton.Click += (s, e) => { var p = _doc.SavedPath ?? _doc.ProjectPath; if (p != null) Flash(ClipboardHelper.TrySetText(p) ? "Path copied" : "Clipboard busy, try again"); };
+
+            var root = new DockPanel { LastChildFill = true };
+            root.Children.Add(BuildTabStrip());
+            root.Children.Add(BuildToolbar());
             root.Children.Add(BuildStatusBar());
+            root.Children.Add(BuildRecentStrip());
+            root.Children.Add(BuildPropertiesPanel());
 
             _surface.Children.Add(_imageView);
             _surface.Children.Add(_layer);
+            _surface.Children.Add(_editLayer);
             _surface.Children.Add(_overlay);
             _surface.LayoutTransform = _scale;
             _surface.HorizontalAlignment = HorizontalAlignment.Center;
             _surface.VerticalAlignment = VerticalAlignment.Center;
-            _surface.Background = Brushes.Transparent;
+            _surface.Background = Checkerboard();
             _surface.Cursor = Cursors.Cross;
             RenderOptions.SetBitmapScalingMode(_imageView, BitmapScalingMode.HighQuality);
             var canvasHost = new Border { Padding = new Thickness(12), Child = _surface };
@@ -111,20 +134,53 @@ namespace NoCap.Editor
             _surface.MouseLeftButtonDown += OnDown;
             _surface.MouseMove += OnMove;
             _surface.MouseLeftButtonUp += OnUp;
+            _surface.LostMouseCapture += (s, e) => { if (_mode != DragMode.None) OnUp(s, null); };
             _scroller.PreviewMouseWheel += OnWheel;
             PreviewKeyDown += OnKey;
             Closing += OnClosing;
+            Closed += (s, e) => { _closing = true; ThemeManager.Changed -= OnThemeChanged; };
             SourceInitialized += (s, e) => ThemeManager.ApplyTitleBar(this);
             ThemeManager.Changed += OnThemeChanged;
-            Closed += (s, e) => ThemeManager.Changed -= OnThemeChanged;
+            Loaded += (s, e) => RefreshRecent(force: true);
+            Activated += (s, e) => { RefreshSmartButtons(); if ((DateTime.Now - _recentLoaded).TotalSeconds > 8) RefreshRecent(force: false); };
+            ContentRendered += (s, e) => FitAfterLayout();
 
+            _doc = new EditorDocument { Image = ImageOps.Normalize(image), SavedPath = savedPath, Title = title, Info = info };
+            _docs.Add(_doc);
             LoadImage();
             SelectTool(Tool.Arrow);
             SizeToCapture();
-            UpdatePathText();
+            UpdateTitleAndPath();
+            RefreshTabs();
+            RefreshSmartButtons();
+        }
+
+        private static Brush Checkerboard()
+        {
+            var g = new DrawingGroup();
+            g.Children.Add(new GeometryDrawing(new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF)), null, new RectangleGeometry(new Rect(0, 0, 16, 16))));
+            var dark = new GeometryGroup();
+            dark.Children.Add(new RectangleGeometry(new Rect(0, 0, 8, 8)));
+            dark.Children.Add(new RectangleGeometry(new Rect(8, 8, 8, 8)));
+            g.Children.Add(new GeometryDrawing(new SolidColorBrush(Color.FromRgb(0xE3, 0xE3, 0xE3)), null, dark));
+            var b = new DrawingBrush(g) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, 16, 16), ViewportUnits = BrushMappingMode.Absolute };
+            b.Freeze();
+            return b;
         }
 
         // ---------- layout ----------
+
+        private UIElement BuildTabStrip()
+        {
+            _tabHost.BorderThickness = new Thickness(0, 0, 0, 1);
+            _tabHost.Padding = new Thickness(6, 4, 6, 0);
+            _tabHost.SetResourceReference(Border.BackgroundProperty, "Nc.Ground");
+            _tabHost.SetResourceReference(Border.BorderBrushProperty, "Nc.Line");
+            DockPanel.SetDock(_tabHost, Dock.Top);
+            _tabHost.Child = new ScrollViewer { Content = _tabPanel, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+            _tabHost.Visibility = Visibility.Collapsed;
+            return _tabHost;
+        }
 
         private UIElement BuildToolbar()
         {
@@ -134,17 +190,22 @@ namespace NoCap.Editor
             DockPanel.SetDock(bar, Dock.Top);
 
             var dock = new DockPanel();
-            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+            var right = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Right };
             DockPanel.SetDock(right, Dock.Right);
 
-            _themeToggle = new ToggleButton { Style = (Style)Application.Current.Resources["Nc.Tool"], ToolTip = "Switch light or dark theme", Margin = new Thickness(0, 0, 6, 0) };
+            _themeToggle = new ToggleButton { Style = (Style)Application.Current.Resources["Nc.Tool"], ToolTip = "Switch light or dark theme", Margin = new Thickness(0, 0, 4, 0) };
             _themeToggle.Click += (s, e) => ToggleTheme();
             UpdateThemeToggle();
             right.Children.Add(_themeToggle);
-
-            var copy = new Button { Content = Icons.WithText(Icons.Copy, "Copy"), ToolTip = "Copy the image (Ctrl+C)", Margin = new Thickness(0, 0, 6, 0) };
+            right.Children.Add(IconButton(Icons.Folder, "Open an image or NoCap project in a new tab (Ctrl+O)", OpenWithDialog));
+            Button send = null;
+            send = new Button { Content = Icons.WithText(EditorIcons.Send, "Send to"), ToolTip = "Send the finished image to another app or place", Margin = new Thickness(2, 0, 6, 0) };
+            send.Click += (s, e) => ShowSendTo(send);
+            AutomationName(send, "Send to");
+            right.Children.Add(send);
+            var copy = new Button { Content = Icons.WithText(Icons.Copy, "Copy"), ToolTip = "Copy the finished image (Ctrl+C)", Margin = new Thickness(0, 0, 6, 0) };
             copy.Click += (s, e) => CopyToClipboard();
-            var saveAs = new Button { Content = Icons.WithText(Icons.Folder, "Save as"), ToolTip = "Save a copy somewhere else (Ctrl+Shift+S)", Margin = new Thickness(0, 0, 6, 0) };
+            var saveAs = new Button { Content = Icons.WithText(Icons.Folder, "Save as"), ToolTip = "Save a copy, or a NoCap project that keeps the markup editable (Ctrl+Shift+S)", Margin = new Thickness(0, 0, 6, 0) };
             saveAs.Click += (s, e) => SaveAs();
             var save = new Button { Content = Icons.WithText(Icons.Save, "Save"), Style = (Style)Application.Current.Resources["Nc.Primary"], ToolTip = "Save changes (Ctrl+S)" };
             save.Click += (s, e) => Save();
@@ -152,52 +213,57 @@ namespace NoCap.Editor
             dock.Children.Add(right);
 
             var tools = new WrapPanel { Orientation = Orientation.Horizontal };
-            AddTool(tools, Tool.Select, Icons.Select, "Select and move (V)");
-            AddTool(tools, Tool.Arrow, Icons.Arrow, "Arrow (A)");
-            AddTool(tools, Tool.Line, Icons.Line, "Line (L)");
-            AddTool(tools, Tool.Rectangle, Icons.Rectangle, "Rectangle (R)");
-            AddTool(tools, Tool.Ellipse, Icons.Ellipse, "Ellipse (E)");
-            AddTool(tools, Tool.Highlight, Icons.Highlight, "Highlight (H)");
-            AddTool(tools, Tool.Text, Icons.Text, "Text (T)");
-            AddTool(tools, Tool.Step, Icons.Step, "Numbered step (N)");
-            AddTool(tools, Tool.Pixelate, Icons.Pixelate, "Pixelate to hide details (P)");
-            AddTool(tools, Tool.Crop, Icons.Crop, "Crop (C)");
-            tools.Children.Add(Separator());
-
-            foreach (var (name, hex) in Palette)
-            {
-                var c = ParseColour(hex);
-                var sw = new ToggleButton
-                {
-                    Style = (Style)Application.Current.Resources["Nc.Tool"], ToolTip = name, Padding = new Thickness(4), Tag = c,
-                    Content = new Border { Width = 16, Height = 16, CornerRadius = new CornerRadius(8), Background = new SolidColorBrush(c), BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0x80, 0x80, 0x80)) },
-                };
-                AutomationName(sw, name + " colour");
-                sw.Click += (s, e) => { _colour = (Color)((FrameworkElement)s).Tag; _settings.EditorColor = hex; RecolourSelection(); UpdateSwatches(); };
-                _swatches.Add(sw);
-                tools.Children.Add(sw);
-            }
-
-            var stroke = new ComboBox { Width = 84, Margin = new Thickness(6, 0, 0, 0), ToolTip = "Line width", VerticalAlignment = VerticalAlignment.Center };
-            foreach (var w in new[] { 2, 3, 4, 6, 8, 12 }) stroke.Items.Add(new ComboBoxItem { Content = w + " px", Tag = (double)w });
-            stroke.SelectedItem = stroke.Items.Cast<ComboBoxItem>().OrderBy(i => Math.Abs((double)i.Tag - _stroke)).First();
-            stroke.SelectionChanged += (s, e) => { _stroke = (double)((ComboBoxItem)stroke.SelectedItem).Tag; _settings.EditorStroke = _stroke; RestrokeSelection(); };
-            AutomationName(stroke, "Line width");
-            tools.Children.Add(stroke);
-            tools.Children.Add(Separator());
+            tools.Children.Add(Group(
+                AddTool(Tool.Select, Icons.Select, "Select, move and resize (V)")));
+            tools.Children.Add(Group(
+                AddTool(Tool.Arrow, Icons.Arrow, "Arrow (A)"),
+                AddTool(Tool.Line, Icons.Line, "Line (L)"),
+                AddTool(Tool.Rectangle, Icons.Rectangle, "Rectangle (R)"),
+                AddTool(Tool.Ellipse, Icons.Ellipse, "Ellipse (E)"),
+                AddTool(Tool.Pen, EditorIcons.Pen, "Freehand pen (P)"),
+                AddTool(Tool.Highlight, Icons.Highlight, "Highlight (H)")));
+            tools.Children.Add(Group(
+                AddTool(Tool.Text, Icons.Text, "Text (T)"),
+                AddTool(Tool.Callout, EditorIcons.Callout, "Callout: text in a bubble with a tail you can drag (K)"),
+                AddTool(Tool.Step, Icons.Step, "Numbered step (N)"),
+                AddTool(Tool.Stamp, EditorIcons.Stamp, "Stamp (S)")));
+            tools.Children.Add(Group(
+                AddTool(Tool.Blur, EditorIcons.Blur, "Blur to hide details (B)"),
+                AddTool(Tool.Pixelate, Icons.Pixelate, "Pixelate to hide details (X)"),
+                AddTool(Tool.Spotlight, EditorIcons.Spotlight, "Spotlight: dim everything else (G)"),
+                AddTool(Tool.Magnify, EditorIcons.Magnify, "Magnify: drag over the area to enlarge (M)")));
+            Button imageMenu = null, effectsMenu = null;
+            imageMenu = MenuButton(EditorIcons.ImageOps, "Image: resize, rotate, flip, trim", () => ShowImageMenu(imageMenu));
+            effectsMenu = MenuButton(EditorIcons.Effects, "Effects: border, shadow, torn edges", () => ShowEffectsMenu(effectsMenu));
+            tools.Children.Add(Group(
+                AddTool(Tool.Crop, Icons.Crop, "Crop (C)"),
+                AddTool(Tool.CutOut, EditorIcons.CutOut, "Cut out a strip (U)"),
+                imageMenu, effectsMenu));
+            _redactButton = IconButton(EditorIcons.Redact, "Smart redact: hide emails, addresses and serial numbers", null);
+            _redactButton.Click += async (s, e) => await SmartRedactAsync();
+            _grabButton = IconButton(EditorIcons.GrabText, "Grab text: copy the text in this image", null);
+            _grabButton.Click += async (s, e) => await GrabTextAsync();
+            tools.Children.Add(Group(AddTool(Tool.Eyedropper, EditorIcons.Eyedropper, "Pick a colour from the image (I)"), _redactButton, _grabButton));
 
             _undoButton = IconButton(Icons.Undo, "Undo (Ctrl+Z)", Undo);
             _redoButton = IconButton(Icons.Redo, "Redo (Ctrl+Y)", Redo);
-            tools.Children.Add(_undoButton);
-            tools.Children.Add(_redoButton);
-            tools.Children.Add(IconButton(Icons.Fit, "Fit to window (Ctrl+0)", () => SetZoom(FitZoom())));
             var actual = new Button { Content = "1:1", ToolTip = "Actual pixels (Ctrl+1)", MinWidth = 40, Margin = new Thickness(2, 0, 2, 0) };
             actual.Click += (s, e) => SetZoom(1);
-            tools.Children.Add(actual);
+            AutomationName(actual, "Actual pixels");
+            tools.Children.Add(Group(_undoButton, _redoButton, IconButton(Icons.Fit, "Fit to window (Ctrl+0)", () => SetZoom(FitZoom())), actual));
             dock.Children.Add(tools);
             bar.Child = dock;
-            UpdateSwatches();
             return bar;
+        }
+
+        private UIElement Group(params UIElement[] children)
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 1, 0, 1) };
+            foreach (var c in children) sp.Children.Add(c);
+            var sep = new Rectangle { Width = 1, Height = 22, Margin = new Thickness(6, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+            sep.SetResourceReference(Shape.FillProperty, "Nc.Line");
+            sp.Children.Add(sep);
+            return sp;
         }
 
         private UIElement BuildStatusBar()
@@ -213,70 +279,129 @@ namespace NoCap.Editor
                 t.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
             }
             _statusText.SetResourceReference(TextBlock.ForegroundProperty, "Nc.Success");
-            DockPanel.SetDock(_sizeText, Dock.Left); DockPanel.SetDock(_zoomText, Dock.Left); DockPanel.SetDock(_statusText, Dock.Right);
-            dock.Children.Add(_sizeText); dock.Children.Add(_zoomText); dock.Children.Add(_statusText);
+            _recentToggle = new Button { Style = (Style)Application.Current.Resources["Nc.Link"], MinHeight = 22, Padding = new Thickness(4, 0, 4, 0) };
+            _recentToggle.Click += (s, e) => { _settings.EditorShowRecent = !_settings.EditorShowRecent; _saveSettings?.Invoke(); RefreshRecent(force: true); };
+            DockPanel.SetDock(_sizeText, Dock.Left); DockPanel.SetDock(_zoomText, Dock.Left); DockPanel.SetDock(_recentToggle, Dock.Right); DockPanel.SetDock(_statusText, Dock.Right);
+            dock.Children.Add(_sizeText); dock.Children.Add(_zoomText); dock.Children.Add(_recentToggle); dock.Children.Add(_statusText);
             _pathButton.HorizontalAlignment = HorizontalAlignment.Left;
             dock.Children.Add(_pathButton);
             bar.Child = dock;
             return bar;
         }
 
-        private static void AutomationName(DependencyObject d, string name) => System.Windows.Automation.AutomationProperties.SetName(d, name);
-
-        private UIElement Separator()
+        private UIElement BuildRecentStrip()
         {
-            var r = new Rectangle { Width = 1, Height = 22, Margin = new Thickness(6, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
-            r.SetResourceReference(Shape.FillProperty, "Nc.Line");
-            return r;
+            _recentHost.BorderThickness = new Thickness(0, 1, 0, 0);
+            _recentHost.Padding = new Thickness(8, 6, 8, 6);
+            _recentHost.SetResourceReference(Border.BackgroundProperty, "Nc.Ground");
+            _recentHost.SetResourceReference(Border.BorderBrushProperty, "Nc.Line");
+            DockPanel.SetDock(_recentHost, Dock.Bottom);
+            var dock = new DockPanel();
+            var label = new TextBlock { Text = "Recent", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(2, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
+            DockPanel.SetDock(label, Dock.Left);
+            dock.Children.Add(label);
+            dock.Children.Add(new ScrollViewer { Content = _recentPanel, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Height = 70 });
+            _recentHost.Child = dock;
+            return _recentHost;
         }
 
-        private void AddTool(Panel host, Tool tool, string icon, string tip)
+        internal static void AutomationName(DependencyObject d, string name) => System.Windows.Automation.AutomationProperties.SetName(d, name);
+
+        private ToggleButton AddTool(Tool tool, string icon, string tip)
         {
             var b = new ToggleButton { Style = (Style)Application.Current.Resources["Nc.Tool"], Content = Icons.Make(icon), ToolTip = tip, Margin = new Thickness(0, 0, 2, 0) };
             AutomationName(b, tip);
             b.Click += (s, e) => SelectTool(tool);
             _toolButtons[tool] = b;
-            host.Children.Add(b);
+            return b;
         }
 
         private Button IconButton(string icon, string tip, Action action)
         {
             var b = new Button { Content = Icons.Make(icon), ToolTip = tip, MinWidth = 32, Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(2, 0, 2, 0) };
             AutomationName(b, tip);
-            b.Click += (s, e) => action();
+            if (action != null) b.Click += (s, e) => action();
             return b;
         }
+
+        private Button MenuButton(string icon, string tip, Action open)
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            sp.Children.Add(Icons.Make(icon));
+            sp.Children.Add(Icons.Make(EditorIcons.Chevron, 10));
+            var b = new Button { Content = sp, ToolTip = tip, MinWidth = 36, Padding = new Thickness(6, 0, 4, 0), Margin = new Thickness(2, 0, 2, 0) };
+            AutomationName(b, tip);
+            b.Click += (s, e) => open();
+            return b;
+        }
+
+        internal void RefreshSmartButtons()
+        {
+            if (_redactButton != null) _redactButton.Visibility = EditorExtensions.SmartRedact != null ? Visibility.Visible : Visibility.Collapsed;
+            if (_grabButton != null) _grabButton.Visibility = EditorExtensions.GrabText != null ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        public bool SmartRedactVisible => _redactButton.Visibility == Visibility.Visible;
+        public bool GrabTextVisible => _grabButton.Visibility == Visibility.Visible;
 
         // ---------- sizing ----------
 
         private double DpiScale => Dpi.For(this);
+        private const double PanelWidth = 236;
+
+        private double ChromeWidth => 16 + 24 + 4 + PanelWidth + 1;
+        private double ChromeHeight => 32 + 48 + 28 + 24 + 8 + (_settings.EditorShowRecent ? 84 : 0) + (_docs.Count > 1 ? 36 : 0);
 
         /// <summary>His rule: open at the capture's size; if it can't fit, keep its aspect ratio and fit the work area.</summary>
         private void SizeToCapture()
         {
             var work = SystemParameters.WorkArea;
             double dpi = Dpi.Scale;
-            double imgW = _image.PixelWidth / dpi, imgH = _image.PixelHeight / dpi;
-            const double chromeW = 16 + 24 + 4, chromeH = 32 + 48 + 28 + 24 + 8; // borders, padding, title bar, toolbar, status bar
-            double availW = work.Width - chromeW - 24, availH = work.Height - chromeH - 24;
+            double imgW = _doc.Image.PixelWidth / dpi, imgH = _doc.Image.PixelHeight / dpi;
+            double availW = work.Width - ChromeWidth - 24, availH = work.Height - ChromeHeight - 24;
             double fit = Math.Min(1, Math.Min(availW / imgW, availH / imgH));
             _zoom = fit;
-            Width = Math.Max(MinWidth, Math.Min(work.Width, imgW * fit + chromeW));
-            Height = Math.Max(MinHeight, Math.Min(work.Height, imgH * fit + chromeH));
+            _doc.Zoom = fit;
+            Width = Math.Max(MinWidth, Math.Min(work.Width, imgW * fit + ChromeWidth));
+            Height = Math.Max(MinHeight, Math.Min(work.Height, imgH * fit + ChromeHeight));
             Left = work.Left + (work.Width - Width) / 2;
             Top = work.Top + (work.Height - Height) / 2;
             WindowStartupLocation = WindowStartupLocation.Manual;
+            _autoBounds = new Rect(Left, Top, Width, Height);
             ApplyZoom();
+        }
+
+        private Rect _autoBounds;
+
+        /// <summary>The toolbar may wrap, so after the first layout grow the window to show the capture at its size, or fit it.</summary>
+        private void FitAfterLayout()
+        {
+            if (_scroller.ActualWidth < 10) return;
+            bool placedByUs = Math.Abs(Left - _autoBounds.Left) < 1 && Math.Abs(Top - _autoBounds.Top) < 1 && Math.Abs(Width - _autoBounds.Width) < 1 && Math.Abs(Height - _autoBounds.Height) < 1;
+            double dpi = DpiScale;
+            double needW = _doc.Image.PixelWidth * _zoom / dpi + 26, needH = _doc.Image.PixelHeight * _zoom / dpi + 26;
+            double shortW = needW - _scroller.ViewportWidth, shortH = needH - _scroller.ViewportHeight;
+            if (shortW <= 0 && shortH <= 0) return;
+            var work = SystemParameters.WorkArea;
+            if (WindowState == WindowState.Normal && placedByUs)
+            {
+                if (shortH > 0) { double h = Math.Min(work.Height, Height + shortH); Top = Math.Max(work.Top, Math.Min(Top, work.Bottom - h)); Height = h; }
+                if (shortW > 0) { double w = Math.Min(work.Width, Width + shortW); Left = Math.Max(work.Left, Math.Min(Left, work.Right - w)); Width = w; }
+                UpdateLayout();
+            }
+            if (needW > _scroller.ViewportWidth + 1 || needH > _scroller.ViewportHeight + 1) SetZoom(FitZoom());
         }
 
         private double FitZoom()
         {
             double dpi = DpiScale;
             double availW = Math.Max(50, _scroller.ActualWidth - 30), availH = Math.Max(50, _scroller.ActualHeight - 30);
-            return Math.Min(1, Math.Min(availW / (_image.PixelWidth / dpi), availH / (_image.PixelHeight / dpi)));
+            if (_scroller.ActualWidth < 1) { availW = Math.Max(50, Width - ChromeWidth); availH = Math.Max(50, Height - ChromeHeight); }
+            return Math.Min(1, Math.Min(availW / (_doc.Image.PixelWidth / dpi), availH / (_doc.Image.PixelHeight / dpi)));
         }
 
-        private void SetZoom(double z) { _zoom = Math.Max(0.05, Math.Min(8, z)); ApplyZoom(); }
+        private void SetZoom(double z) { _zoom = Math.Max(0.05, Math.Min(8, z)); _doc.Zoom = _zoom; ApplyZoom(); DrawSelection(); }
 
         private void ApplyZoom()
         {
@@ -299,271 +424,455 @@ namespace NoCap.Editor
 
         private void LoadImage()
         {
-            _imageView.Source = _image;
-            _imageView.Width = _image.PixelWidth; _imageView.Height = _image.PixelHeight;
-            _layer.Width = _overlay.Width = _image.PixelWidth;
-            _layer.Height = _overlay.Height = _image.PixelHeight;
-            _sizeText.Text = _image.PixelWidth + " × " + _image.PixelHeight + " px";
+            var img = _doc.Image;
+            _imageView.Source = img;
+            _imageView.Width = img.PixelWidth; _imageView.Height = img.PixelHeight;
+            _layer.Width = _editLayer.Width = _overlay.Width = img.PixelWidth;
+            _layer.Height = _editLayer.Height = _overlay.Height = img.PixelHeight;
+            _sizeText.Text = img.PixelWidth + " × " + img.PixelHeight + " px";
             Redraw();
         }
 
         private void Redraw()
         {
             _layer.Children.Clear();
-            foreach (var a in _items) _layer.Children.Add(a.Render(_image));
-            if (_draft != null) _layer.Children.Add(_draft.Render(_image));
+            var editing = _textEdit?.Target;
+            foreach (var a in _doc.Items) if (a != editing) _layer.Children.Add(a.Render(_doc.Image));
+            if (_draft != null && _draft.Kind != Tool.Crop && _draft.Kind != Tool.CutOut) _layer.Children.Add(_draft.Render(_doc.Image));
+            if (editing != null && editing.Kind == Tool.Callout) { var shell = editing.Clone(); shell.Text = ""; _layer.Children.Add(shell.Render(_doc.Image)); }
             DrawSelection();
-            if (_undoButton != null) { _undoButton.IsEnabled = _undo.Count > 0; _redoButton.IsEnabled = _redo.Count > 0; }
+            if (_undoButton != null) { _undoButton.IsEnabled = _doc.UndoStack.Count > 0; _redoButton.IsEnabled = _doc.RedoStack.Count > 0; }
         }
-
-        private void DrawSelection()
-        {
-            _overlay.Children.Clear();
-            Rect? box = null;
-            if (_selected != null) box = _selected.Bounds;
-            else if (_draft != null && _draft.Kind == Tool.Crop) box = _draft.Box;
-            if (box == null) return;
-            var r = box.Value;
-            var outline = new Rectangle
-            {
-                Width = Math.Max(1, r.Width), Height = Math.Max(1, r.Height), StrokeThickness = 1.5 / Math.Max(0.1, _scale.ScaleX),
-                StrokeDashArray = new DoubleCollection { 4, 3 },
-            };
-            outline.SetResourceReference(Shape.StrokeProperty, "Nc.AccentText");
-            if (_draft != null && _draft.Kind == Tool.Crop)
-            {
-                // dim everything outside the crop
-                var dim = new System.Windows.Shapes.Path { Fill = new SolidColorBrush(Color.FromArgb(0x88, 0, 0, 0)) };
-                dim.Data = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0, 0, _image.PixelWidth, _image.PixelHeight)), new RectangleGeometry(r));
-                _overlay.Children.Add(dim);
-            }
-            Canvas.SetLeft(outline, r.X); Canvas.SetTop(outline, r.Y);
-            _overlay.Children.Add(outline);
-        }
-
-        private State Snapshot() => new State { Image = _image, Items = _items.Select(i => i.Clone()).ToList() };
 
         private void Commit(Action change)
         {
-            _undo.Push(Snapshot());
-            _redo.Clear();
+            _doc.UndoStack.Push(_doc.Snapshot());
+            _doc.RedoStack.Clear();
             change();
-            _dirty = true;
+            MarkDirty();
             Redraw();
         }
 
-        private void Restore(State s)
+        private void MarkDirty()
         {
-            bool sizeChanged = s.Image != _image;
-            _image = s.Image; _items = s.Items; _selected = null;
-            if (sizeChanged) LoadImage(); else Redraw();
-            _dirty = true;
+            bool was = _doc.Dirty;
+            _doc.Dirty = true;
+            if (!was) RefreshTabs();
         }
 
-        /// <summary>Closes without the save prompt (self-test).</summary>
-        public void DiscardAndClose() { _dirty = false; _textEditor = null; Close(); }
+        private void Restore(EditorDocument.State s)
+        {
+            bool imageChanged = s.Image != _doc.Image;
+            _doc.Image = s.Image; _doc.Items = s.Items;
+            _selection.Clear();
+            if (imageChanged) LoadImage(); else Redraw();
+            MarkDirty();
+            RefreshProperties();
+        }
 
-        public void Undo() { if (_undo.Count == 0) return; _redo.Push(Snapshot()); Restore(_undo.Pop()); }
-        public void Redo() { if (_redo.Count == 0) return; _undo.Push(Snapshot()); Restore(_redo.Pop()); }
+        /// <summary>Closes without the save prompt (self-test, or after moving the tabs into another editor).</summary>
+        public void DiscardAndClose()
+        {
+            foreach (var d in _docs) d.Dirty = false;
+            _textEditor = null;
+            Close();
+        }
+
+        public void Undo() { CommitText(); if (_doc.UndoStack.Count == 0) return; _doc.RedoStack.Push(_doc.Snapshot()); Restore(_doc.UndoStack.Pop()); }
+        public void Redo() { CommitText(); if (_doc.RedoStack.Count == 0) return; _doc.UndoStack.Push(_doc.Snapshot()); Restore(_doc.RedoStack.Pop()); }
 
         /// <summary>Adds an item through the normal undo path. Used by the self-test as well as the mouse.</summary>
-        public void AddAnnotation(Annotation a) => Commit(() => { if (a.Kind == Tool.Step && a.Number == 0) a.Number = NextStep(); _items.Add(a); });
+        public void AddAnnotation(Annotation a) => Commit(() => { if (a.Kind == Tool.Step && a.Number == 0) a.Number = NextStep(); _doc.Items.Add(a); });
 
-        private int NextStep() => _items.Where(i => i.Kind == Tool.Step).Select(i => i.Number).DefaultIfEmpty(0).Max() + 1;
+        private int NextStep() => _doc.Items.Where(i => i.Kind == Tool.Step).Select(i => i.Number).DefaultIfEmpty(0).Max() + 1;
+
+        /// <summary>Replaces the image (one undo step) and maps every item's points to match.</summary>
+        private void ReplaceImage(BitmapSource image, Func<Point, Point> map)
+        {
+            if (image == null) return;
+            Commit(() =>
+            {
+                if (map != null) foreach (var a in _doc.Items) a.Transform(map);
+                _doc.Image = image;
+                _selection.Clear();
+                LoadImage();
+            });
+            RefreshProperties();
+        }
 
         public void Crop(Rect r)
         {
             int x = (int)Math.Max(0, Math.Round(r.X)), y = (int)Math.Max(0, Math.Round(r.Y));
-            int w = (int)Math.Min(_image.PixelWidth - x, Math.Round(r.Width)), h = (int)Math.Min(_image.PixelHeight - y, Math.Round(r.Height));
+            int w = (int)Math.Min(_doc.Image.PixelWidth - x, Math.Round(r.Width)), h = (int)Math.Min(_doc.Image.PixelHeight - y, Math.Round(r.Height));
             if (w < 4 || h < 4) return;
-            Commit(() =>
+            var cropped = new CroppedBitmap(_doc.Image, new Int32Rect(x, y, w, h));
+            cropped.Freeze();
+            ReplaceImage(cropped, p => new Point(p.X - x, p.Y - y));
+        }
+
+        public void Rotate(bool clockwise)
+        {
+            double w = _doc.Image.PixelWidth, h = _doc.Image.PixelHeight;
+            ReplaceImage(ImageOps.Rotate90(_doc.Image, clockwise), clockwise ? (Func<Point, Point>)(p => new Point(h - p.Y, p.X)) : p => new Point(p.Y, w - p.X));
+        }
+
+        public void Flip(bool horizontal)
+        {
+            double w = _doc.Image.PixelWidth, h = _doc.Image.PixelHeight;
+            ReplaceImage(ImageOps.Flip(_doc.Image, horizontal), horizontal ? (Func<Point, Point>)(p => new Point(w - p.X, p.Y)) : p => new Point(p.X, h - p.Y));
+        }
+
+        public void ResizeImage(int width, int height)
+        {
+            if (width < 1 || height < 1 || (width == _doc.Image.PixelWidth && height == _doc.Image.PixelHeight)) return;
+            double sx = (double)width / _doc.Image.PixelWidth, sy = (double)height / _doc.Image.PixelHeight;
+            ReplaceImage(ImageOps.Resize(_doc.Image, width, height), p => new Point(p.X * sx, p.Y * sy));
+        }
+
+        /// <summary>Trims uniform borders. False when there is nothing to trim.</summary>
+        public bool AutoCrop()
+        {
+            var r = ImageOps.AutoCropBounds(_doc.Image);
+            if (r.X == 0 && r.Y == 0 && r.Width == _doc.Image.PixelWidth && r.Height == _doc.Image.PixelHeight) { Flash("No plain border to trim"); return false; }
+            var cropped = new CroppedBitmap(_doc.Image, r);
+            cropped.Freeze();
+            ReplaceImage(cropped, p => new Point(p.X - r.X, p.Y - r.Y));
+            return true;
+        }
+
+        /// <summary>Removes a horizontal band (rows start..end) or a vertical one (columns) and joins the rest.</summary>
+        public void CutOut(int start, int end, bool horizontalBand, SeamStyle seam)
+        {
+            if (start > end) { int t = start; start = end; end = t; }
+            int limit = horizontalBand ? _doc.Image.PixelHeight : _doc.Image.PixelWidth;
+            start = Math.Max(0, start); end = Math.Min(limit, end);
+            int band = end - start;
+            if (band < 1 || band >= limit - 1) return;
+            double Map(double v) => v >= end ? v - band : v > start ? start : v;
+            ReplaceImage(ImageOps.CutOut(_doc.Image, start, end, horizontalBand, seam),
+                horizontalBand ? (Func<Point, Point>)(p => new Point(p.X, Map(p.Y))) : p => new Point(Map(p.X), p.Y));
+        }
+
+        public void ApplyBorder(Color colour, int width)
+        {
+            if (width < 1) return;
+            ReplaceImage(ImageOps.Border(_doc.Image, colour, width), p => new Point(p.X + width, p.Y + width));
+        }
+
+        public void ApplyShadow(int offset, int blur, double opacity)
+        {
+            ReplaceImage(ImageOps.DropShadow(_doc.Image, offset, blur, opacity), p => new Point(p.X + blur, p.Y + blur));
+        }
+
+        public void ApplyTornEdges(Sides sides)
+        {
+            if (sides == Sides.None) return;
+            ReplaceImage(ImageOps.TornEdges(_doc.Image, sides), null);
+        }
+
+        // ---------- tabs ----------
+
+        /// <summary>Opens another image as a tab with its own undo history and switches to it.</summary>
+        public EditorDocument AddTab(BitmapSource image, string savedPath, string title, CaptureInfo info)
+        {
+            var d = new EditorDocument { Image = ImageOps.Normalize(image), SavedPath = savedPath, Title = title, Info = info };
+            _docs.Add(d);
+            SwitchTo(d);
+            return d;
+        }
+
+        private void AdoptTab(EditorDocument d)
+        {
+            d.Zoom = -1;
+            _docs.Add(d);
+            SwitchTo(d);
+        }
+
+        public void SelectTab(int index)
+        {
+            if (index >= 0 && index < _docs.Count) SwitchTo(_docs[index]);
+        }
+
+        private void SwitchTo(EditorDocument d)
+        {
+            CommitText();
+            CancelDrag();
+            if (_doc != null) _doc.Zoom = _zoom;
+            _doc = d;
+            Info = d.Info;
+            _selection.Clear();
+            LoadImage();
+            if (d.Zoom > 0) _zoom = d.Zoom;
+            else { _zoom = IsLoaded ? FitZoom() : _zoom; d.Zoom = _zoom; }
+            ApplyZoom();
+            UpdateTitleAndPath();
+            RefreshTabs();
+            RefreshProperties();
+        }
+
+        /// <summary>Closes a tab (asking to save it when it has changes). The window closes with its last tab.</summary>
+        public bool CloseTab(int index, bool ask = true)
+        {
+            if (index < 0 || index >= _docs.Count) return false;
+            var d = _docs[index];
+            if (ask && d.Dirty)
             {
-                var cropped = new CroppedBitmap(_image, new Int32Rect(x, y, w, h));
-                cropped.Freeze();
-                foreach (var a in _items) a.Offset(new Vector(-x, -y));
-                _image = cropped;
-                _selected = null;
-                LoadImage();
+                if (d != _doc) SwitchTo(d);
+                var answer = NcDialog.Ask(this, "Save changes to " + d.DisplayName + "?", "This tab has markup that isn't saved yet.", null, "Save", "Don't save", false, DialogKind.Confirm);
+                if (answer == null || (answer == true && !SaveDoc(d))) return false;
+            }
+            if (_docs.Count == 1) { d.Dirty = false; Close(); return true; }
+            _docs.RemoveAt(index);
+            if (d == _doc) SwitchTo(_docs[Math.Min(index, _docs.Count - 1)]);
+            else RefreshTabs();
+            return true;
+        }
+
+        private void RefreshTabs()
+        {
+            _tabPanel.Children.Clear();
+            bool show = _docs.Count > 1;
+            _tabHost.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) return;
+            for (int i = 0; i < _docs.Count; i++)
+            {
+                var d = _docs[i];
+                int index = i;
+                var text = new TextBlock { Text = (d.Dirty ? "● " : "") + d.DisplayName, MaxWidth = 180, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+                var close = new Button { Content = Icons.Make(EditorIcons.Close, 12), ToolTip = "Close this tab (Ctrl+W)", Padding = new Thickness(2), MinWidth = 0, MinHeight = 0, Margin = new Thickness(8, 0, 0, 0), Template = PopupMenu.FlatTemplate(), Background = Brushes.Transparent };
+                close.SetResourceReference(Control.ForegroundProperty, "Nc.TextMuted");
+                AutomationName(close, "Close " + d.DisplayName);
+                close.Click += (s, e) => { CloseTab(index); e.Handled = true; };
+                var content = new StackPanel { Orientation = Orientation.Horizontal };
+                content.Children.Add(text); content.Children.Add(close);
+                var tab = new ToggleButton { Style = (Style)Application.Current.Resources["Nc.Tool"], Content = content, IsChecked = d == _doc, Margin = new Thickness(0, 0, 4, 4), ToolTip = d.SavedPath ?? d.ProjectPath ?? d.DisplayName };
+                AutomationName(tab, "Tab " + d.DisplayName);
+                tab.Click += (s, e) => { if (d != _doc) SwitchTo(d); else tab.IsChecked = true; };
+                tab.MouseDown += (s, e) => { if (e.ChangedButton == MouseButton.Middle) { CloseTab(index); e.Handled = true; } };
+                _tabPanel.Children.Add(tab);
+            }
+        }
+
+        private void UpdateTitleAndPath()
+        {
+            Title = string.IsNullOrWhiteSpace(_doc.Title) ? (_doc.SavedPath ?? _doc.ProjectPath) != null ? _doc.DisplayName + " - NoCap" : "NoCap editor" : _doc.Title + " - NoCap";
+            var p = _doc.SavedPath ?? _doc.ProjectPath;
+            _pathButton.Content = p ?? "Not saved yet";
+            _pathButton.IsEnabled = p != null;
+        }
+
+        /// <summary>A capture taken while an editor is open joins it as a tab when the setting allows. True when it did.</summary>
+        public static bool OpenAsTab(EditorWindow candidate)
+        {
+            if (candidate == null || !candidate._settings.EditorOpenInTabs) return false;
+            var target = FindOpenEditor(candidate);
+            if (target == null) return false;
+            foreach (var d in candidate._docs.ToList()) target.AdoptTab(d);
+            candidate._docs.Clear();
+            candidate.DiscardAndClose();
+            target.BringWindowToFront();
+            return true;
+        }
+
+        internal static EditorWindow FindOpenEditor(EditorWindow except)
+        {
+            var app = Application.Current;
+            if (app == null) return null;
+            return app.Windows.OfType<EditorWindow>().Where(w => w != except && w.IsVisible && !w._closing).OrderByDescending(w => w.IsActive).FirstOrDefault();
+        }
+
+        private void BringWindowToFront()
+        {
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+            Topmost = true; Topmost = false;
+        }
+
+        /// <summary>Opens an image or .nocap project: a tab in an open editor (when tabs are on), otherwise a new editor window.</summary>
+        public static void OpenPath(string path, AppSettings settings, Action saveSettings)
+        {
+            try
+            {
+                var target = settings.EditorOpenInTabs ? FindOpenEditor(null) : null;
+                if (target != null) { target.OpenFile(path); target.BringWindowToFront(); return; }
+                EditorWindow w;
+                if (ProjectFile.IsProject(path))
+                {
+                    var data = ProjectFile.Load(path);
+                    w = new EditorWindow(data.Image, null, data.Title, settings, saveSettings, data.Info);
+                    w._doc.Items = data.Items;
+                    w._doc.ProjectPath = path;
+                    if (string.IsNullOrWhiteSpace(w._doc.Title)) w._doc.Title = Path.GetFileNameWithoutExtension(path);
+                    w.LoadImage(); w.UpdateTitleAndPath();
+                }
+                else w = new EditorWindow(LoadImageFile(path), path, Path.GetFileNameWithoutExtension(path), settings, saveSettings);
+                w.Show();
+                w.BringWindowToFront();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Couldn't open " + path, ex);
+                NcDialog.Error(null, "Couldn't open the file", path, ex);
+            }
+        }
+
+        /// <summary>Opens an image or project in a new tab here (or switches to it when it's already open). Throws on unreadable files.</summary>
+        public EditorDocument OpenFile(string path)
+        {
+            var open = _docs.FirstOrDefault(d => d.IsAt(path));
+            if (open != null) { SwitchTo(open); return open; }
+            if (ProjectFile.IsProject(path))
+            {
+                var data = ProjectFile.Load(path);
+                var d = new EditorDocument { Image = data.Image, Items = data.Items, ProjectPath = path, Title = string.IsNullOrWhiteSpace(data.Title) ? Path.GetFileNameWithoutExtension(path) : data.Title, Info = data.Info };
+                _docs.Add(d);
+                SwitchTo(d);
+                return d;
+            }
+            return AddTab(LoadImageFile(path), path, Path.GetFileNameWithoutExtension(path), null);
+        }
+
+        internal static BitmapSource LoadImageFile(string path)
+        {
+            var bytes = File.ReadAllBytes(path); // read fully so the file isn't kept locked
+            using (var ms = new MemoryStream(bytes))
+            {
+                var dec = BitmapDecoder.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                return ImageOps.Normalize(dec.Frames[0]);
+            }
+        }
+
+        private void OpenWithDialog()
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "Open in the editor",
+                Filter = "Images and NoCap projects|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.nocap|NoCap project (*.nocap)|*.nocap|All files|*.*",
+                InitialDirectory = Directory.Exists(_settings.EffectiveCaptureFolder) ? _settings.EffectiveCaptureFolder : null,
+                Multiselect = true,
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            foreach (var f in dlg.FileNames) OpenFileWithErrors(f);
+        }
+
+        private void OpenFileWithErrors(string path)
+        {
+            try { OpenFile(path); }
+            catch (Exception ex) { Log.Error("Couldn't open " + path, ex); NcDialog.Error(this, "Couldn't open the file", path, ex); }
+        }
+
+        // ---------- recent captures ----------
+
+        private const int RecentLimit = 24;
+        private static readonly string[] RecentExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".nocap" };
+
+        /// <summary>Thumbnails of the newest files in the capture folder, loaded off the UI thread (at most 24, decoded small).</summary>
+        private void RefreshRecent(bool force)
+        {
+            bool show = _settings.EditorShowRecent;
+            _recentHost.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            _recentToggle.Content = show ? "Hide recent" : "Show recent";
+            if (!show || (!force && (DateTime.Now - _recentLoaded).TotalSeconds < 2)) return;
+            _recentLoaded = DateTime.Now;
+            int gen = ++_recentGeneration;
+            string folder = _settings.EffectiveCaptureFolder;
+            Task.Run(() =>
+            {
+                List<(string, BitmapSource)> found;
+                try { found = FindRecent(folder); }
+                catch (Exception ex) { Log.Warn("Recent captures failed: " + ex.Message); return; }
+                Dispatcher.BeginInvoke(new Action(() => { if (!_closing && gen == _recentGeneration) ShowRecent(found); }));
             });
         }
 
-        // ---------- tools ----------
-
-        private void SelectTool(Tool t)
+        internal static List<(string Path, BitmapSource Thumb)> FindRecent(string folder)
         {
-            CommitText();
-            _tool = t;
-            foreach (var kv in _toolButtons) kv.Value.IsChecked = kv.Key == t;
-            if (t != Tool.Select) { _selected = null; DrawSelection(); }
-            _surface.Cursor = t == Tool.Select ? Cursors.Arrow : t == Tool.Text ? Cursors.IBeam : Cursors.Cross;
-        }
-
-        private void UpdateSwatches()
-        {
-            foreach (var s in _swatches) s.IsChecked = (Color)s.Tag == _colour;
-        }
-
-        private void RecolourSelection()
-        {
-            if (_selected == null) return;
-            var target = _selected;
-            Commit(() => target.Colour = _colour);
-        }
-
-        private void RestrokeSelection()
-        {
-            if (_selected == null) return;
-            var target = _selected;
-            Commit(() => target.Stroke = _stroke);
-        }
-
-        private Point ImagePoint(MouseEventArgs e)
-        {
-            var p = e.GetPosition(_layer);
-            return new Point(Math.Max(0, Math.Min(_image.PixelWidth, p.X)), Math.Max(0, Math.Min(_image.PixelHeight, p.Y)));
-        }
-
-        private void OnDown(object sender, MouseButtonEventArgs e)
-        {
-            CommitText();
-            var p = ImagePoint(e);
-            _dragStart = p;
-            switch (_tool)
+            var result = new List<(string, BitmapSource)>();
+            if (!Directory.Exists(folder)) return result;
+            var files = new List<FileInfo>();
+            try
             {
-                case Tool.Select:
-                    _selected = _items.LastOrDefault(i => i.Hit(p));
-                    if (_selected != null)
+                var dirs = new Stack<string>();
+                dirs.Push(folder);
+                while (dirs.Count > 0 && files.Count < 20000)
+                {
+                    string dir = dirs.Pop();
+                    try
                     {
-                        _undo.Push(Snapshot()); _redo.Clear();
-                        // keep moving the live object: re-find it in the fresh list after the snapshot
-                        _moveOrigin = p; _dragging = true; _surface.CaptureMouse();
+                        foreach (var f in Directory.EnumerateFiles(dir))
+                            if (RecentExtensions.Contains(Path.GetExtension(f).ToLowerInvariant())) files.Add(new FileInfo(f));
+                        foreach (var sub in Directory.EnumerateDirectories(dir)) dirs.Push(sub);
                     }
-                    DrawSelection();
-                    break;
-                case Tool.Text:
-                    BeginText(p);
-                    break;
-                case Tool.Step:
-                    AddAnnotation(new Annotation { Kind = Tool.Step, A = p, B = p, Colour = _colour, Stroke = _stroke });
-                    break;
-                default:
-                    _draft = new Annotation { Kind = _tool, A = p, B = p, Colour = _colour, Stroke = _stroke };
-                    _dragging = true; _surface.CaptureMouse();
-                    break;
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+                }
             }
-            e.Handled = true;
-        }
-
-        private void OnMove(object sender, MouseEventArgs e)
-        {
-            if (!_dragging) return;
-            var p = ImagePoint(e);
-            if (_tool == Tool.Select && _selected != null)
+            catch (Exception ex) { Log.Warn("Recent captures not listed: " + ex.Message); }
+            foreach (var f in files.OrderByDescending(f => f.LastWriteTimeUtc).Take(RecentLimit))
             {
-                _selected.Offset(p - _moveOrigin);
-                _moveOrigin = p;
-                _dirty = true;
-                Redraw();
+                try
+                {
+                    BitmapSource thumb;
+                    if (ProjectFile.IsProject(f.FullName)) thumb = ProjectFile.Thumbnail(f.FullName, 56);
+                    else
+                    {
+                        var bmp = new BitmapImage();
+                        using (var fs = File.OpenRead(f.FullName))
+                        {
+                            bmp.BeginInit();
+                            bmp.CacheOption = BitmapCacheOption.OnLoad;
+                            bmp.DecodePixelHeight = 56;
+                            bmp.StreamSource = fs;
+                            bmp.EndInit();
+                        }
+                        bmp.Freeze();
+                        thumb = bmp;
+                    }
+                    if (thumb != null) result.Add((f.FullName, thumb));
+                }
+                catch (Exception) { /* a file being written or not an image: skip it */ }
             }
-            else if (_draft != null)
+            return result;
+        }
+
+        private void ShowRecent(List<(string Path, BitmapSource Thumb)> items)
+        {
+            _recentPanel.Children.Clear();
+            if (items.Count == 0)
             {
-                if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) p = Constrain(_dragStart, p, _draft.Kind);
-                _draft.B = p;
-                Redraw();
+                var t = new TextBlock { Text = "Captures you save show up here.", VerticalAlignment = VerticalAlignment.Center };
+                t.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
+                _recentPanel.Children.Add(t);
+                return;
             }
-        }
-
-        private static Point Constrain(Point a, Point b, Tool kind)
-        {
-            var v = b - a;
-            if (kind == Tool.Arrow || kind == Tool.Line)
+            foreach (var (path, thumb) in items)
             {
-                double angle = Math.Round(Math.Atan2(v.Y, v.X) / (Math.PI / 4)) * (Math.PI / 4);
-                return a + new Vector(Math.Cos(angle), Math.Sin(angle)) * v.Length;
-            }
-            double side = Math.Max(Math.Abs(v.X), Math.Abs(v.Y));
-            return a + new Vector(Math.Sign(v.X) * side, Math.Sign(v.Y) * side);
-        }
-
-        private void OnUp(object sender, MouseButtonEventArgs e)
-        {
-            if (!_dragging) return;
-            _dragging = false;
-            _surface.ReleaseMouseCapture();
-            if (_tool == Tool.Select) { Redraw(); return; }
-            var d = _draft; _draft = null;
-            if (d == null) return;
-            if ((d.B - d.A).Length < 3) { Redraw(); return; }
-            if (d.Kind == Tool.Crop) { Crop(d.Box); return; }
-            if (d.Kind != Tool.Arrow && d.Kind != Tool.Line) { var r = d.Box; d.A = r.TopLeft; d.B = r.BottomRight; }
-            AddAnnotation(d);
-        }
-
-        private void BeginText(Point p)
-        {
-            _textEditor = new TextBox
-            {
-                MinWidth = 120, FontSize = Math.Max(12, _stroke * 3.5 + 10), FontWeight = FontWeights.SemiBold, AcceptsReturn = true,
-                Foreground = new SolidColorBrush(_colour), Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x10, 0x18, 0x24)), Tag = p,
-            };
-            Canvas.SetLeft(_textEditor, p.X); Canvas.SetTop(_textEditor, p.Y);
-            _layer.Children.Add(_textEditor);
-            _textEditor.LostKeyboardFocus += (s, e) => CommitText();
-            _textEditor.PreviewKeyDown += (s, e) =>
-            {
-                if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0) { CommitText(); e.Handled = true; }
-                else if (e.Key == Key.Escape) { _layer.Children.Remove(_textEditor); _textEditor = null; e.Handled = true; }
-            };
-            Dispatcher.BeginInvoke(new Action(() => { _textEditor?.Focus(); Keyboard.Focus(_textEditor); }), System.Windows.Threading.DispatcherPriority.Input);
-        }
-
-        private void CommitText()
-        {
-            var box = _textEditor;
-            if (box == null) return;
-            _textEditor = null;
-            _layer.Children.Remove(box);
-            if (!string.IsNullOrWhiteSpace(box.Text))
-            {
-                var p = (Point)box.Tag;
-                AddAnnotation(new Annotation { Kind = Tool.Text, A = p, B = p, Text = box.Text.TrimEnd(), Colour = _colour, Stroke = _stroke });
-            }
-            else Redraw();
-        }
-
-        private void OnKey(object sender, KeyEventArgs e)
-        {
-            if (_textEditor != null && _textEditor.IsKeyboardFocusWithin) return;
-            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0, shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
-            if (ctrl && e.Key == Key.Z) { Undo(); e.Handled = true; }
-            else if (ctrl && e.Key == Key.Y) { Redo(); e.Handled = true; }
-            else if (ctrl && e.Key == Key.C) { CopyToClipboard(); e.Handled = true; }
-            else if (ctrl && shift && e.Key == Key.S) { SaveAs(); e.Handled = true; }
-            else if (ctrl && e.Key == Key.S) { Save(); e.Handled = true; }
-            else if (ctrl && (e.Key == Key.D0 || e.Key == Key.NumPad0)) { SetZoom(FitZoom()); e.Handled = true; }
-            else if (ctrl && (e.Key == Key.D1 || e.Key == Key.NumPad1)) { SetZoom(1); e.Handled = true; }
-            else if (e.Key == Key.Delete && _selected != null) { var s = _selected; _selected = null; Commit(() => _items.Remove(_items.FirstOrDefault(i => ReferenceEquals(i, s)) ?? s)); e.Handled = true; }
-            else if (e.Key == Key.Escape) { if (_selected != null) { _selected = null; DrawSelection(); } else Close(); e.Handled = true; }
-            else if (!ctrl)
-            {
-                var map = new Dictionary<Key, Tool> { [Key.V] = Tool.Select, [Key.A] = Tool.Arrow, [Key.L] = Tool.Line, [Key.R] = Tool.Rectangle, [Key.E] = Tool.Ellipse, [Key.H] = Tool.Highlight, [Key.T] = Tool.Text, [Key.N] = Tool.Step, [Key.P] = Tool.Pixelate, [Key.C] = Tool.Crop };
-                if (map.TryGetValue(e.Key, out var t)) { SelectTool(t); e.Handled = true; }
+                var img = new Image { Source = thumb, Height = 52, MaxWidth = 120, Stretch = Stretch.Uniform };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                var b = new Button { Content = img, Padding = new Thickness(3), Margin = new Thickness(0, 0, 6, 0), MinWidth = 0, MinHeight = 0, ToolTip = Path.GetFileName(path) + "\n" + Path.GetDirectoryName(path), Template = PopupMenu.FlatTemplate() };
+                AutomationName(b, "Open " + Path.GetFileName(path));
+                b.Click += (s, e) => OpenFileWithErrors(path);
+                _recentPanel.Children.Add(b);
             }
         }
 
         // ---------- output ----------
 
-        /// <summary>Flattens the image and markup at exact pixel size.</summary>
+        /// <summary>Flattens the current tab's image and markup at exact pixel size.</summary>
         public BitmapSource RenderFinal()
         {
             CommitText();
-            int w = _image.PixelWidth, h = _image.PixelHeight;
+            return RenderDocument(_doc);
+        }
+
+        internal static BitmapSource RenderDocument(EditorDocument d)
+        {
+            int w = d.Image.PixelWidth, h = d.Image.PixelHeight;
             var g = new Grid { Width = w, Height = h };
-            var img = new Image { Source = _image, Width = w, Height = h, Stretch = Stretch.Fill };
+            var img = new Image { Source = d.Image, Width = w, Height = h, Stretch = Stretch.Fill };
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.NearestNeighbor);
             g.Children.Add(img);
             var c = new Canvas { Width = w, Height = h, ClipToBounds = true };
-            foreach (var a in _items) c.Children.Add(a.Render(_image));
+            foreach (var a in d.Items) c.Children.Add(a.Render(d.Image));
             g.Children.Add(c);
             g.Measure(new Size(w, h)); g.Arrange(new Rect(0, 0, w, h)); g.UpdateLayout();
             var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
@@ -574,39 +883,142 @@ namespace NoCap.Editor
 
         private void CopyToClipboard() => Flash(ClipboardHelper.TrySetImage(RenderFinal()) ? "Copied to clipboard" : "Clipboard busy, try again");
 
-        private bool Save()
+        private bool Save() => SaveDoc(_doc);
+
+        private bool SaveDoc(EditorDocument d)
         {
-            if (string.IsNullOrEmpty(_savedPath)) return SaveAs();
+            CommitText();
+            if (string.IsNullOrEmpty(d.SavedPath) && string.IsNullOrEmpty(d.ProjectPath)) { if (d != _doc) SwitchTo(d); return SaveAs(); }
             try
             {
-                ImageFiles.Write(RenderFinal(), _savedPath, _settings.JpegQuality);
-                _dirty = false;
-                Flash("Saved");
-                return true;
+                if (!string.IsNullOrEmpty(d.ProjectPath)) ProjectFile.Save(d.ProjectPath, d.Image, d.Items, d.Info, d.Title);
+                if (!string.IsNullOrEmpty(d.SavedPath))
+                {
+                    ImageFiles.Write(RenderDocument(d), d.SavedPath, _settings.JpegQuality);
+                    NotifySaved(d.SavedPath, d.Info);
+                }
             }
-            catch (Exception ex) { NcDialog.Error(this, "Couldn't save the image", "NoCap couldn't write the file. Check the folder exists and isn't read-only.", ex); return false; }
+            catch (Exception ex)
+            {
+                NcDialog.Error(this, "Couldn't save", "NoCap couldn't write the file. Check the folder exists and isn't read-only.", ex);
+                return false;
+            }
+            d.Dirty = false;
+            Flash("Saved");
+            RefreshTabs();
+            RefreshRecent(force: true);
+            return true;
+        }
+
+        private static void NotifySaved(string path, CaptureInfo info)
+        {
+            try { EditorExtensions.Saved?.Invoke(path, info); }
+            catch (Exception ex) { Log.Warn("Saved hook failed: " + ex.Message); }
+        }
+
+        /// <summary>Writes the current tab as a .nocap project (markup stays editable). Used by Save as and the self-test.</summary>
+        public void SaveProject(string path)
+        {
+            CommitText();
+            ProjectFile.Save(path, _doc.Image, _doc.Items, _doc.Info, _doc.Title);
+            _doc.ProjectPath = path;
+            _doc.Dirty = false;
+            UpdateTitleAndPath();
+            RefreshTabs();
+        }
+
+        /// <summary>Writes the finished image of the current tab to a file and remembers it as the tab's file.</summary>
+        public void SaveImage(string path)
+        {
+            ImageFiles.Write(RenderFinal(), path, _settings.JpegQuality);
+            _doc.SavedPath = path;
+            _doc.Dirty = false;
+            NotifySaved(path, _doc.Info);
+            UpdateTitleAndPath();
+            RefreshTabs();
         }
 
         private bool SaveAs()
         {
+            var current = _doc.SavedPath ?? _doc.ProjectPath;
             var dlg = new SaveFileDialog
             {
                 Title = "Save capture as",
-                Filter = "PNG image (*.png)|*.png|JPEG image (*.jpg)|*.jpg|Bitmap (*.bmp)|*.bmp",
-                FileName = _savedPath != null ? System.IO.Path.GetFileName(_savedPath) : ImageFiles.DefaultName("png"),
-                InitialDirectory = _savedPath != null ? System.IO.Path.GetDirectoryName(_savedPath) : _settings.EffectiveCaptureFolder,
+                Filter = ImageFiles.SaveDialogFilter + "|NoCap project, markup stays editable (*.nocap)|*.nocap",
+                FileName = current != null ? Path.GetFileName(current) : ImageFiles.DefaultName("png"),
+                InitialDirectory = current != null ? Path.GetDirectoryName(current) : _settings.EffectiveCaptureFolder,
                 AddExtension = true,
+                FilterIndex = ProjectFile.IsProject(current) ? ImageFiles.SaveDialogFilter.Split('|').Length / 2 + 1 : 1,
             };
             if (dlg.ShowDialog(this) != true) return false;
-            _savedPath = dlg.FileName;
-            UpdatePathText();
-            return Save();
+            try
+            {
+                if (ProjectFile.IsProject(dlg.FileName)) SaveProject(dlg.FileName);
+                else SaveImage(dlg.FileName);
+            }
+            catch (Exception ex)
+            {
+                NcDialog.Error(this, "Couldn't save", "NoCap couldn't write the file. Check the folder exists and isn't read-only.", ex);
+                return false;
+            }
+            Flash("Saved");
+            RefreshRecent(force: true);
+            return true;
         }
 
-        private void UpdatePathText()
+        /// <summary>What a Send to destination receives.</summary>
+        public EditorContext BuildContext() => new EditorContext { Image = RenderFinal(), SavedPath = _doc.SavedPath, Title = _doc.DisplayName, Info = Info, Owner = this };
+
+        /// <summary>Runs the smart-redact hook on the current image and hides each found area (one undo step). Returns how many were hidden.</summary>
+        public async Task<int> SmartRedactAsync()
         {
-            _pathButton.Content = _savedPath ?? "Not saved yet";
-            _pathButton.IsEnabled = _savedPath != null;
+            var find = EditorExtensions.SmartRedact;
+            if (find == null) return 0;
+            var doc = _doc;
+            IList<Rect> rects;
+            try { Flash("Looking for details to hide…"); rects = await find(doc.Image); }
+            catch (Exception ex) { Log.Error("Smart redact failed", ex); NcDialog.Error(this, "Smart redact didn't work", "NoCap couldn't scan this image for details to hide.", ex); return 0; }
+            if (_closing || !_docs.Contains(doc)) return 0;
+            if (doc != _doc) SwitchTo(doc);
+            var bounds = new Rect(0, 0, doc.Image.PixelWidth, doc.Image.PixelHeight);
+            var boxes = new List<Rect>();
+            foreach (var r in rects ?? new List<Rect>())
+            {
+                var box = r; box.Inflate(2, 2); box.Intersect(bounds);
+                if (!box.IsEmpty && box.Width >= 1 && box.Height >= 1) boxes.Add(box);
+            }
+            if (boxes.Count == 0) { Flash("Nothing to hide was found"); return 0; }
+            var kind = string.Equals(_settings.EditorRedactStyle, "Blur", StringComparison.OrdinalIgnoreCase) ? Tool.Blur : Tool.Pixelate;
+            Commit(() => { foreach (var b in boxes) doc.Items.Add(new Annotation { Kind = kind, A = b.TopLeft, B = b.BottomRight, Colour = _colour, Stroke = 4 }); });
+            Flash(boxes.Count == 1 ? "1 area hidden" : boxes.Count + " areas hidden");
+            return boxes.Count;
+        }
+
+        /// <summary>Recognises the text in the finished image, copies it and (unless confirm is false) shows what was copied.</summary>
+        public async Task<string> GrabTextAsync(bool confirm = true)
+        {
+            var grab = EditorExtensions.GrabText;
+            if (grab == null) return null;
+            string text;
+            try { Flash("Reading text…"); text = await grab(RenderFinal()); }
+            catch (Exception ex) { Log.Error("Grab text failed", ex); if (confirm) NcDialog.Error(this, "Couldn't read the text", "NoCap couldn't recognise text in this image.", ex); return null; }
+            if (_closing) return text;
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                Flash("No text found");
+                if (confirm) NcDialog.Show(this, "No text found", "NoCap couldn't find any text in this image.", null, "OK", null, false, DialogKind.Info);
+                return text ?? "";
+            }
+            bool copied = ClipboardHelper.TrySetText(text);
+            Flash(copied ? "Text copied" : "Clipboard busy");
+            if (confirm)
+            {
+                int lines = text.Split('\n').Length;
+                NcDialog.Show(this, copied ? "Text copied" : "Couldn't copy the text",
+                    copied ? (lines == 1 ? "One line of text is on the clipboard." : lines + " lines of text are on the clipboard.") : "The clipboard is busy. The text is below so you can copy it.",
+                    text, "OK", null, false, copied ? DialogKind.Info : DialogKind.Warning);
+            }
+            return text;
         }
 
         private System.Windows.Threading.DispatcherTimer _flashTimer;
@@ -622,11 +1034,18 @@ namespace NoCap.Editor
         private void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
         {
             CommitText();
-            if (_dirty)
+            var dirty = _docs.Where(d => d.Dirty).ToList();
+            if (dirty.Count > 0)
             {
-                var answer = NcDialog.Ask(this, "Save your changes?", "This capture has markup that isn't saved yet.", null, "Save", "Don't save", false, DialogKind.Confirm);
-                if (answer == null || (answer == true && !Save())) { e.Cancel = true; return; }
+                string summary = dirty.Count == 1 ? (_docs.Count == 1 ? "This capture has markup that isn't saved yet." : dirty[0].DisplayName + " has markup that isn't saved yet.")
+                                                  : dirty.Count + " tabs have changes that aren't saved yet.";
+                var answer = NcDialog.Ask(this, "Save your changes?", summary, null, dirty.Count == 1 ? "Save" : "Save all", "Don't save", false, DialogKind.Confirm);
+                if (answer == null) { e.Cancel = true; return; }
+                if (answer == true)
+                    foreach (var d in dirty)
+                        if (!SaveDoc(d)) { e.Cancel = true; return; }
             }
+            _closing = true;
             try { _saveSettings?.Invoke(); } catch (Exception ex) { Log.Warn("Settings save after editor close failed: " + ex.Message); }
         }
 
@@ -640,7 +1059,7 @@ namespace NoCap.Editor
             _saveSettings?.Invoke();
         }
 
-        private void OnThemeChanged() { UpdateThemeToggle(); ThemeManager.ApplyTitleBar(this); }
+        private void OnThemeChanged() { UpdateThemeToggle(); ThemeManager.ApplyTitleBar(this); RefreshProperties(); }
 
         private void UpdateThemeToggle()
         {
@@ -649,11 +1068,6 @@ namespace NoCap.Editor
             _themeToggle.ToolTip = ThemeManager.IsDark ? "Switch to light theme" : "Switch to dark theme";
             AutomationName(_themeToggle, (string)_themeToggle.ToolTip);
             _themeToggle.IsChecked = false;
-        }
-
-        private static Color ParseColour(string hex)
-        {
-            try { return (Color)ColorConverter.ConvertFromString(hex); } catch { return Color.FromRgb(0xE5, 0x39, 0x35); }
         }
     }
 }

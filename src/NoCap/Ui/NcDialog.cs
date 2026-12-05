@@ -75,7 +75,7 @@ namespace NoCap.Ui
             var ok = new Button
             {
                 Content = primary ?? "OK", IsDefault = true,
-                Style = (Style)Application.Current.Resources[danger ? "Nc.Danger" : "Nc.Primary"],
+                Style = (Style)Application.Current.Resources[danger ? "Nc.DangerButton" : "Nc.Primary"],
             };
             ok.Click += (s, e) => { Result = true; Close(); };
             buttons.Children.Add(ok);

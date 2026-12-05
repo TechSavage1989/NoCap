@@ -1,0 +1,192 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Threading;
+using System.Windows.Automation;
+
+namespace NoCap.Capture
+{
+    /// <summary>One element in the chain under the pointer, outermost (the window) first.</summary>
+    internal sealed class ElementHit
+    {
+        public Rectangle Bounds;     // physical screen pixels
+        public string Name = "";
+        public string Kind = "";     // localized control type: "button", "pane", "document" ...
+        internal AutomationElement Element;
+
+        public string Label
+        {
+            get
+            {
+                string kind = string.IsNullOrEmpty(Kind) ? "" : char.ToUpperInvariant(Kind[0]) + Kind.Substring(1);
+                string name = (Name ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim();
+                if (name.Length > 40) name = name.Substring(0, 39) + "…";
+                return kind.Length == 0 ? name : name.Length == 0 ? kind : kind + ": " + name;
+            }
+        }
+    }
+
+    /// <summary>
+    /// UI Automation hit testing that works while NoCap's own full-screen picker covers everything: it walks down
+    /// from a known window instead of asking "what is at this point" (which would answer "the picker").
+    /// Must run off the UI thread: a provider in this process answers through the UI thread's message loop.
+    /// </summary>
+    internal static class ElementProbe
+    {
+        private const int MaxDepth = 40;
+
+        /// <summary>Elements containing the point from the window down to the deepest one. Empty when UI Automation can't help.</summary>
+        public static List<ElementHit> Chain(IntPtr window, Point screenPoint, int timeBudgetMs = 800)
+        {
+            var chain = new List<ElementHit>();
+            if (window == IntPtr.Zero) return chain;
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                var cr = new CacheRequest { TreeScope = TreeScope.Element | TreeScope.Children };
+                cr.Add(AutomationElement.BoundingRectangleProperty);
+                cr.Add(AutomationElement.NameProperty);
+                cr.Add(AutomationElement.ControlTypeProperty);
+                using (cr.Activate())
+                {
+                    var el = AutomationElement.FromHandle(window).GetUpdatedCache(cr);
+                    chain.Add(Hit(el));
+                    var pt = new System.Windows.Point(screenPoint.X + 0.5, screenPoint.Y + 0.5);
+                    for (int depth = 0; depth < MaxDepth && sw.ElapsedMilliseconds < timeBudgetMs; depth++)
+                    {
+                        AutomationElementCollection kids;
+                        try { kids = el.CachedChildren; } catch (InvalidOperationException) { break; }
+                        if (kids == null || kids.Count == 0) break;
+                        AutomationElement best = null;
+                        double bestArea = double.MaxValue;
+                        foreach (AutomationElement k in kids)
+                        {
+                            System.Windows.Rect r;
+                            try { r = k.Cached.BoundingRectangle; } catch { continue; }
+                            if (r.IsEmpty || r.Width < 1 || r.Height < 1 || !r.Contains(pt)) continue;
+                            double area = r.Width * r.Height;
+                            if (area < bestArea) { bestArea = area; best = k; }
+                        }
+                        if (best == null) break;
+                        // a button's caption or icon isn't worth highlighting on its own: stop at the button
+                        if (IsLeafish(el) && IsDecoration(best)) break;
+                        el = best.GetUpdatedCache(cr);
+                        chain.Add(Hit(el));
+                    }
+                }
+            }
+            catch (ElementNotAvailableException) { }   // the element went away: keep what was found
+            catch (Exception ex)
+            {
+                // an elevated window refuses access, a hung one times out: keep the part of the chain found so far
+                Log.Warn("Element lookup stopped: " + ex.GetType().Name + ": " + ex.Message);
+            }
+            return chain;
+        }
+
+        private static readonly HashSet<ControlType> Leafish = new HashSet<ControlType>
+        {
+            ControlType.Button, ControlType.SplitButton, ControlType.MenuItem, ControlType.ListItem, ControlType.TreeItem,
+            ControlType.TabItem, ControlType.Hyperlink, ControlType.CheckBox, ControlType.RadioButton, ControlType.ComboBox,
+            ControlType.Edit, ControlType.DataItem, ControlType.HeaderItem, ControlType.Text, ControlType.Image,
+            ControlType.ProgressBar, ControlType.Slider, ControlType.Spinner, ControlType.Thumb,
+        };
+
+        private static bool IsLeafish(AutomationElement el)
+        {
+            try { var t = el.Cached.ControlType; return t != null && Leafish.Contains(t); } catch { return false; }
+        }
+
+        private static bool IsDecoration(AutomationElement el)
+        {
+            try { var t = el.Cached.ControlType; return t == ControlType.Text || t == ControlType.Image; } catch { return false; }
+        }
+
+        private static ElementHit Hit(AutomationElement el)
+        {
+            var hit = new ElementHit { Element = el };
+            try
+            {
+                var r = el.Cached.BoundingRectangle;
+                if (!r.IsEmpty)
+                    hit.Bounds = Rectangle.FromLTRB((int)Math.Floor(r.Left), (int)Math.Floor(r.Top), (int)Math.Ceiling(r.Right), (int)Math.Ceiling(r.Bottom));
+                hit.Name = el.Cached.Name ?? "";
+                hit.Kind = el.Cached.ControlType?.LocalizedControlType ?? "";
+            }
+            catch { }
+            return hit;
+        }
+
+        /// <summary>The innermost element of the chain (or its nearest ancestor) that can scroll in the given direction.</summary>
+        public static ScrollPattern FindScrollable(List<ElementHit> chain, bool horizontal, out ElementHit owner)
+        {
+            owner = null;
+            for (int i = chain.Count - 1; i >= 0; i--)
+            {
+                var el = chain[i].Element;
+                if (el == null) continue;
+                try
+                {
+                    if (!el.TryGetCurrentPattern(ScrollPattern.Pattern, out object o)) continue;
+                    var sp = (ScrollPattern)o;
+                    if (horizontal ? sp.Current.HorizontallyScrollable : sp.Current.VerticallyScrollable) { owner = chain[i]; return sp; }
+                }
+                catch (Exception ex) { Log.Warn("Scroll pattern unavailable: " + ex.GetType().Name); }
+            }
+            return null;
+        }
+    }
+
+    /// <summary>Runs element lookups on a background thread; only the newest request is answered.</summary>
+    internal sealed class ElementProbeWorker : IDisposable
+    {
+        private readonly object _gate = new object();
+        private readonly AutoResetEvent _wake = new AutoResetEvent(false);
+        private readonly Thread _thread;
+        private readonly Action<IntPtr, Point, List<ElementHit>> _done;
+        private IntPtr _window;
+        private Point _point;
+        private bool _pending, _stopped;
+
+        public ElementProbeWorker(Action<IntPtr, Point, List<ElementHit>> done)
+        {
+            _done = done;
+            _thread = new Thread(Loop) { IsBackground = true, Name = "NoCap element probe" };
+            _thread.SetApartmentState(ApartmentState.MTA);
+            _thread.Start();
+        }
+
+        public void Request(IntPtr window, Point screenPoint)
+        {
+            lock (_gate) { _window = window; _point = screenPoint; _pending = true; }
+            _wake.Set();
+        }
+
+        private void Loop()
+        {
+            while (true)
+            {
+                _wake.WaitOne();
+                IntPtr w; Point p;
+                lock (_gate)
+                {
+                    if (_stopped) return;
+                    if (!_pending) continue;
+                    w = _window; p = _point; _pending = false;
+                }
+                List<ElementHit> chain;
+                try { chain = ElementProbe.Chain(w, p); }
+                catch (Exception ex) { Log.Warn("Element lookup failed: " + ex.Message); chain = new List<ElementHit>(); }
+                lock (_gate) { if (_stopped) return; }
+                try { _done(w, p, chain); } catch (Exception ex) { Log.Warn("Element lookup result dropped: " + ex.Message); }
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_gate) _stopped = true;
+            _wake.Set();
+        }
+    }
+}

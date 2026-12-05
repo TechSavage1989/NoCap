@@ -1,0 +1,95 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using NoCap.Ui;
+
+namespace NoCap.Editor
+{
+    /// <summary>The Editor page of Settings (built here so SettingsWindow only needs a two-line hook).</summary>
+    internal static class EditorSettingsPage
+    {
+        public static FrameworkElement Build(AppSettings s, Action save)
+        {
+            var page = new StackPanel();
+            var title = new TextBlock { Text = "Editor", FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 2) };
+            title.SetResourceReference(TextBlock.ForegroundProperty, "Nc.Text");
+            page.Children.Add(title);
+            page.Children.Add(Muted("Tabs, recent captures, smart redact, quick styles and stamps.", new Thickness(0, 0, 0, 16)));
+
+            page.Children.Add(Card("Windows and tabs",
+                Check("Open new captures as tabs in an open editor", "Otherwise every capture gets its own editor window.", s.EditorOpenInTabs, v => { s.EditorOpenInTabs = v; save?.Invoke(); }),
+                Check("Show recent captures under the image", "Thumbnails of the newest files in your captures folder. Click one to open it in a tab.", s.EditorShowRecent, v => { s.EditorShowRecent = v; save?.Invoke(); })));
+
+            var redact = new WrapPanel();
+            foreach (var (value, text) in new[] { ("Pixelate", "Pixelate"), ("Blur", "Blur") })
+            {
+                var r = new RadioButton { GroupName = "redact" + redact.GetHashCode(), Content = text, IsChecked = string.Equals(s.EditorRedactStyle, value, StringComparison.OrdinalIgnoreCase), Margin = new Thickness(0, 4, 18, 4) };
+                string v = value;
+                r.Checked += (o, e) => { s.EditorRedactStyle = v; save?.Invoke(); };
+                redact.Children.Add(r);
+            }
+            page.Children.Add(Card("Smart redact", Muted("How found emails, addresses and serial numbers are hidden.", new Thickness(0, 0, 0, 4)), redact));
+
+            int count = s.EditorStyles?.Count ?? 0;
+            var stylesText = Muted(count == 0 ? "No saved styles yet. Use \"Save current style\" in the editor's panel." : count == 1 ? "1 saved style." : count + " saved styles.", new Thickness(0, 0, 0, 8));
+            var clear = new Button { Content = "Remove saved styles", Style = (Style)Application.Current.Resources["Nc.DangerButton"], HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = count > 0 };
+            clear.Click += (o, e) =>
+            {
+                if (NcDialog.Ask(Window.GetWindow(clear), "Remove your saved styles?", "The built-in styles stay.", null, "Remove", "Keep", true, DialogKind.Confirm) != true) return;
+                s.EditorStyles = null; save?.Invoke();
+                stylesText.Text = "No saved styles yet. Use \"Save current style\" in the editor's panel.";
+                clear.IsEnabled = false;
+            };
+            page.Children.Add(Card("Quick styles", stylesText, clear));
+
+            var folder = new Button { Content = Icons.WithText(Icons.Folder, "Open stamps folder"), HorizontalAlignment = HorizontalAlignment.Left };
+            folder.Click += (o, e) =>
+            {
+                try { Directory.CreateDirectory(Stamps.Folder); Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Stamps.Folder + "\"") { UseShellExecute = true }); }
+                catch (Exception ex) { NcDialog.Error(Window.GetWindow(folder), "Couldn't open the stamps folder", Stamps.Folder, ex); }
+            };
+            page.Children.Add(Card("Your stamps", Muted("PNG files in " + Stamps.Folder + " appear with the built-in stamps.", new Thickness(0, 0, 0, 8)), folder));
+
+            page.Children.Add(Card("Projects", Muted("Save as a NoCap project (.nocap) to keep text, arrows and other markup editable. Open one from the editor or with NoCap.exe <file>.", new Thickness(0))));
+            return page;
+        }
+
+        private static TextBlock Muted(string text, Thickness margin)
+        {
+            var t = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = margin };
+            t.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
+            return t;
+        }
+
+        private static Border Card(string heading, params UIElement[] rows)
+        {
+            var sp = new StackPanel();
+            var h = new TextBlock { Text = heading, FontWeight = FontWeights.SemiBold, FontSize = 14, Margin = new Thickness(0, 0, 0, 8) };
+            h.SetResourceReference(TextBlock.ForegroundProperty, "Nc.Text");
+            sp.Children.Add(h);
+            foreach (var r in rows) sp.Children.Add(r);
+            return new Border { Style = (Style)Application.Current.Resources["Nc.Card"], Child = sp, Margin = new Thickness(0, 0, 0, 14) };
+        }
+
+        private static CheckBox Check(string text, string help, bool value, Action<bool> set)
+        {
+            var c = new CheckBox { IsChecked = value, Margin = new Thickness(0, 6, 0, 6), VerticalContentAlignment = VerticalAlignment.Top };
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
+            if (help != null)
+            {
+                var h = new TextBlock { Text = help, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 2, 0, 0) };
+                h.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
+                sp.Children.Add(h);
+            }
+            c.Content = sp;
+            AutomationProperties.SetName(c, text);
+            c.Checked += (o, e) => set(true);
+            c.Unchecked += (o, e) => set(false);
+            return c;
+        }
+    }
+}

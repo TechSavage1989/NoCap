@@ -1,0 +1,478 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using NoCap.Capture;
+using NoCap.Editor;
+
+namespace NoCap
+{
+    internal static partial class SelfTest
+    {
+        static partial void TestEditorTools(AppSettings settings)
+        {
+            string dir = WorkDir("editor");
+            var baseImage = SampleImage(900, 560);
+            var basePx = ReadPixels(baseImage);
+            var info = new CaptureInfo { AppName = "Example Notes", WindowTitle = "Quarterly plan", Time = new DateTime(2026, 12, 5, 13, 45, 10), Mode = "Region" };
+            var editor = new EditorWindow(baseImage, null, "Editor tools", settings, null, info) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, ShowActivated = false };
+            try
+            {
+                Check(editor.Info == info && editor.Tabs.Count == 1, "editor keeps the capture info it was opened with");
+                EditorPatches(editor, basePx);
+                EditorGeometry(editor, basePx);
+                EditorEffects(editor, basePx);
+                EditorItems(editor);
+                EditorSelection(editor);
+                EditorStylesAndInfo(editor, settings, info);
+                EditorProject(editor, settings, dir, info);
+                EditorHooks(editor, dir);
+                EditorTabs(editor, settings);
+                EditorUi(editor, settings);
+            }
+            finally { editor.DiscardAndClose(); }
+            EditorArgs(dir);
+        }
+
+        private static int Px(int[] px, int width, int x, int y) => px[y * width + x];
+        private static byte A(int p) => (byte)((p >> 24) & 0xFF);
+        private static byte R(int p) => (byte)((p >> 16) & 0xFF);
+        private static byte G(int p) => (byte)((p >> 8) & 0xFF);
+        private static byte Bl(int p) => (byte)(p & 0xFF);
+        private static bool Near(int p, Color c, int tol) => Math.Abs(R(p) - c.R) <= tol && Math.Abs(G(p) - c.G) <= tol && Math.Abs(Bl(p) - c.B) <= tol;
+        private static Color Hex(string h) => (Color)ColorConverter.ConvertFromString(h);
+
+        private static BitmapSource Solid(int w, int h, Color c, Int32Rect? box = null, Color? boxColour = null)
+        {
+            var px = new int[w * h];
+            int v(Color k) => (k.A << 24) | (k.R << 16) | (k.G << 8) | k.B;
+            for (int i = 0; i < px.Length; i++) px[i] = v(c);
+            if (box != null)
+                for (int y = box.Value.Y; y < box.Value.Y + box.Value.Height; y++)
+                    for (int x = box.Value.X; x < box.Value.X + box.Value.Width; x++) px[y * w + x] = v(boxColour.Value);
+            var b = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, px, w * 4);
+            b.Freeze();
+            return b;
+        }
+
+        /// <summary>Every pixel outside the box (grown by one pixel) is unchanged; returns how many inside changed.</summary>
+        private static int CompareOutside(int[] before, int[] after, int w, int h, Int32Rect box, out bool outsideSame)
+        {
+            outsideSame = true; int changed = 0;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    bool inside = x >= box.X && x < box.X + box.Width && y >= box.Y && y < box.Y + box.Height;
+                    bool near = x >= box.X - 1 && x <= box.X + box.Width && y >= box.Y - 1 && y <= box.Y + box.Height;
+                    int i = y * w + x;
+                    if (inside) { if (before[i] != after[i]) changed++; }
+                    else if (!near && before[i] != after[i]) outsideSame = false;
+                }
+            return changed;
+        }
+
+        private static void EditorPatches(EditorWindow editor, int[] basePx)
+        {
+            var box = new Int32Rect(240, 240, 180, 90);
+            foreach (var kind in new[] { Tool.Blur, Tool.Pixelate })
+            {
+                editor.AddAnnotation(new Annotation { Kind = kind, A = new Point(box.X, box.Y), B = new Point(box.X + box.Width, box.Y + box.Height), Colour = Colors.Red, Stroke = 4 });
+                var px = ReadPixels(editor.RenderFinal());
+                int changed = CompareOutside(basePx, px, 900, 560, box, out bool outsideSame);
+                Check(changed > box.Width * box.Height / 10, kind + " changes the area (" + changed + " of " + box.Width * box.Height + " pixels)");
+                Check(outsideSame, kind + " leaves every pixel outside the area unchanged");
+                if (kind == Tool.Pixelate)
+                {
+                    bool solid = true;
+                    for (int y = 240; y < 250; y++) for (int x = 240; x < 250; x++) if (Px(px, 900, x, y) != Px(px, 900, 240, 240)) solid = false;
+                    Check(solid, "pixelate fills each 10 x 10 block with one colour");
+                }
+                else
+                {
+                    // a blurred text row has no hard edges left: neighbouring pixels differ by less than the original's sharpest step
+                    int maxStepBefore = 0, maxStepAfter = 0;
+                    for (int x = 241; x < 419; x++)
+                    {
+                        maxStepBefore = Math.Max(maxStepBefore, Math.Abs(G(Px(basePx, 900, x, 252)) - G(Px(basePx, 900, x - 1, 252))));
+                        maxStepAfter = Math.Max(maxStepAfter, Math.Abs(G(Px(px, 900, x, 252)) - G(Px(px, 900, x - 1, 252))));
+                    }
+                    Check(maxStepAfter < maxStepBefore / 2, "blur softens edges (sharpest step " + maxStepBefore + " -> " + maxStepAfter + ")");
+                }
+                editor.Undo();
+            }
+
+            editor.AddAnnotation(new Annotation { Kind = Tool.Spotlight, A = new Point(300, 200), B = new Point(500, 350), Shape = ShapeKind.Rectangle, Colour = Colors.Red, Stroke = 4 });
+            var sp = ReadPixels(editor.RenderFinal());
+            bool insideSame = true;
+            for (int y = 204; y < 346; y += 7) for (int x = 304; x < 496; x += 7) if (Px(sp, 900, x, y) != Px(basePx, 900, x, y)) insideSame = false;
+            Check(insideSame, "spotlight leaves the inside untouched");
+            int o = Px(sp, 900, 50, 300), ob = Px(basePx, 900, 50, 300);
+            Check(R(o) < R(ob) * 0.6 && G(o) < G(ob) * 0.6 && Bl(o) < Bl(ob) * 0.6, "spotlight dims outside (" + R(ob) + " -> " + R(o) + ")");
+            editor.Undo();
+            Check(editor.Items.Count == 0, "undo removes the test items");
+        }
+
+        private static void EditorGeometry(EditorWindow editor, int[] basePx)
+        {
+            int corner = Px(basePx, 900, 0, 0);
+            editor.AddAnnotation(new Annotation { Kind = Tool.Arrow, A = new Point(100, 50), B = new Point(300, 300), Colour = Colors.Red, Stroke = 4 });
+
+            editor.Rotate(true);
+            var img = editor.CurrentImage;
+            Check(img.PixelWidth == 560 && img.PixelHeight == 900, "rotate right swaps width and height");
+            Check(Px(ReadPixels(img), 560, 559, 0) == corner, "rotate right moves the top-left pixel to the top-right");
+            var a = editor.Items[0].A;
+            Check(Math.Abs(a.X - 510) < 0.01 && Math.Abs(a.Y - 100) < 0.01, "markup turns with the image: " + a);
+            editor.Undo();
+            editor.Rotate(false);
+            Check(editor.CurrentImage.PixelWidth == 560 && Px(ReadPixels(editor.CurrentImage), 560, 0, 899) == corner, "rotate left moves the top-left pixel to the bottom-left");
+            editor.Undo();
+
+            editor.Flip(true);
+            Check(Px(ReadPixels(editor.CurrentImage), 900, 899, 0) == corner && Math.Abs(editor.Items[0].A.X - 800) < 0.01, "flip horizontal mirrors pixels and markup");
+            editor.Undo();
+            editor.Flip(false);
+            Check(Px(ReadPixels(editor.CurrentImage), 900, 0, 559) == corner, "flip vertical mirrors pixels");
+            editor.Undo();
+
+            editor.ResizeImage(450, 280);
+            img = editor.CurrentImage;
+            Check(img.PixelWidth == 450 && img.PixelHeight == 280, "resize gives exactly 450 x 280");
+            Check(Near(Px(ReadPixels(img), 450, 0, 0), Hex("#1F2A3C"), 1), "resize keeps a flat area's colour");
+            Check(Math.Abs(editor.Items[0].A.X - 50) < 0.01 && Math.Abs(editor.Items[0].A.Y - 25) < 0.01, "markup scales with the image");
+            editor.Undo();
+            Check(editor.CurrentImage.PixelWidth == 900, "resize can be undone");
+
+            editor.CutOut(100, 160, true, SeamStyle.Straight);
+            img = editor.CurrentImage;
+            var cut = ReadPixels(img);
+            Check(img.PixelHeight == 500 && img.PixelWidth == 900, "cut out of 60 rows leaves 500 rows");
+            Check(Px(cut, 900, 450, 499) == Px(basePx, 900, 450, 559) && Px(cut, 900, 450, 20) == Px(basePx, 900, 450, 20), "the parts above and below the strip are kept");
+            Check(Math.Abs(editor.Items[0].B.Y - 240) < 0.01, "markup below the strip moves up");
+            editor.Undo();
+            editor.CutOut(100, 160, true, SeamStyle.Torn);
+            Check(editor.CurrentImage.PixelHeight == 500, "torn seam cut out keeps the right height");
+            editor.Undo();
+            editor.CutOut(300, 350, false, SeamStyle.Wave);
+            Check(editor.CurrentImage.PixelWidth == 850 && editor.CurrentImage.PixelHeight == 560, "vertical wave cut out removes 50 columns");
+            editor.Undo();
+            editor.Undo(); // the arrow
+            Check(editor.Items.Count == 0 && editor.CurrentImage.PixelWidth == 900, "geometry steps all undo");
+
+            var framed = Solid(200, 120, Colors.White, new Int32Rect(40, 30, 60, 50), Hex("#1E88E5"));
+            editor.AddTab(framed, null, "Trim", null);
+            bool trimmed = editor.AutoCrop();
+            img = editor.CurrentImage;
+            Check(trimmed && img.PixelWidth == 60 && img.PixelHeight == 50, "auto-crop trims the plain border to 60 x 50 (" + img.PixelWidth + " x " + img.PixelHeight + ")");
+            Check(Near(ReadPixels(img)[0], Hex("#1E88E5"), 0), "auto-crop keeps the content");
+            editor.CloseTab(editor.ActiveTab, ask: false);
+        }
+
+        private static void EditorEffects(EditorWindow editor, int[] basePx)
+        {
+            int corner = Px(basePx, 900, 0, 0);
+            editor.ApplyBorder(Colors.Red, 10);
+            var img = editor.CurrentImage; var px = ReadPixels(img);
+            Check(img.PixelWidth == 920 && img.PixelHeight == 580, "border adds 10 px on every side");
+            Check(Near(Px(px, 920, 0, 0), Colors.Red, 0) && Near(Px(px, 920, 5, 300), Colors.Red, 0) && Px(px, 920, 10, 10) == corner, "border is red and the image sits inside it");
+            editor.Undo();
+
+            editor.ApplyShadow(8, 12, 0.5);
+            img = editor.CurrentImage; px = ReadPixels(img);
+            Check(img.PixelWidth == 900 + 8 + 24 && img.PixelHeight == 560 + 8 + 24, "drop shadow output is " + img.PixelWidth + " x " + img.PixelHeight);
+            int shadow = Px(px, img.PixelWidth, 12 + 900 + 3, 12 + 560 + 3);
+            Check(A(Px(px, img.PixelWidth, 0, 0)) == 0 && Px(px, img.PixelWidth, 12, 12) == corner && A(shadow) > 0 && A(shadow) < 255, "shadow is soft and the corner stays clear");
+            editor.Undo();
+
+            editor.ApplyTornEdges(Sides.Bottom);
+            img = editor.CurrentImage; px = ReadPixels(img);
+            int clear = 0;
+            for (int x = 0; x < 900; x++) if (A(Px(px, 900, x, 559)) == 0) clear++;
+            Check(img.PixelWidth == 900 && img.PixelHeight == 560 && clear == 900 && A(Px(px, 900, 450, 0)) == 255, "torn bottom edge makes the bottom row transparent and keeps the top");
+            editor.Undo();
+            Check(editor.CurrentImage.PixelWidth == 900 && editor.Items.Count == 0, "effects undo");
+        }
+
+        private static void EditorItems(EditorWindow editor)
+        {
+            var yellow = Hex("#FFF59D");
+            var callout = new Annotation { Kind = Tool.Callout, A = new Point(40, 300), B = new Point(220, 380), Tail = new Point(300, 470), Fill = yellow, Colour = Hex("#5D4037"), Stroke = 3, Text = "Check this", Shadow = true };
+            var magnify = new Annotation { Kind = Tool.Magnify, A = new Point(600, 300), B = new Point(680, 380), Source = new Point(450, 20), Zoom = 2, Shape = ShapeKind.Ellipse, Colour = Colors.White, Stroke = 3 };
+            var pen = new Annotation { Kind = Tool.Pen, Points = new List<Point> { new Point(50, 450), new Point(80, 470), new Point(110, 450) }, Colour = Colors.Red, Stroke = 6 };
+            var stamp = new Annotation { Kind = Tool.Stamp, StampId = "check", A = new Point(700, 450), B = new Point(764, 514) };
+            foreach (var a in new[] { callout, magnify, pen, stamp }) editor.AddAnnotation(a);
+            var px = ReadPixels(editor.RenderFinal());
+            Check(Near(Px(px, 900, 60, 305), yellow, 3), "callout is filled with its colour");
+            Check(callout.Bounds.Contains(callout.Tail) && callout.Hit(new Point(215, 405)), "callout tail is part of the item");
+            Check(Near(Px(px, 900, 640, 340), Hex("#1F2A3C"), 3), "magnifier shows the enlarged area");
+            Check(Near(Px(px, 900, 80, 469), Colors.Red, 30), "pen draws its stroke");
+            Check(Near(Px(px, 900, 732, 456), Hex("#2E9E4F"), 12), "built-in stamp renders");
+
+            Directory.CreateDirectory(Stamps.Folder);
+            var magenta = Color.FromRgb(0xD0, 0x20, 0xC0);
+            Save(Solid(20, 20, magenta), Path.Combine(Stamps.Folder, "Self-test mark.png"));
+            var user = Stamps.UserStamps().FirstOrDefault(s => s.Name == "Self-test mark");
+            Check(user != null, "your own PNG stamps are listed from " + Stamps.Folder);
+            if (user != null)
+            {
+                editor.AddAnnotation(new Annotation { Kind = Tool.Stamp, StampId = user.Id, StampData = user.Data, A = new Point(780, 450), B = new Point(820, 490) });
+                Check(Near(Px(ReadPixels(editor.RenderFinal()), 900, 800, 470), magenta, 3), "your own stamp renders");
+                editor.Undo();
+            }
+            File.Delete(Path.Combine(Stamps.Folder, "Self-test mark.png"));
+            int drawn = 0;
+            foreach (var (id, _) in Stamps.BuiltIn) if (Stamps.Get(id, null) is DrawingImage di && di.Width > 1) drawn++;
+            Check(drawn == Stamps.BuiltIn.Length, "all " + Stamps.BuiltIn.Length + " built-in stamps draw");
+            for (int i = 0; i < 4; i++) editor.Undo();
+            Check(editor.Items.Count == 0, "item test cleaned up");
+        }
+
+        private static void EditorSelection(EditorWindow editor)
+        {
+            Annotation Rect(double x0, double y0, double x1, double y1) => new Annotation { Kind = Tool.Rectangle, A = new Point(x0, y0), B = new Point(x1, y1), Colour = Colors.Red, Stroke = 4 };
+            var r1 = Rect(100, 50, 150, 90); var r2 = Rect(200, 120, 260, 160); var r3 = Rect(320, 200, 340, 260);
+            foreach (var r in new[] { r1, r2, r3 }) editor.AddAnnotation(r);
+            editor.SetSelection(new[] { r1, r2, r3 });
+            Check(editor.Selection.Count == 3, "three items selected");
+            editor.Align(AlignMode.Left);
+            Check(r1.A.X == 100 && r2.A.X == 100 && r3.A.X == 100, "align left lines up left edges at x = 100");
+            editor.Undo();
+            r1 = editor.Items[0]; r2 = editor.Items[1]; r3 = editor.Items[2];
+            Check(r2.A.X == 200, "align can be undone");
+            editor.SetSelection(new[] { r1, r2, r3 });
+            editor.Align(AlignMode.Bottom);
+            Check(r1.B.Y == 260 && r2.B.Y == 260 && r3.B.Y == 260, "align bottom lines up bottom edges at y = 260");
+            editor.Undo();
+            r1 = editor.Items[0]; r2 = editor.Items[1]; r3 = editor.Items[2];
+            editor.SetSelection(new[] { r1, r2, r3 });
+            editor.Distribute(true);
+            Check(r1.A.X == 100 && Math.Abs(r2.A.X - 205) < 0.01 && r3.A.X == 320, "distribute spaces items evenly (middle at x = " + r2.A.X + ")");
+            editor.Undo();
+            r1 = editor.Items[0]; r2 = editor.Items[1]; r3 = editor.Items[2];
+
+            editor.SetSelection(new[] { r1, r2 });
+            editor.MoveSelection(new Vector(5, -3));
+            Check(r1.A == new Point(105, 47) && r2.A == new Point(205, 117) && r3.A == new Point(320, 200), "nudging moves only the selected items");
+            editor.SetSelection(new[] { r1 });
+            editor.DuplicateSelection();
+            Check(editor.Items.Count == 4 && editor.Items[3].A == new Point(117, 59) && editor.Selection.Count == 1 && editor.Selection[0] == editor.Items[3], "duplicate adds an offset copy and selects it");
+            editor.SetSelection(new[] { r1 });
+            editor.BringToFront();
+            Check(editor.Items[3] == r1, "bring to front puts the item last");
+            editor.SendToBack();
+            Check(editor.Items[0] == r1, "send to back puts the item first");
+            editor.SetSelection(new[] { r1, r2 });
+            editor.DeleteSelection();
+            Check(editor.Items.Count == 2 && !editor.Items.Contains(r1), "delete removes the selected items");
+            for (int i = 0; i < 8; i++) editor.Undo();
+            Check(editor.Items.Count == 0, "selection test cleaned up");
+        }
+
+        private static void EditorStylesAndInfo(EditorWindow editor, AppSettings settings, CaptureInfo info)
+        {
+            editor.SetColour(Hex("#123456"));
+            Check(settings.EditorRecentColors != null && settings.EditorRecentColors[0] == "#123456", "picked colours go to the recent row");
+            editor.SetFill(Hex("#FFF59D"));
+            editor.SetShadow(true);
+            var saved = editor.SaveQuickStyle("Self-test style");
+            var copy = settings.Clone();
+            var back = copy.EditorStyles?.FirstOrDefault(s => s.Name == "Self-test style");
+            Check(saved != null && back != null && back.Colour == "#123456" && back.Fill == "#FFF59D" && back.Shadow, "quick style is saved in settings and survives a settings round trip");
+
+            var r = new Annotation { Kind = Tool.Rectangle, A = new Point(10, 10), B = new Point(60, 60), Colour = Colors.Red, Stroke = 4 };
+            editor.AddAnnotation(r);
+            editor.SetSelection(new[] { r });
+            editor.ApplyQuickStyle(QuickStyle.BuiltInStyles.First(s => s.Name == "Note blue"));
+            Check(r.Colour == Hex("#1565C0") && r.Fill == Hex("#E3F2FD") && r.Shadow && r.Stroke == 3, "applying a quick style restyles the selection");
+            editor.Undo();
+            Check(editor.Items.Count == 1 && editor.Items[0].Colour == Colors.Red, "a quick style is one undo step");
+            editor.RemoveQuickStyle("Self-test style");
+            Check(settings.EditorStyles.All(s => s.Name != "Self-test style"), "a saved quick style can be removed");
+            editor.Undo();
+            editor.SetSelection(new Annotation[0]);
+            editor.ApplyQuickStyle(QuickStyle.BuiltInStyles.First(s => s.Name == "Alert red")); // back to plain defaults
+
+            var stamp = editor.InsertCaptureInfo();
+            Check(stamp.Kind == Tool.Text && stamp.Text.Contains("Example Notes") && stamp.Text.Contains("Quarterly plan") && stamp.Text.Contains(info.Time.ToString("f")), "capture info stamp has date, app and window title");
+            Check(stamp.Bounds.Bottom <= editor.CurrentImage.PixelHeight && editor.Selection.Contains(stamp), "capture info stamp is placed inside the image and selected");
+            editor.Undo();
+            Check(editor.Items.Count == 0, "style test cleaned up");
+        }
+
+        private static void EditorProject(EditorWindow editor, AppSettings settings, string dir, CaptureInfo info)
+        {
+            var items = new List<Annotation>
+            {
+                new Annotation { Kind = Tool.Rectangle, A = new Point(20, 30), B = new Point(220, 130), Colour = Hex("#E53935"), Stroke = 4, Fill = Hex("#80FFF59D"), Shadow = true },
+                new Annotation { Kind = Tool.Arrow, A = new Point(400, 50), B = new Point(300, 120), Colour = Hex("#1E88E5"), Stroke = 5 },
+                new Annotation { Kind = Tool.Text, A = new Point(500, 60), B = new Point(500, 60), Colour = Hex("#212121"), Stroke = 4, Text = "Two\nlines", Font = "Georgia", FontPx = 20 },
+                new Annotation { Kind = Tool.Step, A = new Point(232, 140), B = new Point(232, 140), Colour = Hex("#1E88E5"), Stroke = 4 },
+                new Annotation { Kind = Tool.Step, A = new Point(232, 330), B = new Point(232, 330), Colour = Hex("#1E88E5"), Stroke = 4 },
+                new Annotation { Kind = Tool.Pen, Points = new List<Point> { new Point(1, 2), new Point(3.5, 4.25), new Point(9, 9) }, A = new Point(1, 2), B = new Point(9, 9), Colour = Hex("#43A047"), Stroke = 3 },
+                new Annotation { Kind = Tool.Callout, A = new Point(600, 200), B = new Point(780, 260), Tail = new Point(560, 330), Text = "Bubble", Shape = ShapeKind.Ellipse, Colour = Hex("#212121"), Stroke = 2 },
+                new Annotation { Kind = Tool.Magnify, A = new Point(700, 400), B = new Point(800, 500), Source = new Point(300, 300), Zoom = 3, Shape = ShapeKind.Rectangle, Colour = Hex("#FFFFFF"), Stroke = 3 },
+                new Annotation { Kind = Tool.Blur, A = new Point(640, 394), B = new Point(860, 418), Colour = Hex("#E53935"), Stroke = 4 },
+                new Annotation { Kind = Tool.Stamp, StampId = "user:mark.png", StampData = new byte[] { 1, 2, 3, 250 }, A = new Point(10, 400), B = new Point(42, 432) },
+            };
+            foreach (var a in items) editor.AddAnnotation(a);
+            string path = Path.Combine(dir, "round trip.nocap");
+            editor.SaveProject(path);
+            Check(File.Exists(path) && editor.Tabs[editor.ActiveTab].ProjectPath == path, "project file written");
+            using (var zip = ZipFile.OpenRead(path))
+                Check(new[] { "base.png", "items.json", "info.json" }.All(n => zip.GetEntry(n) != null), "project is a zip with base.png, items.json and info.json");
+
+            var other = new EditorWindow(Solid(16, 16, Colors.Gray), null, "Other", settings, null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, ShowActivated = false };
+            try
+            {
+                var doc = other.OpenFile(path);
+                Check(other.Tabs.Count == 2 && other.ActiveTab == 1 && doc.ProjectPath == path, "opening a project adds a tab");
+                var data = ProjectFile.Load(path);
+                Check(data.Version == ProjectFile.Version, "project format version " + data.Version);
+                var got = other.Items;
+                Check(got.Count == items.Count && got.Select(a => a.Kind).SequenceEqual(items.Select(a => a.Kind)), "every item comes back in order (" + got.Count + ")");
+                var diffs = new List<string>();
+                for (int i = 0; i < Math.Min(got.Count, items.Count); i++)
+                {
+                    var x = items[i]; var y = got[i];
+                    void D(bool ok, string field) { if (!ok) diffs.Add(x.Kind + "." + field); }
+                    D(x.A == y.A && x.B == y.B, "A/B"); D(x.Colour == y.Colour, "Colour"); D(x.Stroke == y.Stroke, "Stroke"); D(x.Text == y.Text, "Text");
+                    D(x.Number == y.Number, "Number"); D(x.Fill == y.Fill, "Fill"); D(x.Font == y.Font && x.FontPx == y.FontPx, "Font"); D(x.Shadow == y.Shadow, "Shadow");
+                    D(x.Shape == y.Shape, "Shape"); D(x.Tail == y.Tail, "Tail"); D(x.Source == y.Source && x.Zoom == y.Zoom, "Magnify"); D(x.StampId == y.StampId, "StampId");
+                    D(x.Points == null ? y.Points == null : y.Points != null && x.Points.SequenceEqual(y.Points), "Points");
+                    D(x.StampData == null ? y.StampData == null : y.StampData != null && x.StampData.SequenceEqual(y.StampData), "StampData");
+                }
+                bool same = diffs.Count == 0;
+                Check(same, "items keep their points, colours, text, fonts, shapes, numbers and stamps" + (same ? "" : ": " + string.Join(", ", diffs)));
+                Check(got.Where(a => a.Kind == Tool.Step).Select(a => a.Number).SequenceEqual(new[] { 1, 2 }), "step numbers survive");
+                Check(ReadPixels(other.CurrentImage).SequenceEqual(ReadPixels(editor.CurrentImage)), "base image comes back pixel for pixel");
+                Check(other.Info != null && other.Info.AppName == info.AppName && other.Info.WindowTitle == info.WindowTitle && other.Info.Time == info.Time, "capture info survives");
+                var again = other.OpenFile(path);
+                Check(again == doc && other.Tabs.Count == 2, "opening the same project again switches to its tab");
+            }
+            finally { other.DiscardAndClose(); }
+            for (int i = 0; i < items.Count; i++) editor.Undo();
+            editor.Tabs[editor.ActiveTab].ProjectPath = null;
+            Check(editor.Items.Count == 0, "project test cleaned up");
+        }
+
+        private static void EditorHooks(EditorWindow editor, string dir)
+        {
+            var oldRedact = EditorExtensions.SmartRedact; var oldGrab = EditorExtensions.GrabText; var oldSaved = EditorExtensions.Saved;
+            try
+            {
+                EditorExtensions.SmartRedact = img => Task.FromResult<IList<Rect>>(new List<Rect> { new Rect(10, 10, 50, 20), new Rect(100, 100, 40, 10) });
+                EditorExtensions.GrabText = img => Task.FromResult("web-01.example.com 192.0.2.10");
+                editor.RefreshSmartButtons();
+                Check(editor.SmartRedactVisible && editor.GrabTextVisible, "smart redact and grab text buttons show when available");
+                var redact = editor.SmartRedactAsync();
+                Wait(redact);
+                Check(redact.Result == 2 && editor.Items.Count == 2 && editor.Items.All(a => a.Kind == Tool.Pixelate || a.Kind == Tool.Blur), "smart redact hides each found area");
+                editor.Undo();
+                Check(editor.Items.Count == 0, "smart redact is one undo step");
+                var grab = editor.GrabTextAsync(confirm: false);
+                Wait(grab);
+                Check(grab.Result == "web-01.example.com 192.0.2.10", "grab text returns the recognised text");
+
+                EditorExtensions.SmartRedact = null; EditorExtensions.GrabText = null;
+                editor.RefreshSmartButtons();
+                Check(!editor.SmartRedactVisible && !editor.GrabTextVisible, "smart redact and grab text hide when not available");
+
+                string savedPath = null; CaptureInfo savedInfo = null;
+                EditorExtensions.Saved = (p, i) => { savedPath = p; savedInfo = i; };
+                string png = Path.Combine(dir, "saved.png");
+                editor.SaveImage(png);
+                Check(File.Exists(png) && savedPath == png && savedInfo == editor.Info, "saving calls the Saved hook with the path and capture info");
+                var ctx = editor.BuildContext();
+                Check(ctx.Image.PixelWidth == 900 && ctx.SavedPath == png && ctx.Info == editor.Info && ctx.Owner == editor, "Send to gets the finished image, path, info and owner");
+                editor.Tabs[editor.ActiveTab].SavedPath = null;
+            }
+            finally { EditorExtensions.SmartRedact = oldRedact; EditorExtensions.GrabText = oldGrab; EditorExtensions.Saved = oldSaved; }
+
+            var sample = ImageOps.Sample(editor.CurrentImage, 50, 300);
+            Check(sample == Hex("#E6EAF1"), "colour picker reads the image pixel (" + ImageOps.Hex(sample) + ")");
+        }
+
+        private static void EditorTabs(EditorWindow editor, AppSettings settings)
+        {
+            editor.AddAnnotation(new Annotation { Kind = Tool.Line, A = new Point(1, 1), B = new Point(50, 50), Colour = Colors.Red, Stroke = 2 });
+            editor.AddTab(Solid(300, 200, Colors.White), null, "Second", null);
+            Check(editor.Tabs.Count == 2 && editor.ActiveTab == 1 && editor.Items.Count == 0 && editor.CurrentImage.PixelWidth == 300, "a new tab has its own image and no markup");
+            editor.AddAnnotation(new Annotation { Kind = Tool.Line, A = new Point(1, 1), B = new Point(9, 9), Colour = Colors.Red, Stroke = 2 });
+            editor.AddAnnotation(new Annotation { Kind = Tool.Line, A = new Point(2, 2), B = new Point(9, 9), Colour = Colors.Red, Stroke = 2 });
+            editor.Undo();
+            Check(editor.Items.Count == 1, "undo works inside the second tab");
+            editor.SelectTab(0);
+            Check(editor.Items.Count == 1 && editor.CurrentImage.PixelWidth == 900, "the first tab is untouched");
+            editor.Undo();
+            Check(editor.Items.Count == 0, "the first tab undoes its own step");
+            editor.SelectTab(1);
+            Check(editor.Items.Count == 1, "the second tab's history is separate");
+            editor.Redo();
+            Check(editor.Items.Count == 2, "redo in the second tab");
+            Check(editor.CloseTab(1, ask: false) && editor.Tabs.Count == 1 && editor.ActiveTab == 0, "closing a tab returns to the other");
+
+            editor.Show(); Pump();
+            bool wasTabs = settings.EditorOpenInTabs;
+            try
+            {
+                settings.EditorOpenInTabs = true;
+                var incoming = new EditorWindow(Solid(120, 80, Colors.Black), null, "New capture", settings, null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, ShowActivated = false };
+                bool joined = EditorWindow.OpenAsTab(incoming);
+                Pump();
+                Check(joined && editor.Tabs.Count == 2 && editor.CurrentImage.PixelWidth == 120 && !incoming.IsVisible, "a new capture joins the open editor as a tab");
+                editor.CloseTab(1, ask: false);
+                settings.EditorOpenInTabs = false;
+                var separate = new EditorWindow(Solid(120, 80, Colors.Black), null, "Own window", settings, null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, ShowActivated = false };
+                Check(!EditorWindow.OpenAsTab(separate) && editor.Tabs.Count == 1, "with tabs off a capture keeps its own window");
+                separate.DiscardAndClose();
+            }
+            finally { settings.EditorOpenInTabs = wasTabs; }
+        }
+
+        private static void EditorUi(EditorWindow editor, AppSettings settings)
+        {
+            // every tool's panel builds, with and without a selection
+            foreach (Tool t in Enum.GetValues(typeof(Tool)))
+            {
+                editor.SelectTool(t);
+                Pump();
+            }
+            Check(editor.CurrentTool == Tool.CutOut, "every tool can be selected and its panel built");
+            var items = new[]
+            {
+                new Annotation { Kind = Tool.Callout, A = new Point(40, 300), B = new Point(220, 380), Tail = new Point(300, 470), Text = "Hi", Colour = Colors.Black, Stroke = 2 },
+                new Annotation { Kind = Tool.Magnify, A = new Point(600, 300), B = new Point(680, 380), Source = new Point(450, 20), Colour = Colors.White, Stroke = 3 },
+                new Annotation { Kind = Tool.Stamp, StampId = "star", A = new Point(700, 450), B = new Point(764, 514) },
+            };
+            foreach (var a in items) editor.AddAnnotation(a);
+            editor.SelectTool(Tool.Select);
+            editor.SetSelection(items);
+            Pump();
+            editor.SetSelection(new[] { items[0] });
+            Pump();
+            var shot = Render(editor);
+            Check(shot.PixelWidth > 600 && shot.PixelHeight > 300, "editor with panel, selection and handles renders (" + shot.PixelWidth + " x " + shot.PixelHeight + ")");
+            Save(shot, Path.Combine(WorkDir("editor"), "editor-tools.png"));
+            for (int i = 0; i < items.Length; i++) editor.Undo();
+
+            var page = EditorSettingsPage.Build(settings, null);
+            var host = new Window { Content = page, Width = 700, Height = 700, Left = -20000, Top = 0, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Style = (Style)Application.Current.Resources["NcWindow"] };
+            host.Show(); Pump();
+            Check(((FrameworkElement)host.Content).ActualHeight > 200, "Editor settings page builds");
+            host.Close();
+        }
+
+        private static void EditorArgs(string dir)
+        {
+            string project = Path.Combine(dir, "round trip.nocap");
+            var found = NoCapApp.EditorFileArgs(new[] { "--updated", Path.Combine(dir, "saved.png"), project, "--startup", Path.Combine(dir, "missing.nocap") });
+            Check(found.Count == 1 && found[0] == Path.GetFullPath(project), "NoCap.exe <file.nocap> is recognised (option values and missing files ignored)");
+        }
+    }
+}

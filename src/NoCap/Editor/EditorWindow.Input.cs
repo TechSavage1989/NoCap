@@ -1,0 +1,646 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
+namespace NoCap.Editor
+{
+    internal enum AlignMode { Left, Centre, Right, Top, Middle, Bottom }
+
+    /// <summary>Mouse, keyboard, text editing and selection.</summary>
+    internal sealed partial class EditorWindow
+    {
+        private enum DragMode { None, Draw, Move, Band, Handle }
+
+        private sealed class TextEdit
+        {
+            public Annotation Target;
+            public bool IsNew;
+        }
+
+        private DragMode _mode;
+        private Annotation _draft;
+        private readonly List<Annotation> _selection = new List<Annotation>();
+        private List<Annotation> _bandBase;
+        private Rect? _band;
+        private string _handle;
+        private Rect _handleStartBox;
+        private Point _dragStart, _moveOrigin;
+        private bool _moved;
+        private TextBox _textEditor;
+        private TextEdit _textEdit;
+
+        public IReadOnlyList<Annotation> Selection => _selection;
+
+        private static readonly Dictionary<Key, Tool> ToolKeys = new Dictionary<Key, Tool>
+        {
+            [Key.V] = Tool.Select, [Key.A] = Tool.Arrow, [Key.L] = Tool.Line, [Key.R] = Tool.Rectangle, [Key.E] = Tool.Ellipse,
+            [Key.H] = Tool.Highlight, [Key.T] = Tool.Text, [Key.P] = Tool.Pen, [Key.N] = Tool.Step, [Key.B] = Tool.Blur,
+            [Key.X] = Tool.Pixelate, [Key.C] = Tool.Crop, [Key.K] = Tool.Callout, [Key.S] = Tool.Stamp, [Key.I] = Tool.Eyedropper,
+            [Key.G] = Tool.Spotlight, [Key.M] = Tool.Magnify, [Key.U] = Tool.CutOut,
+        };
+
+        // ---------- tools ----------
+
+        public void SelectTool(Tool t)
+        {
+            CommitText();
+            CancelDrag();
+            _tool = t;
+            foreach (var kv in _toolButtons) kv.Value.IsChecked = kv.Key == t;
+            if (t != Tool.Select) _selection.Clear();
+            _surface.Cursor = t == Tool.Select ? Cursors.Arrow : t == Tool.Text ? Cursors.IBeam : t == Tool.Eyedropper ? Cursors.Pen : Cursors.Cross;
+            DrawSelection();
+            RefreshProperties();
+        }
+
+        private Annotation NewItem(Tool kind, Point p)
+        {
+            var a = new Annotation
+            {
+                Kind = kind, A = p, B = p, Colour = _colour, Stroke = _stroke, Font = _font, FontPx = _fontPx,
+                Fill = UsesFill(kind) ? _fill : Colors.Transparent,
+                Shape = kind == Tool.Callout ? _calloutShape : _focusShape, Zoom = _magnifyZoom,
+                StampId = _stampId, StampData = _stampData, Tail = p, Source = p,
+            };
+            a.Shadow = _shadow && a.SupportsShadow;
+            if (kind == Tool.Pen) a.Points = new List<Point> { p };
+            return a;
+        }
+
+        private static bool UsesFill(Tool k) => k == Tool.Rectangle || k == Tool.Ellipse || k == Tool.Callout || k == Tool.Text;
+
+        private Point ImagePoint(MouseEventArgs e)
+        {
+            var p = e != null ? e.GetPosition(_layer) : Mouse.GetPosition(_layer);
+            return new Point(Math.Max(0, Math.Min(_doc.Image.PixelWidth, p.X)), Math.Max(0, Math.Min(_doc.Image.PixelHeight, p.Y)));
+        }
+
+        /// <summary>Image pixels per screen DIP at the current zoom.</summary>
+        private double Unit => 1 / Math.Max(0.01, _scale.ScaleX);
+
+        // ---------- mouse ----------
+
+        private void OnDown(object sender, MouseButtonEventArgs e)
+        {
+            CommitText();
+            var p = ImagePoint(e);
+            _dragStart = p; _moveOrigin = p; _moved = false;
+            bool add = (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0;
+            switch (_tool)
+            {
+                case Tool.Select:
+                    if (_selection.Count == 1 && HitHandle(_selection[0], p, out _handle))
+                    {
+                        _handleStartBox = _selection[0].HandleBox;
+                        StartDrag(DragMode.Handle);
+                        break;
+                    }
+                    var hit = _doc.Items.LastOrDefault(i => i.Hit(p));
+                    if (hit != null)
+                    {
+                        if (e.ClickCount == 2 && hit.HasText) { _selection.Clear(); _selection.Add(hit); BeginEdit(hit, false); break; }
+                        if (add)
+                        {
+                            if (_selection.Contains(hit)) _selection.Remove(hit); else _selection.Add(hit);
+                        }
+                        else if (!_selection.Contains(hit)) { _selection.Clear(); _selection.Add(hit); }
+                        if (_selection.Contains(hit)) StartDrag(DragMode.Move);
+                    }
+                    else
+                    {
+                        if (!add) _selection.Clear();
+                        _bandBase = _selection.ToList();
+                        _band = new Rect(p, p);
+                        StartDrag(DragMode.Band);
+                    }
+                    DrawSelection();
+                    RefreshProperties();
+                    break;
+                case Tool.Text:
+                    BeginEdit(NewItem(Tool.Text, p), true);
+                    break;
+                case Tool.Step:
+                    AddAnnotation(NewItem(Tool.Step, p));
+                    break;
+                case Tool.Eyedropper:
+                    SetColour(ImageOps.Sample(_doc.Image, (int)p.X, (int)p.Y));
+                    Flash("Colour " + ImageOps.Hex(_colour));
+                    break;
+                default:
+                    _draft = NewItem(_tool, p);
+                    StartDrag(DragMode.Draw);
+                    break;
+            }
+            e.Handled = true;
+        }
+
+        private void StartDrag(DragMode mode)
+        {
+            _mode = mode;
+            _surface.CaptureMouse();
+        }
+
+        private void OnMove(object sender, MouseEventArgs e)
+        {
+            if (_mode == DragMode.None)
+            {
+                if (_tool == Tool.Select && _selection.Count == 1)
+                    _surface.Cursor = HitHandle(_selection[0], ImagePoint(e), out _) ? Cursors.SizeAll : Cursors.Arrow;
+                return;
+            }
+            var p = ImagePoint(e);
+            switch (_mode)
+            {
+                case DragMode.Move:
+                    var delta = p - _moveOrigin;
+                    if (delta.Length < 0.01) return;
+                    if (!_moved) { BeginLiveChange(); _moved = true; }
+                    foreach (var a in _selection) a.MoveBy(delta);
+                    _moveOrigin = p;
+                    Redraw();
+                    break;
+                case DragMode.Handle:
+                    if (!_moved) { BeginLiveChange(); _moved = true; }
+                    DragHandle(_selection[0], _handle, p, (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
+                    Redraw();
+                    break;
+                case DragMode.Band:
+                    _band = new Rect(_dragStart, p);
+                    _selection.Clear();
+                    _selection.AddRange(_bandBase);
+                    foreach (var a in _doc.Items) if (!_selection.Contains(a) && a.Bounds.IntersectsWith(_band.Value)) _selection.Add(a);
+                    DrawSelection();
+                    break;
+                case DragMode.Draw:
+                    if (_draft == null) return;
+                    if (_draft.Kind == Tool.Pen)
+                    {
+                        if ((p - _draft.Points[_draft.Points.Count - 1]).Length >= 1.5) _draft.Points.Add(p);
+                        _draft.B = p;
+                    }
+                    else
+                    {
+                        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0 && _draft.Kind != Tool.CutOut) p = Constrain(_dragStart, p, _draft.Kind);
+                        _draft.B = p;
+                    }
+                    Redraw();
+                    break;
+            }
+        }
+
+        /// <summary>Before a mouse move or resize changes live items: one undo step for the whole drag.</summary>
+        private void BeginLiveChange()
+        {
+            _doc.UndoStack.Push(_doc.Snapshot());
+            _doc.RedoStack.Clear();
+            MarkDirty();
+        }
+
+        private static Point Constrain(Point a, Point b, Tool kind)
+        {
+            var v = b - a;
+            if (kind == Tool.Arrow || kind == Tool.Line)
+            {
+                double angle = Math.Round(Math.Atan2(v.Y, v.X) / (Math.PI / 4)) * (Math.PI / 4);
+                return a + new Vector(Math.Cos(angle), Math.Sin(angle)) * v.Length;
+            }
+            double side = Math.Max(Math.Abs(v.X), Math.Abs(v.Y));
+            return a + new Vector(Math.Sign(v.X) * side, Math.Sign(v.Y) * side);
+        }
+
+        private void OnUp(object sender, MouseButtonEventArgs e)
+        {
+            if (_mode == DragMode.None) return;
+            var mode = _mode;
+            _mode = DragMode.None;
+            _surface.ReleaseMouseCapture();
+            switch (mode)
+            {
+                case DragMode.Move:
+                case DragMode.Handle:
+                    Redraw();
+                    if (_moved) RefreshProperties();
+                    return;
+                case DragMode.Band:
+                    _band = null; _bandBase = null;
+                    DrawSelection();
+                    RefreshProperties();
+                    return;
+            }
+            var d = _draft; _draft = null;
+            if (d == null) { Redraw(); return; }
+            var p = ImagePoint(e);
+            bool tiny = (d.B - d.A).Length < 3;
+            switch (d.Kind)
+            {
+                case Tool.Pen:
+                    if (d.Points.Count == 1) d.Points.Add(d.Points[0] + new Vector(0.5, 0.5));
+                    var pb = d.PointsBox(); d.A = pb.TopLeft; d.B = pb.BottomRight;
+                    AddAnnotation(d);
+                    return;
+                case Tool.Crop:
+                    if (tiny) Redraw(); else Crop(d.Box);
+                    return;
+                case Tool.CutOut:
+                    if (tiny) { Redraw(); return; }
+                    if (_cutHorizontal) CutOut((int)Math.Round(Math.Min(d.A.Y, d.B.Y)), (int)Math.Round(Math.Max(d.A.Y, d.B.Y)), true, _seam);
+                    else CutOut((int)Math.Round(Math.Min(d.A.X, d.B.X)), (int)Math.Round(Math.Max(d.A.X, d.B.X)), false, _seam);
+                    return;
+                case Tool.Stamp:
+                    if (tiny)
+                    {
+                        var size = Stamps.DefaultSize(d.StampId, d.StampData);
+                        d.A = new Point(d.A.X - size.Width / 2, d.A.Y - size.Height / 2);
+                        d.B = d.A + new Vector(size.Width, size.Height);
+                    }
+                    else { var r = d.Box; d.A = r.TopLeft; d.B = r.BottomRight; }
+                    AddAnnotation(d);
+                    return;
+                case Tool.Callout:
+                    PlaceCallout(d, tiny);
+                    BeginEdit(d, true);
+                    return;
+                case Tool.Magnify:
+                    PlaceMagnifier(d, tiny);
+                    AddAnnotation(d);
+                    return;
+            }
+            if (tiny) { Redraw(); return; }
+            if (d.Kind != Tool.Arrow && d.Kind != Tool.Line) { var r = d.Box; d.A = r.TopLeft; d.B = r.BottomRight; }
+            AddAnnotation(d);
+        }
+
+        private void CancelDrag()
+        {
+            if (_mode == DragMode.None && _draft == null) return;
+            _mode = DragMode.None;
+            _draft = null; _band = null; _bandBase = null;
+            if (_surface.IsMouseCaptured) _surface.ReleaseMouseCapture();
+            Redraw();
+        }
+
+        private Rect ImageRect => new Rect(0, 0, _doc.Image.PixelWidth, _doc.Image.PixelHeight);
+
+        private static Rect ClampInside(Rect r, Rect bounds)
+        {
+            double x = Math.Max(bounds.X, Math.Min(r.X, bounds.Right - r.Width)), y = Math.Max(bounds.Y, Math.Min(r.Y, bounds.Bottom - r.Height));
+            return new Rect(x, y, Math.Min(r.Width, bounds.Width), Math.Min(r.Height, bounds.Height));
+        }
+
+        private void PlaceCallout(Annotation d, bool tiny)
+        {
+            var box = tiny ? new Rect(d.A.X, d.A.Y, 220, 84) : d.Box;
+            box = ClampInside(box, ImageRect);
+            d.A = box.TopLeft; d.B = box.BottomRight;
+            var tail = new Point(box.X + box.Width * 0.25, box.Bottom + 46);
+            if (tail.Y > ImageRect.Bottom) tail = new Point(box.X + box.Width * 0.25, box.Y - 46);
+            d.Tail = new Point(Math.Max(0, Math.Min(ImageRect.Right, tail.X)), Math.Max(0, Math.Min(ImageRect.Bottom, tail.Y)));
+        }
+
+        /// <summary>The drag marks the area to enlarge; the loupe goes beside it (right, left, below or above, whichever fits).</summary>
+        internal void PlaceMagnifier(Annotation d, bool tiny)
+        {
+            var img = ImageRect;
+            var src = tiny ? new Rect(d.A.X - 40, d.A.Y - 40, 80, 80) : d.Box;
+            src = ClampInside(src, img);
+            double z = Math.Max(1.25, d.Zoom);
+            double w = src.Width * z, h = src.Height * z;
+            double cap = Math.Min(1, Math.Min(img.Width * 0.45 / w, img.Height * 0.45 / h));
+            w *= cap; h *= cap;
+            d.Zoom = Math.Max(1, w / Math.Max(1, src.Width));
+            const double gap = 24;
+            var options = new[]
+            {
+                new Rect(src.Right + gap, src.Y + src.Height / 2 - h / 2, w, h),
+                new Rect(src.X - gap - w, src.Y + src.Height / 2 - h / 2, w, h),
+                new Rect(src.X + src.Width / 2 - w / 2, src.Bottom + gap, w, h),
+                new Rect(src.X + src.Width / 2 - w / 2, src.Y - gap - h, w, h),
+            };
+            var loupe = options.FirstOrDefault(o => o.Left >= 0 && o.Top >= 0 && o.Right <= img.Right && o.Bottom <= img.Bottom);
+            if (loupe.IsEmpty || loupe.Width <= 0) loupe = ClampInside(options[0], img);
+            d.A = loupe.TopLeft; d.B = loupe.BottomRight;
+            d.Source = new Point(src.X + src.Width / 2, src.Y + src.Height / 2);
+        }
+
+        // ---------- handles ----------
+
+        private IEnumerable<(string Id, Point P)> HandlesOf(Annotation a)
+        {
+            if (a.Kind == Tool.Arrow || a.Kind == Tool.Line) { yield return ("a", a.A); yield return ("b", a.B); yield break; }
+            if (a.IsResizable)
+            {
+                var r = a.HandleBox;
+                yield return ("nw", r.TopLeft); yield return ("ne", r.TopRight); yield return ("sw", r.BottomLeft); yield return ("se", r.BottomRight);
+            }
+            if (a.Kind == Tool.Callout) yield return ("tail", a.Tail);
+            if (a.Kind == Tool.Magnify) yield return ("source", a.Source);
+        }
+
+        private bool HitHandle(Annotation a, Point p, out string id)
+        {
+            double r = 7 * Unit;
+            foreach (var h in HandlesOf(a))
+                if (Math.Abs(h.P.X - p.X) <= r && Math.Abs(h.P.Y - p.Y) <= r) { id = h.Id; return true; }
+            id = null;
+            return false;
+        }
+
+        private void DragHandle(Annotation a, string handle, Point p, bool keepAspect)
+        {
+            switch (handle)
+            {
+                case "a": a.A = p; return;
+                case "b": a.B = p; return;
+                case "tail": a.Tail = p; return;
+                case "source": a.Source = p; return;
+            }
+            var s = _handleStartBox;
+            var fixedCorner = handle == "nw" ? s.BottomRight : handle == "ne" ? s.BottomLeft : handle == "sw" ? s.TopRight : s.TopLeft;
+            var v = p - fixedCorner;
+            if ((keepAspect || a.Kind == Tool.Stamp) && s.Width > 0 && s.Height > 0)
+            {
+                double k = Math.Max(Math.Abs(v.X) / s.Width, Math.Abs(v.Y) / s.Height);
+                v = new Vector(Math.Sign(v.X == 0 ? 1 : v.X) * s.Width * k, Math.Sign(v.Y == 0 ? 1 : v.Y) * s.Height * k);
+            }
+            a.SetBox(new Rect(fixedCorner, fixedCorner + v));
+        }
+
+        // ---------- overlay ----------
+
+        private void DrawSelection()
+        {
+            _overlay.Children.Clear();
+            if (_doc == null) return;
+            double u = Unit;
+            if (_draft != null && _draft.Kind == Tool.Crop)
+            {
+                var r = _draft.Box;
+                var dim = new Path { Fill = new SolidColorBrush(Color.FromArgb(0x88, 0, 0, 0)) };
+                dim.Data = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(ImageRect), new RectangleGeometry(r));
+                _overlay.Children.Add(dim);
+                AddOutline(r, u);
+            }
+            if (_draft != null && _draft.Kind == Tool.CutOut)
+            {
+                var r = _draft.Box;
+                var band = _cutHorizontal ? new Rect(0, r.Y, ImageRect.Width, r.Height) : new Rect(r.X, 0, r.Width, ImageRect.Height);
+                var fill = new Rectangle { Width = Math.Max(1, band.Width), Height = Math.Max(1, band.Height), Fill = new SolidColorBrush(Color.FromArgb(0x66, 0xE5, 0x39, 0x35)) };
+                Canvas.SetLeft(fill, band.X); Canvas.SetTop(fill, band.Y);
+                _overlay.Children.Add(fill);
+                AddOutline(band, u);
+            }
+            if (_band != null)
+            {
+                var bandRect = new Rectangle { Width = Math.Max(1, _band.Value.Width), Height = Math.Max(1, _band.Value.Height), StrokeThickness = u, StrokeDashArray = new DoubleCollection { 3, 2 } };
+                bandRect.SetResourceReference(Shape.StrokeProperty, "Nc.AccentText");
+                bandRect.SetResourceReference(Shape.FillProperty, "Nc.AccentSoft");
+                bandRect.Opacity = 0.6;
+                Canvas.SetLeft(bandRect, _band.Value.X); Canvas.SetTop(bandRect, _band.Value.Y);
+                _overlay.Children.Add(bandRect);
+            }
+            foreach (var a in _selection) AddOutline(a.Bounds, u);
+            if (_selection.Count == 1 && _mode != DragMode.Band)
+            {
+                foreach (var h in HandlesOf(_selection[0]))
+                {
+                    double size = 9 * u;
+                    Shape s = h.Id == "tail" || h.Id == "source" ? (Shape)new Ellipse() : new Rectangle();
+                    s.Width = size; s.Height = size; s.StrokeThickness = 1.5 * u;
+                    s.Fill = Brushes.White;
+                    s.SetResourceReference(Shape.StrokeProperty, "Nc.Accent");
+                    Canvas.SetLeft(s, h.P.X - size / 2); Canvas.SetTop(s, h.P.Y - size / 2);
+                    _overlay.Children.Add(s);
+                }
+            }
+        }
+
+        private void AddOutline(Rect r, double u)
+        {
+            var outline = new Rectangle { Width = Math.Max(1, r.Width), Height = Math.Max(1, r.Height), StrokeThickness = 1.5 * u, StrokeDashArray = new DoubleCollection { 4, 3 } };
+            outline.SetResourceReference(Shape.StrokeProperty, "Nc.AccentText");
+            Canvas.SetLeft(outline, r.X); Canvas.SetTop(outline, r.Y);
+            _overlay.Children.Add(outline);
+        }
+
+        // ---------- text ----------
+
+        private void BeginEdit(Annotation target, bool isNew)
+        {
+            CommitText();
+            var fillColour = target.HasFill ? target.Fill : Colors.White;
+            var box = new TextBox
+            {
+                Text = target.Text ?? "", MinWidth = 120, FontSize = target.FontSize, FontFamily = target.FontFamilyValue, FontWeight = FontWeights.SemiBold, AcceptsReturn = true,
+            };
+            if (target.Kind == Tool.Callout)
+            {
+                var r = target.Box;
+                box.Width = Math.Max(60, r.Width); box.MinHeight = Math.Max(30, r.Height);
+                box.TextWrapping = TextWrapping.Wrap; box.TextAlignment = TextAlignment.Center; box.VerticalContentAlignment = VerticalAlignment.Center;
+                box.Foreground = new SolidColorBrush(Annotation.IsLight(fillColour) ? Color.FromRgb(0x1A, 0x1A, 0x1A) : Colors.White);
+                box.Background = new SolidColorBrush(Color.FromArgb(0xE6, fillColour.R, fillColour.G, fillColour.B));
+                Canvas.SetLeft(box, r.X); Canvas.SetTop(box, r.Y);
+            }
+            else
+            {
+                box.Foreground = new SolidColorBrush(target.Colour);
+                box.Background = target.HasFill ? new SolidColorBrush(target.Fill) : new SolidColorBrush(Color.FromArgb(0xCC, 0x10, 0x18, 0x24));
+                Canvas.SetLeft(box, target.A.X); Canvas.SetTop(box, target.A.Y);
+            }
+            System.Windows.Automation.AutomationProperties.SetName(box, target.Kind == Tool.Callout ? "Callout text" : "Text");
+            _textEditor = box;
+            _textEdit = new TextEdit { Target = target, IsNew = isNew };
+            _editLayer.Children.Add(box);
+            Redraw();
+            box.LostKeyboardFocus += (s, e) => { if (_textEditor == box) CommitText(); };
+            box.PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0) { CommitText(); e.Handled = true; }
+                else if (e.Key == Key.Escape) { CancelText(); e.Handled = true; }
+            };
+            Dispatcher.BeginInvoke(new Action(() => { if (_textEditor == box) { box.Focus(); Keyboard.Focus(box); box.CaretIndex = box.Text.Length; } }), System.Windows.Threading.DispatcherPriority.Input);
+        }
+
+        private void CancelText()
+        {
+            var box = _textEditor;
+            if (box == null) return;
+            _textEditor = null; _textEdit = null;
+            _editLayer.Children.Remove(box);
+            Redraw();
+        }
+
+        private void CommitText()
+        {
+            var box = _textEditor;
+            if (box == null) return;
+            var edit = _textEdit;
+            _textEditor = null; _textEdit = null;
+            _editLayer.Children.Remove(box);
+            string text = (box.Text ?? "").TrimEnd();
+            var a = edit.Target;
+            if (edit.IsNew)
+            {
+                if (text.Length > 0 || a.Kind == Tool.Callout) { a.Text = text; AddAnnotation(a); }
+                else Redraw();
+                return;
+            }
+            if (text == a.Text) { Redraw(); return; }
+            if (text.Length == 0 && a.Kind == Tool.Text) { _selection.Remove(a); Commit(() => _doc.Items.Remove(a)); RefreshProperties(); return; }
+            Commit(() => a.Text = text);
+        }
+
+        // ---------- keyboard ----------
+
+        private void OnKey(object sender, KeyEventArgs e)
+        {
+            var focused = Keyboard.FocusedElement as DependencyObject;
+            if (focused is TextBox || focused is ComboBox || focused is ComboBoxItem) return;
+            var mods = Keyboard.Modifiers;
+            bool ctrl = (mods & ModifierKeys.Control) != 0, shift = (mods & ModifierKeys.Shift) != 0;
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            bool handled = true;
+            if (ctrl && key == Key.Z) Undo();
+            else if (ctrl && key == Key.Y) Redo();
+            else if (ctrl && key == Key.C) CopyToClipboard();
+            else if (ctrl && shift && key == Key.S) SaveAs();
+            else if (ctrl && key == Key.S) Save();
+            else if (ctrl && key == Key.O) OpenWithDialog();
+            else if (ctrl && key == Key.W) CloseTab(ActiveTab);
+            else if (ctrl && key == Key.Tab) { if (_docs.Count > 1) SelectTab((ActiveTab + (shift ? _docs.Count - 1 : 1)) % _docs.Count); }
+            else if (ctrl && key == Key.A) { if (_tool != Tool.Select) SelectTool(Tool.Select); SetSelection(_doc.Items); }
+            else if (ctrl && key == Key.D) DuplicateSelection();
+            else if (ctrl && (key == Key.D0 || key == Key.NumPad0)) SetZoom(FitZoom());
+            else if (ctrl && (key == Key.D1 || key == Key.NumPad1)) SetZoom(1);
+            else if (ctrl && (key == Key.OemPlus || key == Key.Add)) SetZoom(_zoom * 1.25);
+            else if (ctrl && (key == Key.OemMinus || key == Key.Subtract)) SetZoom(_zoom / 1.25);
+            else if ((key == Key.Delete || key == Key.Back) && _selection.Count > 0) DeleteSelection();
+            else if (_selection.Count > 0 && (key == Key.Left || key == Key.Right || key == Key.Up || key == Key.Down) && !(focused is ButtonBase))
+            {
+                double step = shift ? 10 : 1;
+                MoveSelection(key == Key.Left ? new Vector(-step, 0) : key == Key.Right ? new Vector(step, 0) : key == Key.Up ? new Vector(0, -step) : new Vector(0, step));
+            }
+            else if (key == Key.Escape)
+            {
+                if (_mode != DragMode.None) CancelDrag();
+                else if (_selection.Count > 0) { _selection.Clear(); DrawSelection(); RefreshProperties(); }
+                else Close();
+            }
+            else if (!ctrl && (mods & ModifierKeys.Alt) == 0 && ToolKeys.TryGetValue(key, out var t)) SelectTool(t);
+            else handled = false;
+            if (handled) e.Handled = true;
+        }
+
+        // ---------- selection operations ----------
+
+        public void SetSelection(IEnumerable<Annotation> items)
+        {
+            var list = items.Where(i => _doc.Items.Contains(i)).Distinct().ToList();
+            _selection.Clear();
+            _selection.AddRange(list);
+            DrawSelection();
+            RefreshProperties();
+        }
+
+        public void MoveSelection(Vector v)
+        {
+            if (_selection.Count == 0) return;
+            var items = _selection.ToList();
+            Commit(() => { foreach (var a in items) a.MoveBy(v); });
+        }
+
+        public void DeleteSelection()
+        {
+            if (_selection.Count == 0) return;
+            var items = _selection.ToList();
+            _selection.Clear();
+            Commit(() => { foreach (var a in items) _doc.Items.Remove(a); });
+            RefreshProperties();
+        }
+
+        public void DuplicateSelection()
+        {
+            if (_selection.Count == 0) return;
+            var copies = _doc.Items.Where(_selection.Contains).Select(a => a.Clone()).ToList();
+            Commit(() =>
+            {
+                int next = NextStep();
+                foreach (var c in copies)
+                {
+                    c.Offset(new Vector(12, 12));
+                    if (c.Kind == Tool.Step) c.Number = next++;
+                    _doc.Items.Add(c);
+                }
+            });
+            SetSelection(copies);
+        }
+
+        public void BringToFront() => Reorder(true);
+        public void SendToBack() => Reorder(false);
+
+        private void Reorder(bool front)
+        {
+            if (_selection.Count == 0) return;
+            Commit(() =>
+            {
+                var moving = _doc.Items.Where(_selection.Contains).ToList();
+                var rest = _doc.Items.Where(i => !_selection.Contains(i)).ToList();
+                _doc.Items = front ? rest.Concat(moving).ToList() : moving.Concat(rest).ToList();
+            });
+        }
+
+        /// <summary>Lines up the selected items' edges or centres with the selection's outer box.</summary>
+        public void Align(AlignMode mode)
+        {
+            if (_selection.Count < 2) return;
+            var items = _selection.ToList();
+            var all = Rect.Empty;
+            foreach (var a in items) all.Union(a.Bounds);
+            Commit(() =>
+            {
+                foreach (var a in items)
+                {
+                    var b = a.Bounds;
+                    double dx = 0, dy = 0;
+                    switch (mode)
+                    {
+                        case AlignMode.Left: dx = all.Left - b.Left; break;
+                        case AlignMode.Centre: dx = all.X + all.Width / 2 - (b.X + b.Width / 2); break;
+                        case AlignMode.Right: dx = all.Right - b.Right; break;
+                        case AlignMode.Top: dy = all.Top - b.Top; break;
+                        case AlignMode.Middle: dy = all.Y + all.Height / 2 - (b.Y + b.Height / 2); break;
+                        case AlignMode.Bottom: dy = all.Bottom - b.Bottom; break;
+                    }
+                    a.MoveBy(new Vector(dx, dy));
+                }
+            });
+        }
+
+        /// <summary>Spaces three or more items so the gaps between them are equal (first and last stay put).</summary>
+        public void Distribute(bool horizontal)
+        {
+            if (_selection.Count < 3) return;
+            var items = _selection.OrderBy(a => horizontal ? a.Bounds.Left : a.Bounds.Top).ToList();
+            double start = horizontal ? items[0].Bounds.Left : items[0].Bounds.Top;
+            double end = horizontal ? items.Max(a => a.Bounds.Right) : items.Max(a => a.Bounds.Bottom);
+            double total = items.Sum(a => horizontal ? a.Bounds.Width : a.Bounds.Height);
+            double gap = (end - start - total) / (items.Count - 1);
+            Commit(() =>
+            {
+                double pos = start;
+                foreach (var a in items)
+                {
+                    var b = a.Bounds;
+                    a.MoveBy(horizontal ? new Vector(pos - b.Left, 0) : new Vector(0, pos - b.Top));
+                    pos += (horizontal ? b.Width : b.Height) + gap;
+                }
+            });
+        }
+    }
+}

@@ -87,7 +87,7 @@
         <Setter Property="BorderBrush" Value="{DynamicResource Nc.Accent}"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
-    <Style TargetType="Button" x:Key="Nc.Danger" BasedOn="{StaticResource Nc.Button}">
+    <Style TargetType="Button" x:Key="Nc.DangerButton" BasedOn="{StaticResource Nc.Button}">
         <Setter Property="Background" Value="{DynamicResource Nc.DangerFill}"/>
         <Setter Property="Foreground" Value="#FFFFFFFF"/>
         <Setter Property="BorderBrush" Value="{DynamicResource Nc.DangerFill}"/>

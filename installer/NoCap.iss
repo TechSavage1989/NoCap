@@ -10,6 +10,7 @@
 #endif
 
 [Setup]
+ChangesAssociations=yes
 AppId={{6B7E2C41-9D3A-4F58-A1C2-4E0B9F3D7A15}
 AppName=NoCap
 AppVersion={#AppVersion}
@@ -38,6 +39,13 @@ RestartApplications=no
 VersionInfoVersion={#AppVersion}
 VersionInfoProductName=NoCap
 VersionInfoDescription=NoCap installer
+
+[Registry]
+; .nocap projects open in NoCap (per-user, removed on uninstall)
+Root: HKCU; Subkey: "Software\Classes\.nocap"; ValueType: string; ValueName: ""; ValueData: "NoCap.Project"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\NoCap.Project"; ValueType: string; ValueName: ""; ValueData: "NoCap project"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\NoCap.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\NoCap.exe,0"
+Root: HKCU; Subkey: "Software\Classes\NoCap.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\NoCap.exe"" ""%1"""
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked

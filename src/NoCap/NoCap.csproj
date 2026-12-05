@@ -27,9 +27,20 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <!-- Compile-time only: Windows Runtime metadata for Windows.Media.Ocr (Text/WinRtOcr.cs). The types resolve from
+         Windows 10+ itself at run time; nothing from this package is copied to the output (still one EXE). -->
+    <PackageReference Include="Microsoft.Windows.SDK.Contracts" Version="10.0.19041.1" PrivateAssets="all" ExcludeAssets="runtime" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Runtime.Serialization" />
     <Reference Include="System.Security" />
+    <!-- capture modes: UI Automation client (part of .NET Framework, nothing to ship) -->
+    <Reference Include="UIAutomationClient" />
+    <Reference Include="UIAutomationTypes" />
+    <!-- printing (Output area): PrintTicket and PrintQueue -->
+    <Reference Include="ReachFramework" />
+    <Reference Include="System.Printing" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="..\..\assets\NoCap.ico" Link="Assets\NoCap.ico" />
