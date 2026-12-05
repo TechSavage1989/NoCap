@@ -129,7 +129,7 @@ namespace NoCap
             }
             if (r.SavedPath != null)
             {
-                try { Captured?.Invoke(r.SavedPath, new CaptureInfo { Bounds = r.Region, WindowTitle = r.Title ?? "" }); }
+                try { Captured?.Invoke(r.SavedPath, r.Info ?? new CaptureInfo { Time = DateTime.Now, Bounds = r.Region, WindowTitle = r.Title ?? "" }); }
                 catch (Exception ex) { Log.Warn("Capture hook failed: " + ex.Message); }
             }
             if (s.CopyToClipboard) r.Copied = ClipboardHelper.TrySetImage(r.Image);

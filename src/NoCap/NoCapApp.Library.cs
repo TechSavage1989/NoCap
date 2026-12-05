@@ -30,6 +30,12 @@ namespace NoCap
 
             CapturePipeline.Captured += (path, info) => LibraryService.Record(path, info, Settings.EffectiveCaptureFolder, lookUpWindow: true);
             EditorExtensions.Saved += (path, info) => LibraryService.Record(path, info, Settings.EffectiveCaptureFolder, lookUpWindow: false);
+            LibraryService.OpenProject = path =>
+            {
+                if (!Editor.ProjectFile.IsProject(path)) return false;
+                Editor.EditorWindow.OpenPath(path, Settings, SaveSettingsSoon);
+                return true;
+            };
             Exit += (s, e) => LibraryService.Flush();
         }
     }

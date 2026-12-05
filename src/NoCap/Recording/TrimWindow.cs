@@ -15,6 +15,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using NoCap.Themes;
+using NoCap.Capture;
 using NoCap.Ui;
 
 namespace NoCap.Recording
@@ -491,10 +492,18 @@ namespace NoCap.Recording
             if (await RunBusy("Making the GIF...", (p, ct) => RecordingExport.StoreToGif(store, path, plan, dither, p, ct)))
             {
                 _gifEncoded = true;
+                ReportToLibrary(path, "GIF");
                 SetStatus("Saved " + Path.GetFileName(path) + " in your captures folder.", warning: false);
                 UpdateInfo();
                 RefreshButtons();
             }
+        }
+
+        /// <summary>Tells the library about a new recording file so it shows up without a rescan.</summary>
+        private void ReportToLibrary(string path, string mode)
+        {
+            try { CapturePipeline.Captured?.Invoke(path, new CaptureInfo { Time = _r.Started, Mode = mode }); }
+            catch (Exception ex) { Log.Warn("Library hook failed: " + ex.Message); }
         }
 
         private async void Save() => await SaveAsync();
@@ -575,7 +584,10 @@ namespace NoCap.Recording
             var plan = _plan.Clone();
             int fps = RecordingSettings.GifFps(s), width = RecordingSettings.GifMaxWidth(s); bool dither = s.GifDither;
             if (await RunBusy("Making the GIF...", (p, ct) => RecordingExport.Mp4ToGif(src, dest, plan, fps, width, dither, p, ct)))
+            {
+                ReportToLibrary(dest, "GIF");
                 SetStatus("Saved " + Path.GetFileName(dest) + " next to the video.", warning: false);
+            }
         }
 
         private async Task SaveFrame()

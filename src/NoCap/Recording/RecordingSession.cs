@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Threading;
+using NoCap.Capture;
 using NoCap.Ui;
 
 namespace NoCap.Recording
@@ -216,6 +217,7 @@ namespace NoCap.Recording
                     if (_tempPath != null) RecordingExport.MoveInto(_tempPath, _finalPath);
                     _tempPath = null;
                     result.Path = _finalPath;
+                    CapturePipeline.Captured?.Invoke(_finalPath, new CaptureInfo { Time = _startedAt, Mode = "Video" });
                 }
                 Log.Info("Recorded " + result.Frames + " frames (" + result.Dropped + " dropped) in " + TimeSpan.FromTicks(result.Duration));
                 cancelled = false;
