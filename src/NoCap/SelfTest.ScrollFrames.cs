@@ -120,6 +120,21 @@ namespace NoCap
             }
             Check(hashes.Count > 50 && hashes.Values.All(n => n == 1), "scroll frames: every text row of the page occurs once (" + hashes.Count + " rows)");
 
+            // ---- a box floating over the bottom of the page (a chat's message box) joins the footer; the sidebar still shows once ----
+            var boxed = offsets.Select(o =>
+            {
+                var f = SfWindow(o);
+                for (int y = SfH - SfFooter - 12; y < SfH - SfFooter - 2; y++)
+                    for (int x = SfSide + 10; x < SfSide + 60; x++) f[y * SfW + x] = (y == SfH - SfFooter - 12) ? SfLine : unchecked((int)0xFFF0F0F0);
+                return f;
+            }).ToList();
+            var rb = ScrollStitcher.Stitch(boxed, SfW, SfH, SfOptions());
+            int bButtons = SfCount(rb.Pixels, rb.Width, rb.Height, boxed[0], SfW, SfHeader + 60, 10, 0, SfSide);
+            int bLabels = SfCount(rb.Pixels, rb.Width, rb.Height, boxed[0], SfW, SfHeader + 4, 8, 0, SfSide);
+            int boxes = SfCount(rb.Pixels, rb.Width, rb.Height, boxed[0], SfW, SfH - SfFooter - 12, 10, SfSide + 10, SfSide + 60);
+            Check(rb.NoOverlapCount == 0 && rb.Footer > SfFooter && bButtons == 1 && bLabels == 1 && boxes == 1,
+                "scroll frames: a floating box joins the footer and neither it nor the sidebar's button repeats (footer " + rb.Footer + ", buttons " + bButtons + ", boxes " + boxes + ")");
+
             // ---- the same pages, scrolling right (frames turned on their side) ----
             var sideways = frames.Select(f => ScrollStitcher.Transpose(f, SfW, SfH)).ToList();
             var rh = ScrollStitcher.Stitch(sideways, SfH, SfW, SfOptions(), horizontal: true);

@@ -35,6 +35,10 @@ namespace NoCap.Capture
 
         /// <summary>Test hook: called with the live preview once it is on screen.</summary>
         internal static Action<ScrollPreview> PreviewShown;
+        /// <summary>Test hook: a line for each step (how it scrolled, how the frame matched).</summary>
+        internal static Action<string> Trace;
+
+        private static void Note(string line) { try { Trace?.Invoke(line); } catch { } }
 
         /// <summary>
         /// What the person can do while it runs: Enter or the preview's Stop finishes with what's captured, Esc or Cancel
@@ -97,6 +101,7 @@ namespace NoCap.Capture
             public Rectangle Area;
             public Point Center;              // where the wheel turns
             public List<Point> OtherSpots = new List<Point>();   // where else to try when the wheel there moves nothing
+            public readonly HashSet<Point> Tried = new HashSet<Point>();   // spots tried since the last frame that moved
             public bool Horizontal;
             public ScrollPattern Pattern;
             public bool PatternUnproven;
@@ -124,6 +129,7 @@ namespace NoCap.Capture
             {
                 if (direction != "Right") { var f = await FindPatternAsync(window, spots, false); vertical = f.Pattern; if (f.Pattern != null) center = f.At; }
                 if (direction != "Down") horizontal = (await FindPatternAsync(window, direction == "Right" ? spots : new List<Point> { center }, true)).Pattern;
+                Note("area " + area + "; scroll pattern " + (vertical != null ? "found at " + center : "not found") + (direction != "Down" ? ", sideways " + (horizontal != null ? "found" : "not found") : ""));
             }
             if (window != IntPtr.Zero) Native.SetForegroundWindow(window);
 
@@ -253,7 +259,8 @@ namespace NoCap.Capture
             int lastNotches = 0; bool lastByPattern = false;
             for (int frame = 0; ; frame++)
             {
-                if (c.Poll()) { outcome.StopReason = c.Reason; break; }
+                c.Poll();
+                if (c.Cancel || (c.Stop && stitcher.Frames > 0)) { outcome.StopReason = c.Reason; break; }
                 var px = await GrabSettledAsync(p.Area, p.Horizontal);
                 StitchStep step = null;
                 if (backedOff)
@@ -263,20 +270,21 @@ namespace NoCap.Capture
                 else if (p.PatternUnproven && stitcher.Frames > 0 && stitcher.IsUnmoved(px))
                 {
                     // the element's own scrolling didn't move what was picked: use the mouse wheel instead
-                    Log.Info("Scrolling capture: scroll pattern didn't move the area, using the mouse wheel");
+                    Note("the scroll pattern moved nothing; using the mouse wheel at " + p.Center);
                     p.Pattern = null; p.PatternUnproven = false;
                 }
-                else if (p.Pattern == null && stitcher.Frames == 1 && lastNotches > 0 && p.OtherSpots.Count > 0 && stitcher.IsUnmoved(px))
+                else if (stitcher.Frames > 0 && lastNotches > 0 && stitcher.IsUnmoved(px) && TryAnotherSpot(p, stitcher, lastByPattern))
                 {
-                    // the wheel there moved nothing (it may be over a sidebar): try it somewhere else in the area
-                    p.Center = p.OtherSpots[0];
-                    p.OtherSpots.RemoveAt(0);
-                    Log.Info("Scrolling capture: the wheel moved nothing, trying it at " + p.Center);
+                    // nothing moved, but maybe not because the page ended: the wheel may be over a sidebar or a box
+                    // that keeps the wheel for itself, or the element's own scrolling stopped. Scroll again from elsewhere.
                 }
                 else
                 {
                     if (stitcher.Frames > 0) p.PatternUnproven = false;
                     step = stitcher.Add(px);
+                    Note("frame " + frame + " (" + (stitcher.Frames > 1 || step.Shift > 0 ? (lastByPattern ? "pattern" : "wheel at " + p.Center) + ", " + lastNotches + " notches" : "first") + "): "
+                        + (step.IsEnd ? "unchanged, the end" : step.Rejected ? "rejected, " + step.Detail : step.Detail)
+                        + " | header " + stitcher.Header + ", footer " + stitcher.Footer + ", columns " + stitcher.BandLeft + "-" + stitcher.BandRight + ", length " + stitcher.Length);
                     if (step.IsEnd) { outcome.StopReason = "reached the end"; break; }
                     if (step.Truncated) { c.Show(stitcher, p.Horizontal, p.Label, null); outcome.StopReason = "reached the " + maxLength + " pixel limit"; break; }
                     if (step.Rejected)
@@ -291,6 +299,7 @@ namespace NoCap.Capture
                         looked = false;
                         // the step went too far to line up (or the page jumped): go back and take a smaller one
                         if (lastNotches <= 1 || ++backoffs > 4) { outcome.StopReason = "couldn't line up the next part, so it stopped there"; break; }
+                        Note("backing off " + lastNotches + " notches, then " + Math.Max(1, lastNotches / 2));
                         c.Show(null, p.Horizontal, p.Label, "Lining up…");
                         await ScrollAsync(p, -lastNotches, lastByPattern);
                         p.Notches = Math.Max(1, lastNotches / 2);
@@ -299,6 +308,7 @@ namespace NoCap.Capture
                         continue;
                     }
                     backoffs = 0; looked = false;
+                    p.Tried.Clear();
                 }
                 c.Show(stitcher, p.Horizontal, p.Label, step != null && step.Shift > 0 ? "Enter stops · Esc cancels" : null);
                 if (frame + 1 >= MaxFrames) { outcome.StopReason = "took " + MaxFrames + " steps"; break; }
@@ -315,7 +325,34 @@ namespace NoCap.Capture
                 lastNotches = p.Notches;
                 if (await WaitOrInterrupt(c, p.Delay)) { outcome.StopReason = c.Reason; break; }
             }
-            return stitcher.Finish();
+            return stitcher.Frames > 0 ? stitcher.Finish() : null;
+        }
+
+        /// <summary>
+        /// After a scroll that moved nothing: picks another spot for the wheel (and drops the element's own scrolling if
+        /// that was used). Spots beside the moving part come first: its scrollbar edge and its margin. False when every
+        /// spot was tried, so the page really ended.
+        /// </summary>
+        private static bool TryAnotherSpot(Pass p, ScrollStitcher stitcher, bool byPattern)
+        {
+            p.Tried.Add(p.Center);
+            var options = new List<Point>();
+            if (stitcher.BandRight - stitcher.BandLeft < stitcher.Width || stitcher.Header > 0 || stitcher.Footer > 0)
+            {
+                int along = stitcher.Header + stitcher.BodyHeight / 2;
+                foreach (int across in new[] { stitcher.BandRight - 6, stitcher.BandLeft + 6, (stitcher.BandLeft + stitcher.BandRight) / 2 })
+                    options.Add(p.Horizontal ? new Point(p.Area.X + along, p.Area.Y + across) : new Point(p.Area.X + across, p.Area.Y + along));
+            }
+            options.AddRange(p.OtherSpots);
+            foreach (var spot in options)
+            {
+                if (p.Tried.Contains(spot) || !p.Area.Contains(spot)) continue;
+                if (byPattern || p.Pattern != null) { p.Pattern = null; p.PatternUnproven = false; }
+                p.Center = spot;
+                Note("nothing moved; trying the mouse wheel at " + spot);
+                return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -406,7 +443,8 @@ namespace NoCap.Capture
                 }
                 else across.Add(top);
                 var colOutcome = new Outcome();
-                columns.Add(await AutoPassAsync(down, maxLength, colOutcome));
+                var column = await AutoPassAsync(down, maxLength, colOutcome);
+                if (column != null) columns.Add(column);
                 if (control.Poll()) { outcome.StopReason = control.Reason; break; }
                 // right by about half the width for the next column
                 await ToTopAsync(down);

@@ -26,6 +26,7 @@ namespace NoCap.Capture
         public bool IsEnd;       // the frame is identical to the previous one: nothing moved
         public bool NoOverlap;   // no confident overlap found; the whole frame body was appended (or, when Rejected, nothing)
         public bool Ambiguous;   // more than one position fitted about equally well (repeated rows): treated as no overlap
+        public string Detail = "";   // how the match went (for the log)
         public bool Truncated;   // the maximum length was reached
         public bool Rejected;    // no confident overlap and AppendWithoutOverlap is off: the frame wasn't used
     }
@@ -74,6 +75,7 @@ namespace NoCap.Capture
         private int _hint;
         private int _bandL, _bandR;      // moving columns
         private int[] _sideFill;         // colour for each column outside the band, below the first view
+        private int _footer0;            // the fixed footer found with the layout (before any floating bar joined it)
         private readonly StitchResult _r = new StitchResult();
 
         public ScrollStitcher(int width, int height, StitchOptions options = null)
@@ -137,6 +139,7 @@ namespace NoCap.Capture
             if (noOverlap)
             {
                 _r.NoOverlapCount++; step.NoOverlap = true; step.Ambiguous = match.Ambiguous;
+                step.Detail = (match.Ambiguous ? "ambiguous" : "no confident overlap") + "; closest: " + match.Note;
                 if (!_o.AppendWithoutOverlap) { step.Rejected = true; return step; }
                 match.Shift = body; match.Lead = match.Trail = 0;
             }
@@ -155,6 +158,7 @@ namespace NoCap.Capture
             _length += take;
             _r.Shifts.Add(shift);
             step.Shift = shift;
+            if (!noOverlap) step.Detail = "shift " + shift + ", rows " + match.Evidence + ", pinned " + match.Proof + (match.Lead + match.Trail > 0 ? ", bars " + match.Lead + "/" + match.Trail : "");
             if (!noOverlap) _hint = shift;
             _prev = frame; _prevHash = hash; _prevPlain = plain;
             return step;
@@ -181,6 +185,7 @@ namespace NoCap.Capture
             var px = new int[total * _w];
             int at = 0;
             foreach (var c in _chunks) { Array.Copy(c, 0, px, at, c.Length); at += c.Length; }
+            if (_layoutKnown && _sideFill != null) ComposeSides(px, total);
             _r.Pixels = px;
             _r.Height = total;
             _r.BandLeft = _bandL; _r.BandRight = _bandR;
@@ -339,6 +344,7 @@ namespace NoCap.Capture
             if (keep < _h - bottom) _r.Truncated = true;
             AppendRows(_first, 0, keep);
             _length = keep;
+            _footer0 = bottom;
         }
 
         /// <summary>
@@ -377,6 +383,25 @@ namespace NoCap.Capture
             return fill;
         }
 
+        /// <summary>
+        /// The fixed columns beside the band, drawn once: the first view's down to the fixed footer at the top, the
+        /// footer's own at the bottom, and their bottom edge carried on in between. A floating bar that joined the
+        /// footer later belongs to the band only, so the sidebar's bottom never shows twice.
+        /// </summary>
+        private void ComposeSides(int[] px, int total)
+        {
+            int f0 = Math.Min(_footer0, total);
+            for (int r = 0; r < total; r++)
+            {
+                int[] from; int offset;
+                if (r >= total - f0) { from = _prev; offset = (_h - (total - r)) * _w; }
+                else if (r < _h - _footer0) { from = _first; offset = r * _w; }
+                else { from = _sideFill; offset = 0; }
+                Array.Copy(from, offset, px, r * _w, _bandL);
+                Array.Copy(from, offset + _bandR, px, r * _w + _bandR, _w - _bandR);
+            }
+        }
+
         /// <summary>Moves rows from the bottom of the scrolling part into the footer, taking them back off the result.</summary>
         private void GrowFooter(int rows)
         {
@@ -410,6 +435,7 @@ namespace NoCap.Capture
             public int Evidence;
             public int Proof;   // agreeing rows that occur only once in the previous view
             public bool Ambiguous;
+            public string Note;
         }
 
         /// <summary>
@@ -438,6 +464,7 @@ namespace NoCap.Capture
             var once = new bool[body];
             for (int i = 0; i < body; i++) once[i] = !prevPlain[header + i] && seen[prev[header + i]] == 1;
             var candidates = new List<Match>();
+            int nearD = 0, nearN = 0, nearM = 0, nearU = -1, nearLead = 0, nearTrail = 0;
             var same = new bool[body];
             var plain = new bool[body];
             for (int d = 1; d <= body - _o.MinOverlap; d++)
@@ -459,6 +486,7 @@ namespace NoCap.Capture
                     if (!same[i]) m++;
                     else if (once[d + i]) u++;
                 }
+                if (u > nearU || (u == nearU && m < nearM)) { nearU = u; nearD = d; nearN = n; nearM = m; nearLead = lead; nearTrail = trail; }
                 if (n < minEvidence || m > n * (1 - _o.MinMatch) || u < minProof) continue;
                 int score = n - 10 * m - 2 * (lead + trail) + 2 * u;
                 var cand = new Match { Shift = d, Lead = lead, Trail = trail, Evidence = n, Proof = u };
@@ -472,7 +500,10 @@ namespace NoCap.Capture
             if (best.Shift > 0)
                 foreach (var c in candidates)
                     if (Math.Abs(c.Shift - best.Shift) > 2 && c.Proof * 2 >= best.Proof)
-                        return new Match { Ambiguous = true };
+                        return new Match { Ambiguous = true, Note = "shifts " + best.Shift + " and " + c.Shift + " both fit (" + best.Proof + " and " + c.Proof + " pinned rows)" };
+            string note = "shift " + nearD + ", " + nearN + " rows with content, " + nearM + " differ, " + Math.Max(0, nearU) + " pinned (need " + minEvidence + ", at most "
+                + (int)(nearN * (1 - _o.MinMatch)) + " differing, " + minProof + " pinned), bars " + nearLead + "/" + nearTrail + ", body " + body;
+            if (best.Shift <= 0) best.Note = note;
             return best;
         }
 

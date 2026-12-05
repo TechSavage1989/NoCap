@@ -282,6 +282,21 @@ namespace NoCap
 
             foreach (var mode in modes)
             {
+                int failedBefore = _failed;
+                var trace = new List<string>();
+                try { ScrollSettingsMode(sw, scroller, hwnd, dpi, wa, dir, size, settings, templates, editor, mode, trace); }
+                finally
+                {
+                    if (_failed > failedBefore)
+                        foreach (var t in trace.Take(60)) Line("    trace: " + t);
+                }
+            }
+        }
+
+        private static void ScrollSettingsMode(SettingsWindow sw, ScrollViewer scroller, IntPtr hwnd, double dpi, DRect wa, string dir, string size, AppSettings settings,
+            List<(string Name, DRect Rect, int[] Pixels)> templates, (DRect Rect, int[] Pixels) editor, string mode, List<string> trace)
+        {
+            {
                 scroller.ScrollToTop();
                 ScPumpFor(250);
                 sw.UpdateLayout();
@@ -291,6 +306,7 @@ namespace NoCap
                 var s = ScSettings(settings);
                 ScrollPreview seen = null; DRect seenBounds = DRect.Empty; bool seenVisible = false;
                 ScrollingCapture.PreviewShown = p => { seen = p; seenBounds = p.Bounds; seenVisible = p.Visible; };
+                ScrollingCapture.Trace = trace.Add;
                 Task<ScrollingCapture.Outcome> run;
                 try
                 {
@@ -302,12 +318,12 @@ namespace NoCap
                         Check(false, "settings capture (" + mode + "): finishes (page at " + scroller.VerticalOffset.ToString("0") + " of " + scroller.ScrollableHeight.ToString("0") + ")");
                         ScPress(0x1B);
                         ScPumpUntil(() => run.IsCompleted, 20000);
-                        continue;
+                        return;
                     }
                 }
-                finally { ScrollingCapture.PreviewShown = null; }
+                finally { ScrollingCapture.PreviewShown = null; ScrollingCapture.Trace = null; }
                 var o = run.Result;
-                if (o.Cancelled || o.Stitch == null) { Check(false, "settings capture (" + mode + "): kept a picture (" + o.StopReason + ")"); continue; }
+                if (o.Cancelled || o.Stitch == null) { Check(false, "settings capture (" + mode + "): kept a picture (" + o.StopReason + ")"); return; }
                 var st = o.Stitch;
                 Save(CaptureGeometry.ToBgraSource(st.Pixels, st.Width, st.Height), Path.Combine(dir, "settings-hotkeys-" + mode.Replace(' ', '-') + ".png"));
                 string what = "settings capture (" + mode + ", " + size + ", " + st.Frames + " frames, " + o.StopReason + ")";
