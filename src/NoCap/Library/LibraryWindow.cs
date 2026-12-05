@@ -119,6 +119,7 @@ namespace NoCap.Library
             _thumbs = thumbs;
             _root = root;
             _readText = readText;
+            _loadingFilters = true; // no refreshes while the controls are being built
             Instance = this;
 
             Title = "NoCap library";
@@ -132,6 +133,7 @@ namespace NoCap.Library
             _refreshTimer.Tick += (s, e) => { _refreshTimer.Stop(); RefreshNow(); };
 
             Content = BuildShell();
+            _loadingFilters = false;
             ShowDetails();
 
             Loaded += OnLoaded;
@@ -202,7 +204,7 @@ namespace NoCap.Library
             var bar = new DockPanel { Margin = new Thickness(14, 12, 14, 8) };
             AutomationProperties.SetName(_search, "Search captures");
             _search.ToolTip = "Search file names, window titles, apps, web addresses, tags and text in captures (Ctrl+F)";
-            _search.TextChanged += (s, e) => ScheduleRefresh();
+            _search.TextChanged += (s, e) => { if (!_loadingFilters) ScheduleRefresh(); };
             var hint = new TextBlock { Text = "Search names, apps, tags and text", IsHitTestVisible = false, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             hint.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
             _search.TextChanged += (s, e) => hint.Visibility = _search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -215,6 +217,7 @@ namespace NoCap.Library
             AutomationProperties.SetName(_sort, "Sort");
             _sort.SelectionChanged += (s, e) =>
             {
+                if (_loadingFilters) return;
                 _settings.LibrarySort = SelectedSort.ToString();
                 _saveSettings();
                 RefreshNow();
@@ -267,8 +270,8 @@ namespace NoCap.Library
             _customRange.Visibility = Visibility.Collapsed;
             _customRange.Children.Add(Labelled("From (YYYY-MM-DD)", _from));
             _customRange.Children.Add(Labelled("To (YYYY-MM-DD)", _to));
-            _from.TextChanged += (s, e) => ScheduleRefresh();
-            _to.TextChanged += (s, e) => ScheduleRefresh();
+            _from.TextChanged += (s, e) => { if (!_loadingFilters) ScheduleRefresh(); };
+            _to.TextChanged += (s, e) => { if (!_loadingFilters) ScheduleRefresh(); };
             AutomationProperties.SetName(_from, "From date");
             AutomationProperties.SetName(_to, "To date");
             sp.Children.Add(_customRange);
@@ -278,8 +281,8 @@ namespace NoCap.Library
             _app.SelectionChanged += (s, e) => { if (!_loadingFilters) RefreshNow(); };
             sp.Children.Add(_app);
 
-            _favs.Checked += (s, e) => RefreshNow();
-            _favs.Unchecked += (s, e) => RefreshNow();
+            _favs.Checked += (s, e) => { if (!_loadingFilters) RefreshNow(); };
+            _favs.Unchecked += (s, e) => { if (!_loadingFilters) RefreshNow(); };
             sp.Children.Add(_favs);
 
             sp.Children.Add(Heading("Tags", 16));
@@ -439,9 +442,10 @@ namespace NoCap.Library
         {
             _refreshTimer.Stop();
             _results = _index.Query(CurrentQuery(), DateTime.Now);
-            _selected.RemoveWhere(i => !_results.Contains(i));
-            if (_focus != null && !_results.Contains(_focus)) _focus = _selected.FirstOrDefault();
-            if (_anchor != null && !_results.Contains(_anchor)) _anchor = _focus;
+            var shown = new HashSet<LibraryItem>(_results);
+            _selected.RemoveWhere(i => !shown.Contains(i));
+            if (_focus != null && !shown.Contains(_focus)) _focus = _selected.FirstOrDefault();
+            if (_anchor != null && !shown.Contains(_anchor)) _anchor = _focus;
             RebuildRows();
             RefreshTiles();
             BuildTagCloud();
@@ -615,7 +619,10 @@ namespace NoCap.Library
                 else if (e.Key == Key.Down && box == _search && _results.Count > 0) { FocusGrid(); if (_focus == null) Select(_results[0], false, false); e.Handled = true; }
                 return;
             }
-            if (Keyboard.FocusedElement is ComboBox || Keyboard.FocusedElement is ComboBoxItem) return;
+            // grid keys only while the grid (or nothing in particular) has focus, so buttons, combo boxes and
+            // tag chips keep their own Enter, Space and arrow keys
+            var focused = Keyboard.FocusedElement as DependencyObject;
+            if (focused != null && focused != this && !_list.IsKeyboardFocusWithin) return;
             if (ctrl && e.Key == Key.A) { foreach (var i in _results) _selected.Add(i); _anchor = _results.FirstOrDefault(); _focus = _focus ?? _anchor; OnSelectionChanged(); e.Handled = true; return; }
             if (ctrl && e.Key == Key.C) { CopySelected(); e.Handled = true; return; }
             switch (e.Key)
