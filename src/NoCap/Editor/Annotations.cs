@@ -1,13 +1,20 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 
 namespace NoCap.Editor
 {
-    internal enum Tool { Select, Arrow, Line, Rectangle, Ellipse, Highlight, Text, Step, Pixelate, Crop }
+    // Values are stored by name in project files; append new tools at the end.
+    internal enum Tool { Select, Arrow, Line, Rectangle, Ellipse, Highlight, Text, Step, Pixelate, Crop, Pen, Callout, Blur, Spotlight, Magnify, Stamp, Eyedropper, CutOut }
+
+    /// <summary>Outline of a callout, spotlight or magnifier.</summary>
+    internal enum ShapeKind { Rounded, Rectangle, Ellipse }
 
     /// <summary>One markup item, stored in image pixel coordinates so export is exact at any zoom.</summary>
     internal sealed class Annotation
@@ -19,15 +26,97 @@ namespace NoCap.Editor
         public string Text = "";
         public int Number;
 
+        public Color Fill = Colors.Transparent;   // alpha 0 = no fill
+        public string Font = "";                  // empty = Segoe UI
+        public double FontPx;                     // 0 = follows the stroke width
+        public bool Shadow;
+        public List<Point> Points;                // freehand pen
+        public Point Tail;                        // callout tail tip
+        public ShapeKind Shape;                   // callout, spotlight and magnifier outline
+        public Point Source;                      // magnifier: centre of the area that is enlarged
+        public double Zoom = 2;                   // magnifier zoom
+        public string StampId = "";
+        public byte[] StampData;                  // the user's own PNG stamp travels with the item (and the project file)
+
+        // cached blur/pixelate patch; recomputed when the box, strength or base image changes
+        private BitmapSource _patch;
+        private object _patchKey;
+
         public Rect Box => new Rect(A, B);
 
-        public Annotation Clone() => (Annotation)MemberwiseClone();
+        public Annotation Clone()
+        {
+            var c = (Annotation)MemberwiseClone();
+            if (Points != null) c.Points = new List<Point>(Points);
+            return c;
+        }
 
-        public void Offset(Vector v) { A += v; B += v; }
+        /// <summary>Moves every point, the magnified area too (crop, cut out).</summary>
+        public void Offset(Vector v)
+        {
+            A += v; B += v; Tail += v; Source += v;
+            if (Points != null) for (int i = 0; i < Points.Count; i++) Points[i] += v;
+        }
 
-        public double FontSize => Math.Max(12, Stroke * 3.5 + 10);
+        /// <summary>A move by the user: a magnifier keeps looking at the same place.</summary>
+        public void MoveBy(Vector v)
+        {
+            var s = Source;
+            Offset(v);
+            if (Kind == Tool.Magnify) Source = s;
+        }
+
+        /// <summary>Maps every point through f (rotate, flip, resize the image).</summary>
+        public void Transform(Func<Point, Point> f)
+        {
+            if (Kind == Tool.Text)
+            {
+                var b = Bounds;
+                var centre = new Point(b.X + b.Width / 2, b.Y + b.Height / 2);
+                var shift = f(centre) - centre;
+                A += shift; B += shift;
+                return;
+            }
+            A = f(A); B = f(B); Tail = f(Tail); Source = f(Source);
+            if (Points != null) for (int i = 0; i < Points.Count; i++) Points[i] = f(Points[i]);
+            if (IsBoxed) { var r = new Rect(A, B); A = r.TopLeft; B = r.BottomRight; }
+        }
+
+        public bool IsBoxed => Kind != Tool.Arrow && Kind != Tool.Line && Kind != Tool.Text && Kind != Tool.Step && Kind != Tool.Pen;
+        public bool IsResizable => IsBoxed || Kind == Tool.Pen;
+        public bool HasText => Kind == Tool.Text || Kind == Tool.Callout;
+        public bool HasFill => Fill.A > 0;
+
+        /// <summary>Resizes the item to a new box (handles on the selection).</summary>
+        public void SetBox(Rect r)
+        {
+            if (r.Width < 1) r.Width = 1;
+            if (r.Height < 1) r.Height = 1;
+            if (Kind == Tool.Pen && Points != null && Points.Count > 0)
+            {
+                var old = PointsBox();
+                double sx = old.Width < 0.5 ? 1 : r.Width / old.Width, sy = old.Height < 0.5 ? 1 : r.Height / old.Height;
+                for (int i = 0; i < Points.Count; i++) Points[i] = new Point(r.X + (Points[i].X - old.X) * sx, r.Y + (Points[i].Y - old.Y) * sy);
+            }
+            A = r.TopLeft; B = r.BottomRight;
+        }
+
+        public Rect PointsBox()
+        {
+            if (Points == null || Points.Count == 0) return Box;
+            double x0 = Points.Min(p => p.X), y0 = Points.Min(p => p.Y), x1 = Points.Max(p => p.X), y1 = Points.Max(p => p.Y);
+            return new Rect(x0, y0, x1 - x0, y1 - y0);
+        }
+
+        /// <summary>The box the resize handles act on.</summary>
+        public Rect HandleBox => Kind == Tool.Pen ? PointsBox() : Box;
+
+        public FontFamily FontFamilyValue => new FontFamily(string.IsNullOrWhiteSpace(Font) ? "Segoe UI" : Font);
+        public double FontSize => FontPx > 0 ? FontPx : Math.Max(12, Stroke * 3.5 + 10);
         public double StepDiameter => Math.Max(22, Stroke * 4 + 18);
+        private Thickness TextPadding => HasFill ? new Thickness(8, 4, 8, 4) : new Thickness(4, 2, 4, 2);
 
+        /// <summary>The visible extent (used for selection, rubber band and align).</summary>
         public Rect Bounds
         {
             get
@@ -36,10 +125,20 @@ namespace NoCap.Editor
                 {
                     case Tool.Text:
                         var ft = Measure();
-                        return new Rect(A.X, A.Y, Math.Max(ft.Width, 8) + 8, ft.Height + 4);
+                        var p = TextPadding;
+                        return new Rect(A.X, A.Y, Math.Max(ft.Width, 8) + p.Left + p.Right, ft.Height + p.Top + p.Bottom);
                     case Tool.Step:
                         double d = StepDiameter;
                         return new Rect(A.X - d / 2, A.Y - d / 2, d, d);
+                    case Tool.Pen:
+                        var pb = PointsBox(); pb.Inflate(Stroke / 2 + 2, Stroke / 2 + 2); return pb;
+                    case Tool.Callout:
+                        var cb = Box; cb.Union(Tail); cb.Inflate(Stroke / 2 + 2, Stroke / 2 + 2); return cb;
+                    case Tool.Stamp:
+                    case Tool.Spotlight:
+                    case Tool.Blur:
+                    case Tool.Pixelate:
+                        return Box;
                     default:
                         var r = Box; r.Inflate(Stroke / 2 + 2, Stroke / 2 + 2); return r;
                 }
@@ -49,7 +148,7 @@ namespace NoCap.Editor
         public FormattedText Measure() =>
 #pragma warning disable CS0618 // PixelsPerDip overload is .NET 4.6.2+, kept simple for one DPI-agnostic image space
             new FormattedText(string.IsNullOrEmpty(Text) ? " " : Text, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), FontSize, Brushes.Black);
+                new Typeface(FontFamilyValue, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), FontSize, Brushes.Black);
 #pragma warning restore CS0618
 
         public bool Hit(Point p)
@@ -60,17 +159,25 @@ namespace NoCap.Editor
                 case Tool.Arrow:
                 case Tool.Line:
                     return DistanceToSegment(p, A, B) <= tolerance;
+                case Tool.Pen:
+                    if (Points == null || Points.Count == 0) return false;
+                    if (Points.Count == 1) return (p - Points[0]).Length <= tolerance;
+                    for (int i = 1; i < Points.Count; i++) if (DistanceToSegment(p, Points[i - 1], Points[i]) <= tolerance) return true;
+                    return false;
                 case Tool.Rectangle:
                 case Tool.Ellipse:
+                    if (HasFill && Box.Contains(p)) return true;
                     var outer = Box; outer.Inflate(tolerance, tolerance);
                     var inner = Box; inner.Inflate(-tolerance, -tolerance);
                     return outer.Contains(p) && (inner.IsEmpty || inner.Width <= 0 || !inner.Contains(p));
+                case Tool.Callout:
+                    return Box.Contains(p) || DistanceToSegment(p, Centre(Box), Tail) <= tolerance;
                 default:
                     return Bounds.Contains(p);
             }
         }
 
-        private static double DistanceToSegment(Point p, Point a, Point b)
+        internal static double DistanceToSegment(Point p, Point a, Point b)
         {
             var ab = b - a; var ap = p - a;
             double len = ab.LengthSquared;
@@ -78,31 +185,65 @@ namespace NoCap.Editor
             return (p - (a + ab * t)).Length;
         }
 
-        /// <summary>Builds the visual for this item. The base image is needed only by pixelate.</summary>
+        internal static Point Centre(Rect r) => new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+
+        /// <summary>Area the magnifier enlarges, in image pixels.</summary>
+        public Rect SourceRect
+        {
+            get
+            {
+                double z = Math.Max(1, Zoom);
+                var b = Box;
+                return new Rect(Source.X - b.Width / z / 2, Source.Y - b.Height / z / 2, b.Width / z, b.Height / z);
+            }
+        }
+
+        /// <summary>Box snapped to whole pixels inside the image (blur, pixelate).</summary>
+        public Int32Rect PixelBox(BitmapSource image)
+        {
+            var r = Box;
+            int x0 = (int)Math.Max(0, Math.Floor(r.X)), y0 = (int)Math.Max(0, Math.Floor(r.Y));
+            int x1 = (int)Math.Min(image.PixelWidth, Math.Ceiling(r.Right)), y1 = (int)Math.Min(image.PixelHeight, Math.Ceiling(r.Bottom));
+            return new Int32Rect(x0, y0, Math.Max(0, x1 - x0), Math.Max(0, y1 - y0));
+        }
+
+        public double BlurRadius => Math.Max(4, Stroke * 2);
+        public int PixelBlock => (int)Math.Max(6, Math.Round(Stroke * 2.5));
+
+        /// <summary>Builds the visual for this item. The base image is needed by blur, pixelate, spotlight and magnify.</summary>
         public UIElement Render(BitmapSource baseImage)
         {
-            var brush = new SolidColorBrush(Colour); brush.Freeze();
+            var el = RenderCore(baseImage);
+            // callouts and magnifiers put the shadow on their outline only
+            if (Shadow && SupportsShadow && Kind != Tool.Callout && Kind != Tool.Magnify)
+                el.Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 3, Direction = 315, Opacity = 0.5, Color = Colors.Black };
+            return el;
+        }
+
+        public bool SupportsShadow => Kind != Tool.Blur && Kind != Tool.Pixelate && Kind != Tool.Spotlight && Kind != Tool.Highlight && Kind != Tool.Crop;
+
+        private UIElement RenderCore(BitmapSource baseImage)
+        {
+            var brush = Frozen(Colour);
             switch (Kind)
             {
                 case Tool.Line:
                     return Positioned(new Line { X1 = A.X, Y1 = A.Y, X2 = B.X, Y2 = B.Y, Stroke = brush, StrokeThickness = Stroke, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
                 case Tool.Arrow:
                     return Positioned(new Path { Data = ArrowGeometry(), Stroke = brush, Fill = brush, StrokeThickness = Stroke, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
+                case Tool.Pen:
+                    var pl = new Polyline { Stroke = brush, StrokeThickness = Stroke, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                    if (Points != null) foreach (var pt in Points) pl.Points.Add(pt);
+                    if (pl.Points.Count == 1) pl.Points.Add(pl.Points[0] + new Vector(0.01, 0));
+                    return Positioned(pl);
                 case Tool.Rectangle:
-                    return Boxed(new Rectangle { Stroke = brush, StrokeThickness = Stroke, RadiusX = 2, RadiusY = 2 });
+                    return Boxed(new Rectangle { Stroke = brush, StrokeThickness = Stroke, RadiusX = 2, RadiusY = 2, Fill = HasFill ? Frozen(Fill) : null });
                 case Tool.Ellipse:
-                    return Boxed(new Ellipse { Stroke = brush, StrokeThickness = Stroke });
+                    return Boxed(new Ellipse { Stroke = brush, StrokeThickness = Stroke, Fill = HasFill ? Frozen(Fill) : null });
                 case Tool.Highlight:
-                    var hb = new SolidColorBrush(Color.FromArgb(0x70, Colour.R, Colour.G, Colour.B)); hb.Freeze();
-                    return Boxed(new Rectangle { Fill = hb });
+                    return Boxed(new Rectangle { Fill = Frozen(Color.FromArgb(0x70, Colour.R, Colour.G, Colour.B)) });
                 case Tool.Text:
-                    var tb = new TextBlock
-                    {
-                        Text = Text, Foreground = brush, FontFamily = new FontFamily("Segoe UI"), FontWeight = FontWeights.SemiBold, FontSize = FontSize,
-                        Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 3, ShadowDepth = 0, Opacity = 0.55, Color = IsLight(Colour) ? Colors.Black : Colors.White },
-                    };
-                    Canvas.SetLeft(tb, A.X + 4); Canvas.SetTop(tb, A.Y + 2);
-                    return tb;
+                    return RenderText(brush);
                 case Tool.Step:
                     double d = StepDiameter;
                     var g = new Grid { Width = d, Height = d };
@@ -110,25 +251,166 @@ namespace NoCap.Editor
                     g.Children.Add(new TextBlock
                     {
                         Text = Number.ToString(), Foreground = IsLight(Colour) ? Brushes.Black : Brushes.White, FontWeight = FontWeights.Bold,
-                        FontSize = d * 0.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, FontFamily = new FontFamily("Segoe UI"),
+                        FontSize = d * 0.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, FontFamily = FontFamilyValue,
                     });
                     Canvas.SetLeft(g, A.X - d / 2); Canvas.SetTop(g, A.Y - d / 2);
                     return g;
                 case Tool.Pixelate:
-                    return Boxed(new Image { Source = Pixelated(baseImage), Stretch = Stretch.Fill, SnapsToDevicePixels = true }, nearest: true);
+                case Tool.Blur:
+                    return RenderPatch(baseImage);
+                case Tool.Spotlight:
+                    if (baseImage == null) return new Canvas();
+                    return new Path
+                    {
+                        Fill = Frozen(Color.FromArgb(0x99, 0, 0, 0)), IsHitTestVisible = false,
+                        Data = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0, 0, baseImage.PixelWidth, baseImage.PixelHeight)), ShapeGeometry(Box, Shape)),
+                    };
+                case Tool.Magnify:
+                    return RenderMagnifier(baseImage, brush);
+                case Tool.Callout:
+                    return RenderCallout(brush);
+                case Tool.Stamp:
+                    var img = new Image { Source = Stamps.Get(StampId, StampData), Stretch = Stretch.Fill };
+                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                    return Boxed(img);
             }
             return new Canvas();
         }
 
-        private static bool IsLight(Color c) => (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) > 170;
+        private UIElement RenderText(Brush brush)
+        {
+            var tb = new TextBlock { Text = Text, Foreground = brush, FontFamily = FontFamilyValue, FontWeight = FontWeights.SemiBold, FontSize = FontSize };
+            if (!HasFill)
+            {
+                if (!Shadow) tb.Effect = new DropShadowEffect { BlurRadius = 3, ShadowDepth = 0, Opacity = 0.55, Color = IsLight(Colour) ? Colors.Black : Colors.White };
+                Canvas.SetLeft(tb, A.X + 4); Canvas.SetTop(tb, A.Y + 2);
+                return tb;
+            }
+            var border = new Border { Background = Frozen(Fill), CornerRadius = new CornerRadius(4), Padding = TextPadding, Child = tb };
+            Canvas.SetLeft(border, A.X); Canvas.SetTop(border, A.Y);
+            return border;
+        }
+
+        private UIElement RenderPatch(BitmapSource baseImage)
+        {
+            if (baseImage == null) return new Canvas();
+            var r = PixelBox(baseImage);
+            if (r.Width < 1 || r.Height < 1) return new Canvas();
+            var key = Tuple.Create(baseImage, r.X, r.Y, r.Width, r.Height, Kind, Stroke);
+            if (_patch == null || !key.Equals(_patchKey))
+            {
+                _patch = Kind == Tool.Blur ? ImageOps.BlurPatch(baseImage, r, BlurRadius) : ImageOps.PixelatePatch(baseImage, r, PixelBlock);
+                _patchKey = key;
+            }
+            var img = new Image { Source = _patch, Stretch = Stretch.Fill, Width = r.Width, Height = r.Height, SnapsToDevicePixels = true };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.NearestNeighbor);
+            Canvas.SetLeft(img, r.X); Canvas.SetTop(img, r.Y);
+            return img;
+        }
+
+        private UIElement RenderMagnifier(BitmapSource baseImage, Brush brush)
+        {
+            var host = new Canvas();
+            if (baseImage == null) return host;
+            var box = Box; var src = SourceRect;
+            double t = Math.Max(1, Stroke / 2);
+
+            // connector from the magnified area to the loupe, then the area's outline
+            var c1 = Centre(src); var c2 = Centre(box);
+            var dir = c2 - c1;
+            if (dir.Length > 1)
+            {
+                var p1 = EdgePoint(src, dir); var p2 = EdgePoint(box, -dir);
+                if ((p2 - c1).Length > (p1 - c1).Length)
+                    host.Children.Add(new Line { X1 = p1.X, Y1 = p1.Y, X2 = p2.X, Y2 = p2.Y, Stroke = brush, StrokeThickness = t, StrokeDashArray = new DoubleCollection { 3, 2 } });
+            }
+            host.Children.Add(new Path { Data = ShapeGeometry(src, Shape), Stroke = brush, StrokeThickness = t });
+
+            var viewbox = new Rect(src.X / baseImage.PixelWidth, src.Y / baseImage.PixelHeight, src.Width / baseImage.PixelWidth, src.Height / baseImage.PixelHeight);
+            var fill = new ImageBrush(baseImage) { Viewbox = viewbox, ViewboxUnits = BrushMappingMode.RelativeToBoundingBox, Stretch = Stretch.Fill };
+            RenderOptions.SetBitmapScalingMode(fill, BitmapScalingMode.HighQuality);
+            var loupe = new Path { Data = ShapeGeometry(box, Shape), Fill = fill, Stroke = brush, StrokeThickness = Math.Max(2, Stroke) };
+            if (Shadow) loupe.Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 3, Direction = 315, Opacity = 0.5 };
+            host.Children.Add(loupe);
+            return host;
+        }
+
+        private static Point EdgePoint(Rect r, Vector dir)
+        {
+            var c = Centre(r);
+            double a = Math.Max(0.5, r.Width / 2), b = Math.Max(0.5, r.Height / 2);
+            var d = dir; d.Normalize();
+            double k = 1 / Math.Sqrt(d.X * d.X / (a * a) + d.Y * d.Y / (b * b));
+            return c + d * k;
+        }
+
+        private UIElement RenderCallout(Brush brush)
+        {
+            var host = new Canvas();
+            var fillColour = HasFill ? Fill : Colors.White;
+            var path = new Path { Data = CalloutGeometry(), Fill = Frozen(fillColour), Stroke = brush, StrokeThickness = Math.Max(1, Stroke), StrokeLineJoin = PenLineJoin.Round };
+            if (Shadow) path.Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 3, Direction = 315, Opacity = 0.5 };
+            host.Children.Add(path);
+            var box = Box;
+            double inset = Shape == ShapeKind.Ellipse ? 0.15 : 0;
+            var textHost = new Border
+            {
+                Width = Math.Max(1, box.Width), Height = Math.Max(1, box.Height),
+                Padding = new Thickness(box.Width * inset + 8, box.Height * inset + 6, box.Width * inset + 8, box.Height * inset + 6),
+                Child = new TextBlock
+                {
+                    Text = Text, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                    FontFamily = FontFamilyValue, FontWeight = FontWeights.SemiBold, FontSize = FontSize,
+                    Foreground = IsLight(fillColour) ? Frozen(Color.FromRgb(0x1A, 0x1A, 0x1A)) : Brushes.White,
+                },
+            };
+            Canvas.SetLeft(textHost, box.X); Canvas.SetTop(textHost, box.Y);
+            host.Children.Add(textHost);
+            return host;
+        }
+
+        public Geometry CalloutGeometry()
+        {
+            var box = Box;
+            var shape = ShapeGeometry(box, Shape);
+            var c = Centre(box);
+            var dir = Tail - c;
+            if (box.Contains(Tail) || dir.Length < 1) return shape;
+            dir.Normalize();
+            var n = new Vector(-dir.Y, dir.X);
+            double w = Math.Max(10, Math.Min(40, Math.Min(box.Width, box.Height) * 0.3));
+            var tri = new StreamGeometry();
+            using (var ctx = tri.Open())
+            {
+                ctx.BeginFigure(c + n * w / 2, true, true);
+                ctx.LineTo(Tail, true, true);
+                ctx.LineTo(c - n * w / 2, true, true);
+            }
+            return new CombinedGeometry(GeometryCombineMode.Union, shape, tri);
+        }
+
+        public static Geometry ShapeGeometry(Rect r, ShapeKind shape)
+        {
+            switch (shape)
+            {
+                case ShapeKind.Ellipse: return new EllipseGeometry(r);
+                case ShapeKind.Rounded:
+                    double rad = Math.Min(12, Math.Min(r.Width, r.Height) / 4);
+                    return new RectangleGeometry(r, rad, rad);
+                default: return new RectangleGeometry(r);
+            }
+        }
+
+        internal static bool IsLight(Color c) => (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) > 170;
+
+        private static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 
         private UIElement Positioned(Shape s) { s.SnapsToDevicePixels = false; return s; }
 
-        private UIElement Boxed(FrameworkElement e, bool nearest = false)
+        private UIElement Boxed(FrameworkElement e)
         {
             var r = Box;
             e.Width = Math.Max(1, r.Width); e.Height = Math.Max(1, r.Height);
-            if (nearest) RenderOptions.SetBitmapScalingMode(e, BitmapScalingMode.NearestNeighbor);
             Canvas.SetLeft(e, r.X); Canvas.SetTop(e, r.Y);
             return e;
         }
@@ -156,20 +438,6 @@ namespace NoCap.Editor
             }
             geo.Freeze();
             return geo;
-        }
-
-        private BitmapSource Pixelated(BitmapSource source)
-        {
-            if (source == null) return null;
-            var r = Box;
-            int x = (int)Math.Max(0, Math.Floor(r.X)), y = (int)Math.Max(0, Math.Floor(r.Y));
-            int w = (int)Math.Min(source.PixelWidth - x, Math.Ceiling(r.Width)), h = (int)Math.Min(source.PixelHeight - y, Math.Ceiling(r.Height));
-            if (w < 1 || h < 1) return null;
-            double block = Math.Max(6, Stroke * 2.5);
-            var crop = new CroppedBitmap(source, new Int32Rect(x, y, w, h));
-            var small = new TransformedBitmap(crop, new ScaleTransform(Math.Max(1.0 / w, 1 / block), Math.Max(1.0 / h, 1 / block)));
-            small.Freeze();
-            return small;
         }
     }
 }

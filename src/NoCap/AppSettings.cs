@@ -84,6 +84,17 @@ namespace NoCap
         [DataMember(Order = 20)] public bool PlayCaptureSound { get; set; }
         [DataMember(Order = 21)] public bool ShowMagnifier { get; set; }
 
+        // editor (150-199)
+        [DataMember(Order = 150)] public bool EditorOpenInTabs { get; set; }
+        [DataMember(Order = 151)] public List<NoCap.Editor.QuickStyle> EditorStyles { get; set; }
+        [DataMember(Order = 152)] public List<string> EditorRecentColors { get; set; }
+        [DataMember(Order = 153)] public bool EditorShowRecent { get; set; }
+        [DataMember(Order = 154)] public string EditorFont { get; set; }
+        [DataMember(Order = 155)] public string EditorFill { get; set; }
+        [DataMember(Order = 156)] public bool EditorShadow { get; set; }
+        [DataMember(Order = 157)] public string EditorRedactStyle { get; set; }
+        [DataMember(Order = 158)] public double EditorFontSize { get; set; }
+
         public ExtensionDataObject ExtensionData { get; set; }
 
         public AppSettings() => SetDefaults();
@@ -107,6 +118,12 @@ namespace NoCap
             EditorStroke = 4;
             JpegQuality = 90;
             ShowMagnifier = true;
+            // editor
+            EditorOpenInTabs = true;
+            EditorShowRecent = true;
+            EditorFont = "Segoe UI";
+            EditorFill = "";
+            EditorRedactStyle = "Pixelate";
         }
 
         public static readonly IReadOnlyDictionary<CaptureAction, string> DefaultHotkeys = new Dictionary<CaptureAction, string>
