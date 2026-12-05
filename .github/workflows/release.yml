@@ -31,24 +31,32 @@ env:
 
 jobs:
   release:
-    runs-on: windows-latest
+    # SERVER2025, James's own build server (self-hosted runner, label server2025).
+    # Only tags and manual runs start this workflow, and both need write access
+    # to this repository, so no outside contributor's code ever runs there.
+    runs-on: [self-hosted, server2025]
     timeout-minutes: 30
     # The Entra federated credential matches this environment's OIDC subject.
     environment: release
     permissions:
       contents: write
       id-token: write
+    defaults:
+      run:
+        # Windows PowerShell: on every Windows machine, so the build server needs no PowerShell 7
+        shell: powershell
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}\dotnet   # no admin rights needed
         with:
           dotnet-version: '8.0.x'
 
       - name: Work out the version
         id: ver
-        shell: pwsh
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
@@ -61,23 +69,23 @@ jobs:
             $inProject = ($proj.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ }) | Select-Object -First 1
             if ($inProject -ne $v) { throw "The project says version $inProject but the release is $v. Bump <Version> in $env:PROJECT first." }
           }
-          "version=$v" | Out-File $env:GITHUB_OUTPUT -Append
-          "tag=v$v" | Out-File $env:GITHUB_OUTPUT -Append
-          "publish=$publish" | Out-File $env:GITHUB_OUTPUT -Append
+          Add-Content -Path $env:GITHUB_OUTPUT -Encoding ascii -Value "version=$v", "tag=v$v", "publish=$publish"
+          $az = [bool](Get-Command az -ErrorAction SilentlyContinue)
+          Add-Content -Path $env:GITHUB_OUTPUT -Encoding ascii -Value ("az=" + $az.ToString().ToLower())
 
       - name: Refuse to replace an existing release
         if: steps.ver.outputs.publish == 'true'
+        uses: actions/github-script@v7
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.ver.outputs.tag }}
-        shell: pwsh
-        run: |
-          gh release view $env:TAG --repo '${{ github.repository }}' 2>$null
-          if ($LASTEXITCODE -eq 0) { throw "Release $env:TAG already exists; it is never replaced." }
-          $global:LASTEXITCODE = 0
+        with:
+          script: |
+            try {
+              await github.rest.repos.getReleaseByTag({ ...context.repo, tag: process.env.TAG });
+              core.setFailed(`Release ${process.env.TAG} already exists; it is never replaced.`);
+            } catch (e) { if (e.status !== 404) throw e; }
 
       - name: Build
-        shell: pwsh
         run: |
           $version = '${{ steps.ver.outputs.version }}'
           dotnet build "$env:PROJECT" -c Release -nologo -warnaserror -p:Version=$version
@@ -85,10 +93,8 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item src/NoCap/bin/Release/net48/NoCap.exe dist/
 
-      - name: Install the Azure Artifact Signing client
-        run: dotnet tool install --global sign --version "$env:SIGN_TOOL_VERSION"
-
-      - name: Sign in to Azure with OIDC (no stored password)
+      - name: Sign in to Azure with the Azure CLI (where it's installed)
+        if: steps.ver.outputs.az == 'true'
         uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -96,33 +102,31 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Sign NoCap.exe
-        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          NOCAP_AZ_LOGGED_IN: ${{ steps.ver.outputs.az }}
         run: |
-          sign code trusted-signing dist/NoCap.exe `
-            --trusted-signing-endpoint $env:SIGN_ENDPOINT `
-            --trusted-signing-account $env:SIGN_ACCOUNT `
-            --trusted-signing-certificate-profile $env:SIGN_PROFILE
-          if ($LASTEXITCODE -ne 0) { throw "sign failed" }
+          . scripts/ci/tools.ps1
+          Invoke-Sign dist/NoCap.exe
 
       - name: Build the installer around the signed NoCap.exe
-        shell: pwsh
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          . scripts/ci/tools.ps1
+          $iscc = Get-Iscc
           & $iscc /Q "/DAppVersion=${{ steps.ver.outputs.version }}" "/DSourceExe=..\dist\NoCap.exe" installer\NoCap.iss
           if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
 
       - name: Sign NoCap-Setup.exe
-        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          NOCAP_AZ_LOGGED_IN: ${{ steps.ver.outputs.az }}
         run: |
-          sign code trusted-signing dist/NoCap-Setup.exe `
-            --trusted-signing-endpoint $env:SIGN_ENDPOINT `
-            --trusted-signing-account $env:SIGN_ACCOUNT `
-            --trusted-signing-certificate-profile $env:SIGN_PROFILE
-          if ($LASTEXITCODE -ne 0) { throw "sign failed" }
+          . scripts/ci/tools.ps1
+          Invoke-Sign dist/NoCap-Setup.exe
 
       - name: Refuse unsigned files, then write SHA256SUMS
-        shell: pwsh
         run: |
           $sums = @()
           foreach ($f in 'NoCap.exe', 'NoCap-Setup.exe') {
@@ -134,7 +138,7 @@ jobs:
           $info = (Get-Item dist/NoCap.exe).VersionInfo
           "NoCap.exe ProductVersion: $($info.ProductVersion)"
           if (($info.ProductVersion -split '\+')[0] -ne '${{ steps.ver.outputs.version }}') { throw "NoCap.exe has the wrong version" }
-          ($sums -join "`n") + "`n" | Out-File dist/SHA256SUMS -Encoding ascii -NoNewline
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'dist/SHA256SUMS'), ($sums -join "`n") + "`n", [Text.Encoding]::ASCII)
           Get-Content dist/SHA256SUMS
 
       - uses: actions/upload-artifact@v4
@@ -144,14 +148,27 @@ jobs:
 
       - name: Publish the release
         if: steps.ver.outputs.publish == 'true'
+        uses: actions/github-script@v7
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.ver.outputs.tag }}
-        shell: pwsh
-        run: |
-          $notes = "docs/releases/$env:TAG.md"
-          $ghArgs = @('release', 'create', $env:TAG, 'dist/NoCap.exe', 'dist/NoCap-Setup.exe', 'dist/SHA256SUMS',
-                    '--repo', '${{ github.repository }}', '--target', '${{ github.sha }}', '--title', "NoCap $env:TAG")
-          if (Test-Path $notes) { $ghArgs += @('--notes-file', $notes) } else { $ghArgs += '--generate-notes' }
-          gh @ghArgs
-          if ($LASTEXITCODE -ne 0) { throw "publishing failed" }
+        with:
+          script: |
+            const fs = require('fs');
+            const tag = process.env.TAG;
+            const notesFile = `docs/releases/${tag}.md`;
+            const hasNotes = fs.existsSync(notesFile);
+            // a draft first, so a failed upload never leaves a public release with missing files
+            const { data: rel } = await github.rest.repos.createRelease({
+              ...context.repo, tag_name: tag, target_commitish: context.sha, name: `NoCap ${tag}`, draft: true,
+              body: hasNotes ? fs.readFileSync(notesFile, 'utf8') : undefined, generate_release_notes: !hasNotes,
+            });
+            for (const name of ['NoCap.exe', 'NoCap-Setup.exe', 'SHA256SUMS']) {
+              const data = fs.readFileSync(`dist/${name}`);
+              await github.rest.repos.uploadReleaseAsset({
+                ...context.repo, release_id: rel.id, name, data,
+                headers: { 'content-type': 'application/octet-stream', 'content-length': data.length },
+              });
+              core.info(`uploaded ${name} (${data.length} bytes)`);
+            }
+            await github.rest.repos.updateRelease({ ...context.repo, release_id: rel.id, draft: false });
+            core.info(`published ${rel.html_url.replace('/untagged-', '/tag/')}`);

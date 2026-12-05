@@ -26,6 +26,8 @@ NoCap is a free Windows screenshot and screen-recording tool in the spirit of Sn
 - Root allowlist: README.md, AGENTS.md, CLAUDE.md, DEVELOPMENT_HANDOFF.md, LICENSE, .gitignore, .gitattributes, .github, assets, docs, installer, scripts, src. A new root entry needs a reason here and an update to `scripts/check-root.sh` in the same PR.
 
 ## Gotchas
+
+- Builds and signed releases run on SERVER2025, the owner's self-hosted runner (`[self-hosted, server2025]`). It runs as a service account with no admin rights, no desktop, no PowerShell 7, no `gh` and no Azure CLI: Windows steps use `shell: powershell`, `scripts/ci/tools.ps1` (Inno Setup per-user, the signing client per job, OIDC workload-identity sign-in) and `actions/github-script` for GitHub API calls. Pull requests from forks must never get that runner; keep the `runs-on` guard in checks.yml. The self-test needs a desktop, so `windows-self-test` stays on `windows-latest`.
 - Builds on Linux too (`dotnet build -c Release` with `EnableWindowsTargeting`) but WPF can't run there; the self-test runs on the Windows CI runner.
 - `System.IO.Path` vs `System.Windows.Shapes.Path`, and WPF vs WinForms `Button`, `Keys`, `Application`: qualify the type.
 - The .NET SDK appends `+<commit>` to ProductVersion; compare only the part before `+`.
