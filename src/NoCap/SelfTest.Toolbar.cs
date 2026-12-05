@@ -10,7 +10,7 @@ using NoCap.Ui;
 
 namespace NoCap
 {
-    // v0.1.5: the NoCap Editor's own icon and taskbar identity, Select at open, Open from clipboard, and the customisable toolbar.
+    // v0.1.6: the NoCap Editor's own icon and taskbar identity, Select at open, Open from clipboard, and the customisable toolbar.
     internal static partial class SelfTest
     {
         private static void TestToolbarRelease(AppSettings settings)
