@@ -116,6 +116,8 @@ namespace NoCap
 
             if (s.OpenEditor) _app.OpenEditor(r);
             else if (r.SavedPath != null) _app.Tray?.Balloon("Capture saved", r.SavedPath + (r.Copied ? "\nAlso copied to the clipboard." : ""), false);
+
+            Output.Outputs.AfterCapture(r); // output area: optional print / open with after each capture
         }
     }
 }

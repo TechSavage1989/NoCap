@@ -84,6 +84,17 @@ namespace NoCap
         [DataMember(Order = 20)] public bool PlayCaptureSound { get; set; }
         [DataMember(Order = 21)] public bool ShowMagnifier { get; set; }
 
+        // ---- output (200-249) ----
+        /// <summary>PDF page: "image" (the capture's size at 96 dpi), "a4" or "letter" (fitted and centred).</summary>
+        [DataMember(Order = 200)] public string PdfPageSize { get; set; }
+        /// <summary>Send to > Open with programs. Null until first seeded with editors found on this PC.</summary>
+        [DataMember(Order = 201)] public List<OpenWithProgram> OpenWithPrograms { get; set; }
+        /// <summary>Word and PowerPoint add to the open document or presentation instead of a new one.</summary>
+        [DataMember(Order = 202)] public bool OfficeUseActiveDocument { get; set; }
+        [DataMember(Order = 203)] public bool AfterCapturePrint { get; set; }
+        /// <summary>Name of an Open with program to run on every capture, or empty.</summary>
+        [DataMember(Order = 204)] public string AfterCaptureOpenWith { get; set; }
+
         public ExtensionDataObject ExtensionData { get; set; }
 
         public AppSettings() => SetDefaults();
@@ -107,6 +118,7 @@ namespace NoCap
             EditorStroke = 4;
             JpegQuality = 90;
             ShowMagnifier = true;
+            PdfPageSize = "image"; // output
         }
 
         public static readonly IReadOnlyDictionary<CaptureAction, string> DefaultHotkeys = new Dictionary<CaptureAction, string>
