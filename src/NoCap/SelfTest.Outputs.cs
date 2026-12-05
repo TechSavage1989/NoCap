@@ -22,6 +22,14 @@ namespace NoCap
         static partial void TestOutputs(AppSettings settings)
         {
             string dir = WorkDir("output");
+            var errors = new List<string>();
+            Outputs.ErrorSink = (title, ex) => errors.Add(title + ": " + ex.Message); // no dialogs waiting for a click
+            try { RunOutputTests(settings, dir, errors); }
+            finally { Outputs.ErrorSink = null; }
+        }
+
+        private static void RunOutputTests(AppSettings settings, string dir, List<string> errors)
+        {
             var opaque = SampleImage(321, 123);
             var alpha = AlphaSample(97, 61);
 
@@ -32,6 +40,7 @@ namespace NoCap
             TestPdf(dir, settings, opaque, alpha);
             TestSendToRegistry();
             TestOpenWith(dir, settings);
+            Check(errors.Count == 0, "Send to actions reported no errors" + (errors.Count == 0 ? "" : ": " + string.Join("; ", errors)));
             TestOutputHelpers(dir, settings, opaque);
             TestOutputSettings(settings);
         }

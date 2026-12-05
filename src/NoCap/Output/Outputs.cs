@@ -262,9 +262,13 @@ namespace NoCap.Output
             catch (Exception ex) { Fail(ctx, title, explanation, ex); }
         }
 
+        /// <summary>Self-test hook: when set, errors are handed here instead of showing a dialog (which would wait for a click).</summary>
+        internal static Action<string, Exception> ErrorSink { get; set; }
+
         private static void Fail(EditorContext ctx, string title, string explanation, Exception ex)
         {
             Log.Error(title, ex);
+            if (ErrorSink != null) { ErrorSink(title, ex); return; }
             try { NcDialog.Error(ctx?.Owner, title, explanation, ex); }
             catch (Exception dialogError) { Log.Error("Couldn't show the error dialog", dialogError); }
         }
