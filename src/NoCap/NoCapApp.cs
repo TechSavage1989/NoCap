@@ -90,6 +90,7 @@ namespace NoCap
             NoCap.Capture.OwnWindowParts.Install();
             _hotkeys.Pressed += OnHotkey;
             RetryHotkeysAfterStartup(RegisterHotkeys(showProblems: true));
+            StartRemoteKeys();
             StartupRegistration.Sync(Settings.StartWithWindows);
 
             // second launches ask this instance to show its settings
@@ -271,7 +272,7 @@ namespace NoCap
 
         protected override void OnExit(ExitEventArgs e)
         {
-            try { _hotkeys?.Dispose(); Tray?.Dispose(); Updates?.Dispose(); } catch { }
+            try { RemoteKeys?.Dispose(); _hotkeys?.Dispose(); Tray?.Dispose(); Updates?.Dispose(); } catch { }
             base.OnExit(e);
         }
     }

@@ -23,6 +23,7 @@ namespace NoCap
         Scrolling = 13,
         OpenFile = 14,
         OpenClipboard = 15,
+        ScrollingManual = 16,
 
         // recording
         RecordVideo = 30,
@@ -97,6 +98,12 @@ namespace NoCap
         [DataMember(Order = 109)] public string HoldAction { get; set; }    // a CaptureAction name; Scrolling by default
         [DataMember(Order = 110)] public int HoldMs { get; set; }
         [DataMember(Order = 111)] public bool HotkeyFixOffered { get; set; } // the "shortcut isn't working" notice was shown once
+        [DataMember(Order = 112)] public bool RemoteShortcutsFirst { get; set; }   // NoCap's shortcuts win over remote-access windows
+        [DataMember(Order = 113)] public List<string> RemoteApps { get; set; }      // process names counted as remote-access windows
+        [DataMember(Order = 114)] public string FileNamePattern { get; set; }       // capture file names, see ImageFiles.NameFromPattern
+        [DataMember(Order = 115)] public string ScrollDirection { get; set; }       // "Down", "Right" or "Both"; null = from ScrollHorizontal
+        [DataMember(Order = 116)] public bool DimOutsideCaptureArea { get; set; }   // scrolling, video and GIF: dim the rest of the screen
+        [DataMember(Order = 117)] public bool PickSmallestPart { get; set; }        // picker: highlight the control under the pointer instead of the window's content
         // ---- end capture modes ----
         // editor (150-199)
         [DataMember(Order = 150)] public bool EditorOpenInTabs { get; set; }
@@ -120,6 +127,7 @@ namespace NoCap
         [DataMember(Order = 168)] public bool EditorSeamLine { get; set; }      // off: the two parts just meet
         [DataMember(Order = 169)] public string EditorSeamLineColour { get; set; }
         [DataMember(Order = 170)] public int EditorSeamLineWidth { get; set; }
+        [DataMember(Order = 171)] public List<string> EditorSavedColours { get; set; } // the colour picker's saved swatches
         // ---- output (200-249) ----
         /// <summary>PDF page: "image" (the capture's size at 96 dpi), "a4" or "letter" (fitted and centred).</summary>
         [DataMember(Order = 200)] public string PdfPageSize { get; set; }
@@ -194,6 +202,10 @@ namespace NoCap
             EditorRedactStyle = "Pixelate";
             EditorEffectOutlines = true;
             EditorAutoCopy = true;
+            RemoteShortcutsFirst = true;
+            FileNamePattern = ImageFiles.DefaultNamePattern;
+            DimOutsideCaptureArea = true;
+            RemoteApps = new List<string>(NoCap.Capture.RemoteKeyHook.DefaultApps);
             EditorPanelWidth = 236;
             EditorRecentHeight = 70;
             EditorSeamStyle = "Straight";
@@ -231,9 +243,13 @@ namespace NoCap
         /// <summary>The captures holding the region shortcut can start.</summary>
         public static readonly CaptureAction[] HoldChoices =
         {
-            CaptureAction.Scrolling, CaptureAction.FullScreen, CaptureAction.ActiveWindow, CaptureAction.LastRegion, CaptureAction.DelayedRegion,
+            CaptureAction.Scrolling, CaptureAction.ScrollingManual, CaptureAction.FullScreen, CaptureAction.ActiveWindow, CaptureAction.LastRegion, CaptureAction.DelayedRegion,
             CaptureAction.MultiRegion, CaptureAction.FixedRegion, CaptureAction.RecordVideo, CaptureAction.RecordGif, CaptureAction.GrabText,
         };
+
+        /// <summary>Which way a scrolling capture scrolls: Down, Right, or Both (down each column, then across).</summary>
+        public string EffectiveScrollDirection =>
+            ScrollDirection == "Right" || ScrollDirection == "Both" || ScrollDirection == "Down" ? ScrollDirection : (ScrollHorizontal ? "Right" : "Down");
 
         public static readonly IReadOnlyDictionary<CaptureAction, string> DefaultHotkeys = new Dictionary<CaptureAction, string>
         {
@@ -244,6 +260,7 @@ namespace NoCap
             // capture modes
             [CaptureAction.DelayedRegion] = "Ctrl+Shift+PrintScreen",
             [CaptureAction.Scrolling] = "Ctrl+Alt+PrintScreen",
+            [CaptureAction.ScrollingManual] = "",
             [CaptureAction.GrabText] = "",      // library area: no default, pick one in Settings > Hotkeys
             [CaptureAction.OpenLibrary] = "",
             // recording: no default keys, the user picks them

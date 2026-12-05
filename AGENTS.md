@@ -9,6 +9,8 @@ NoCap is a free Windows screenshot and screen-recording tool in the spirit of Sn
 - The owner never merges or releases by hand. Claude pushes, opens the PR, merges when checks are green, and publishes signed releases.
 - Messages that need the owner start with **⚠️ ACTION NEEDED:**; a published release starts with **🚀 PUBLISHED:**. Every message ends with a short status line.
 - v0.1.0 was published Dec 5 2026 with all of phase 1, v0.1.1 and v0.1.2 the same day. Every later code change bumps the version; docs-only changes don't.
+- Scrolling capture must never append a frame it couldn't line up (`StitchOptions.AppendWithoutOverlap = false` in the live capture); back off and take a smaller step instead. Blank rows are not evidence of overlap.
+- The remote-window keyboard hook may only be set while a listed remote-access app is in front, and may only take NoCap's own shortcuts. Never log or keep other keys.
 
 ## Rules
 - Never re-run checks that already passed on unchanged code. Record what was verified, at which commit, in DEVELOPMENT_HANDOFF.md.

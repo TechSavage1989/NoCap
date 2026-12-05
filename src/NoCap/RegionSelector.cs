@@ -48,6 +48,8 @@ namespace NoCap
         // element chain under the pointer: [top-level window, ..., innermost element]; _chainIndex is the highlighted one
         private List<SnapTarget> _chain = new List<SnapTarget>();
         private int _chainIndex = -1;
+        private bool _smallestFirst;   // settings: highlight the deepest level instead of the window's content
+        internal bool SmallestFirst { get => _smallestFirst; set => _smallestFirst = value; }
         private bool _walked;
         private Point _chainPoint = new Point(int.MinValue, int.MinValue);
         private ElementProbeWorker _probe;
@@ -84,6 +86,7 @@ namespace NoCap
             _virtual = virtualBounds;
             _magnifier = showMagnifier;
             _windowMode = startInWindowMode;
+            _smallestFirst = (System.Windows.Application.Current as NoCapApp)?.Settings?.PickSmallestPart ?? false;
             _targets = ScreenCapture.SnapTargets();
             _frozenSurface = DibSurface.From(frozen);
             _dimSurface = _frozenSurface.Veiled(Color.FromArgb(0x0d, 0x11, 0x19), 120);
@@ -382,6 +385,30 @@ namespace NoCap
             return chain;
         }
 
+        /// <summary>
+        /// The level highlighted before the wheel is turned. Over the title bar or menu bar (the app's own bar at the
+        /// top included): the whole window. Inside: the window's content, which is the first level below the window that
+        /// starts under its top edge (the client area, or a browser's page). With smallestFirst, inside means the
+        /// control under the pointer instead. Over the desktop: the screen.
+        /// </summary>
+        internal static int DefaultIndex(IList<SnapTarget> chain, bool smallestFirst)
+        {
+            if (chain == null || chain.Count == 0) return -1;
+            int win = -1;
+            for (int i = 0; i < chain.Count; i++) if (chain[i].IsTopLevel) { win = i; break; }
+            if (win < 0) return chain.Count - 1;
+            var top = chain[win].Bounds;
+            int topEdge = top.Top + 8;
+            for (int i = win + 1; i < chain.Count; i++)
+                if (IsBar(chain[i].Label)) return win;
+            for (int i = win + 1; i < chain.Count; i++)
+                if (chain[i].Bounds.Top >= topEdge) return smallestFirst ? chain.Count - 1 : i;
+            return win;   // every level touches the top: the pointer is on the app's own title or tab bar
+        }
+
+        private static bool IsBar(string label) =>
+            !string.IsNullOrEmpty(label) && (label.StartsWith("Title bar", StringComparison.OrdinalIgnoreCase) || label.StartsWith("Menu bar", StringComparison.OrdinalIgnoreCase));
+
         /// <summary>Two boxes that select practically the same pixels.</summary>
         internal static bool Near(Rectangle a, Rectangle b, int slack = 3) =>
             Math.Abs(a.Left - b.Left) <= slack && Math.Abs(a.Top - b.Top) <= slack && Math.Abs(a.Right - b.Right) <= slack && Math.Abs(a.Bottom - b.Bottom) <= slack;
@@ -460,7 +487,7 @@ namespace NoCap
             _chain = BuildChain(screenPoint, ScreenAt(screenPoint), top, hits, children, part, _windowMode);
             int idx = keep.HasValue ? _chain.FindLastIndex(c => c.Bounds == keep.Value && c.Bounds.Contains(screenPoint)) : -1;
             if (idx < 0) _walked = false;
-            _chainIndex = idx >= 0 ? idx : _chain.Count - 1;
+            _chainIndex = idx >= 0 ? idx : DefaultIndex(_chain, _smallestFirst);
             if (lookUp && top != null && !top.IsOwn && !_windowMode) _probe?.Request(top.Handle, screenPoint);
         }
 
@@ -484,7 +511,7 @@ namespace NoCap
             var keepWalked = _walked;
             _walked = true; // keep the highlighted level if it's still there, otherwise the deepest
             Rebuild(screenPoint, hits, lookUp: false);
-            if (!keepWalked) { _walked = false; _chainIndex = _chain.Count - 1; }
+            if (!keepWalked) { _walked = false; _chainIndex = DefaultIndex(_chain, _smallestFirst); }
             if (Hover?.Bounds != before || _chain.Count != count) Repaint();
         }
 
@@ -688,7 +715,7 @@ namespace NoCap
             {
                 if (Collecting) return _multi.Count == 0 ? "Drag areas to add them · Enter finishes" : $"{_multi.Count} area{(_multi.Count == 1 ? "" : "s")} · drag to add · Enter finishes · Backspace removes the last";
                 if (!string.IsNullOrEmpty(Prompt)) return Prompt;
-                return _windowMode ? "Window mode · Space for elements" : "Drag a region · click an element · wheel or Tab for the parent · Space for windows";
+                return _windowMode ? "Window mode · Space for elements" : "Drag a region · title bar takes the window, inside takes its content · wheel or Tab for bigger or smaller parts · Space for windows";
             }
             string size = $"{sel.Width} × {sel.Height}";
             if (_dragging) return size;

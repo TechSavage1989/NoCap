@@ -37,6 +37,7 @@ namespace NoCap.Capture
                     {
                         info.ProcessPath = CaptureNative.ProcessImagePath(pid);
                         info.AppName = AppName(info.ProcessPath, pid);
+                        info.Host = RemoteHost(Path.GetFileNameWithoutExtension(info.ProcessPath ?? ""), info.WindowTitle) ?? "";
                     }
                 }
             }
@@ -66,6 +67,27 @@ namespace NoCap.Capture
                 return false;
             }, IntPtr.Zero);
             return found;
+        }
+
+        /// <summary>
+        /// The remote computer or session a remote-access window shows, from its title: "OFFICE-DC1 - ScreenConnect", "srv01 - Remote Desktop Connection",
+        /// "DC01 on HV01 - Virtual Machine Connection", "web01 - VMware Workstation". Null for other apps or a title with no name in it.
+        /// </summary>
+        public static string RemoteHost(string process, string title)
+        {
+            if (string.IsNullOrWhiteSpace(title) || !RemoteKeyHook.IsRemoteApp(process, RemoteKeyHook.DefaultApps)) return null;
+            string t = title.Trim();
+            int dash = t.IndexOf(" - ", StringComparison.Ordinal);
+            if (dash <= 0) return null;   // just the app's own name: nothing connected
+            string host = t.Substring(0, dash).Trim();
+            if (string.Equals(process, "vmconnect", StringComparison.OrdinalIgnoreCase))
+            {
+                int on = host.IndexOf(" on ", StringComparison.OrdinalIgnoreCase);
+                if (on > 0) host = host.Substring(0, on).Trim();
+            }
+            host = host.TrimStart('*', ' ');
+            if (host.Length == 0 || host.Length > 80) return null;
+            return host;
         }
 
         public static string MonitorName(Rectangle bounds)

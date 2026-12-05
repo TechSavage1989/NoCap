@@ -12,7 +12,7 @@ namespace NoCap
     internal sealed partial class NoCapApp
     {
         private const string OpenFileSignalName = @"Local\NoCap.OpenFile.v1";
-        private static readonly string[] EditorFileExtensions = { ".nocap", ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff" };
+        private static string[] EditorFileExtensions => EditorWindow.OpenableExtensions;
         private static EventWaitHandle _openFileSignal;
 
         private static string OpenRequestsFolder => Path.Combine(AppPaths.LocalDirectory, "open-requests");
@@ -22,6 +22,10 @@ namespace NoCap
             var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
             if (args.Contains("--self-test")) return;
             StartOpenFileListener();
+            EditorWindow.StartCapture = a => Capture(a);
+            EditorWindow.CaptureBusy = () => IsCapturing;
+            if (args.Contains("--editor") && EditorFileArgs(args).Count == 0)
+                Dispatcher.BeginInvoke(new Action(OpenEditorWindow), DispatcherPriority.ApplicationIdle);
             foreach (var path in EditorFileArgs(args))
             {
                 string p = path;
@@ -38,7 +42,7 @@ namespace NoCap
             {
                 string a = args[i];
                 if (string.IsNullOrWhiteSpace(a) || a.StartsWith("--", StringComparison.Ordinal)) continue;
-                if (i > 0 && args[i - 1].StartsWith("--", StringComparison.Ordinal) && args[i - 1] != "--startup" && args[i - 1] != "--settings") continue; // the value of an option
+                if (i > 0 && args[i - 1].StartsWith("--", StringComparison.Ordinal) && args[i - 1] != "--startup" && args[i - 1] != "--settings" && args[i - 1] != "--editor") continue; // the value of an option
                 try
                 {
                     if (EditorFileExtensions.Contains(Path.GetExtension(a).ToLowerInvariant()) && File.Exists(a)) list.Add(Path.GetFullPath(a));
@@ -48,12 +52,19 @@ namespace NoCap
             return list;
         }
 
-        internal static bool HasEditorFileArg(string[] args) => EditorFileArgs(args).Count > 0;
+        internal static bool HasEditorFileArg(string[] args) => EditorFileArgs(args).Count > 0 || (args != null && args.Contains("--editor"));
+
+        /// <summary>The line a second launch writes to ask for the editor without a file.</summary>
+        internal const string OpenEditorRequest = "::open-editor";
+
+        /// <summary>Opens the editor on its own (Start menu "NoCap Editor", tray "Open editor").</summary>
+        public void OpenEditorWindow() => EditorWindow.OpenStandalone(Settings, SaveSettingsSoon);
 
         /// <summary>Second launch with files: hand them to the running NoCap. False when there are none or it isn't listening.</summary>
         internal static bool ForwardFilesToRunningInstance(string[] args)
         {
             var files = EditorFileArgs(args);
+            if (files.Count == 0 && args != null && args.Contains("--editor")) files.Add(OpenEditorRequest);
             if (files.Count == 0) return false;
             try
             {
@@ -96,7 +107,10 @@ namespace NoCap
                     try { lines = File.ReadAllLines(f); File.Delete(f); }
                     catch (IOException) { continue; }
                     foreach (var p in lines)
-                        if (!string.IsNullOrWhiteSpace(p) && File.Exists(p)) EditorWindow.OpenPath(p, Settings, SaveSettingsSoon);
+                    {
+                        if (p == OpenEditorRequest) OpenEditorWindow();
+                        else if (!string.IsNullOrWhiteSpace(p) && File.Exists(p)) EditorWindow.OpenPath(p, Settings, SaveSettingsSoon);
+                    }
                 }
             }
             catch (Exception ex) { Log.Warn("Opening requested files failed: " + ex.Message); }

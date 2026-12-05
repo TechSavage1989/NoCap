@@ -80,7 +80,7 @@ namespace NoCap.Recording
         private readonly TaskCompletionSource<bool> _stop = new TaskCompletionSource<bool>(); // result: cancel?
         private ScreenRecorder _recorder;
         private RecorderControlBar _bar;
-        private RecordingBorder _border;
+        private NoCap.Capture.AreaMarker _border;
         private GifFrameStore _store;
         private DispatcherTimer _timer;
         private Exception _failure;
@@ -122,7 +122,7 @@ namespace NoCap.Recording
                 var mf = gif ? null : MediaFoundation.Check();
                 bool audioPossible = !gif && mf.Aac;
 
-                _border = new RecordingBorder(area);
+                _border = new NoCap.Capture.AreaMarker(area, s.DimOutsideCaptureArea);
                 _border.Show();
                 _bar = new RecorderControlBar(_kind, s.RecordMicrophone, s.RecordSystemAudio, audioPossible);
                 _bar.StopRequested += RequestStop;
@@ -253,7 +253,7 @@ namespace NoCap.Recording
             var bar = _bar; _bar = null;
             if (bar != null) { try { bar.Close(); } catch { } }
             var border = _border; _border = null;
-            if (border != null) { try { border.Close(); border.Dispose(); } catch { } }
+            border?.Dispose();
         }
 
         /// <summary>Region or window picker over a frozen screen; a click on the desktop records that whole monitor.</summary>

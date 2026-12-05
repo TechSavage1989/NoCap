@@ -190,6 +190,7 @@ namespace NoCap.Library
                     if (!string.IsNullOrWhiteSpace(info.AppName)) item.App = info.AppName.Trim();
                     if (!string.IsNullOrWhiteSpace(info.WindowTitle)) item.WindowTitle = info.WindowTitle.Trim();
                     if (!string.IsNullOrWhiteSpace(info.Url)) item.Url = info.Url.Trim();
+                    if (!string.IsNullOrWhiteSpace(info.Host)) item.Host = info.Host.Trim();
                     if (!string.IsNullOrWhiteSpace(info.Mode)) item.Mode = info.Mode;
                 }
                 _dirty = true;
@@ -351,7 +352,7 @@ namespace NoCap.Library
         private static bool Matches(LibraryItem i, string term)
         {
             bool Has(string s) => s != null && s.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) >= 0;
-            return Has(i.Name) || Has(i.WindowTitle) || Has(i.App) || Has(i.Url) || Has(i.OcrText) || (i.Tags != null && i.Tags.Any(Has));
+            return Has(i.Name) || Has(i.WindowTitle) || Has(i.App) || Has(i.Host) || Has(i.Url) || Has(i.OcrText) || (i.Tags != null && i.Tags.Any(Has));
         }
 
         /// <summary>Tag cloud: each tag (first spelling seen) with how many files carry it, most used first.</summary>

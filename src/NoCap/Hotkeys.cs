@@ -197,6 +197,7 @@ namespace NoCap
                 case CaptureAction.DelayedRegion: return "Capture a region after a countdown";
                 case CaptureAction.MultiRegion: return "Capture several areas at once";
                 case CaptureAction.Scrolling: return "Scrolling capture";
+                case CaptureAction.ScrollingManual: return "Scrolling capture: scroll it yourself";
                 case CaptureAction.OpenFile: return "Open an image file in the editor";
                 case CaptureAction.OpenClipboard: return "Open the clipboard image in the editor";
                 // library area (grab text only where Windows can recognise text)

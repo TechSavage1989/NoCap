@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
@@ -11,14 +12,45 @@ namespace NoCap
     {
         public static string DefaultName(string ext) => "NoCap " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss") + "." + ext;
 
-        /// <summary>Pictures\NoCap\yyyy-MM\NoCap 2026-12-05 13.45.10.png, never overwriting an existing file.</summary>
-        public static string NextCapturePath(AppSettings s, DateTime now)
+        public const string DefaultNamePattern = "{source} {date} {time}";
+        public const string ClassicNamePattern = "NoCap {date} {time}";
+
+        /// <summary>
+        /// A file name from the pattern: {source} (remote host, else the app), {host}, {app}, {title}, {mode}, {date}, {time}.
+        /// Empty parts drop out, so "{source} {date} {time}" falls back to "NoCap 2026-12-05 13.45.10".
+        /// </summary>
+        public static string NameFromPattern(string pattern, NoCap.Capture.CaptureInfo info, DateTime now)
+        {
+            pattern = string.IsNullOrWhiteSpace(pattern) ? DefaultNamePattern : pattern;
+            string Clean(string v, int max)
+            {
+                if (string.IsNullOrWhiteSpace(v)) return "";
+                var chars = v.Trim().Select(c => Path.GetInvalidFileNameChars().Contains(c) || char.IsControl(c) ? ' ' : c).ToArray();
+                var t = System.Text.RegularExpressions.Regex.Replace(new string(chars), @"\s+", " ").Trim().TrimEnd('.');
+                return t.Length > max ? t.Substring(0, max).Trim() : t;
+            }
+            string source = Clean(info?.Source, 50);
+            string name = pattern
+                .Replace("{source}", source.Length > 0 ? source : "NoCap")
+                .Replace("{host}", Clean(info?.Host, 50))
+                .Replace("{app}", Clean(info?.AppName, 50))
+                .Replace("{title}", Clean(info?.WindowTitle, 60))
+                .Replace("{mode}", Clean(info?.Mode, 20))
+                .Replace("{date}", now.ToString("yyyy-MM-dd"))
+                .Replace("{time}", now.ToString("HH.mm.ss"));
+            name = Clean(name, 150);
+            name = System.Text.RegularExpressions.Regex.Replace(name, @"^[\s\-_]+|[\s\-_]+$", "");
+            return name.Length > 0 ? name : "NoCap " + now.ToString("yyyy-MM-dd HH.mm.ss");
+        }
+
+        /// <summary>Pictures\NoCap\yyyy-MM\OFFICE-DC1 2026-12-05 13.45.10.png, never overwriting an existing file.</summary>
+        public static string NextCapturePath(AppSettings s, DateTime now, NoCap.Capture.CaptureInfo info = null)
         {
             string folder = s.EffectiveCaptureFolder;
             if (s.MonthlySubfolders) folder = Path.Combine(folder, now.ToString("yyyy-MM"));
             Directory.CreateDirectory(folder);
             string ext = Extension(s.ImageFormat);
-            string stem = "NoCap " + now.ToString("yyyy-MM-dd HH.mm.ss");
+            string stem = NameFromPattern(s.FileNamePattern, info, now);
             string path = Path.Combine(folder, stem + "." + ext);
             for (int i = 2; File.Exists(path); i++) path = Path.Combine(folder, stem + " (" + i + ")." + ext);
             return path;

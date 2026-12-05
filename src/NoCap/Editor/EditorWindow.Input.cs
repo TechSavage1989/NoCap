@@ -559,6 +559,8 @@ namespace NoCap.Editor
             else if (ctrl && shift && key == Key.S) SaveAs();
             else if (ctrl && key == Key.S) Save();
             else if (ctrl && key == Key.O) OpenWithDialog();
+            else if (ctrl && key == Key.N) NewImage();
+            else if (ctrl && key == Key.V) PasteAsTab();
             else if (ctrl && key == Key.W) CloseTab(ActiveTab);
             else if (ctrl && key == Key.Tab) { if (_docs.Count > 1) SelectTab((ActiveTab + (shift ? _docs.Count - 1 : 1)) % _docs.Count); }
             else if (ctrl && key == Key.A) { if (_tool != Tool.Select) SelectTool(Tool.Select); SetSelection(_doc.Items); }
