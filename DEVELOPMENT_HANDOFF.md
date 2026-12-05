@@ -21,6 +21,11 @@ Everything planned for phase 1 (the owner moved all of phase 2 in on Dec 5 2026)
 
 The installer registers `.nocap` for the current user; the library opens projects in the editor and indexes recordings.
 
+## CI runners
+
+- Release (build, sign, installer, publish) and the Checks build job run on SERVER2025 (self-hosted, label `server2025`) since Dec 5, when GitHub's hosted queue stalled. Fork pull requests are routed to `windows-latest`. The self-test job stays on `windows-latest` (it needs a desktop session).
+- Signing there uses the job's OIDC token with workload identity (`AZURE_FEDERATED_TOKEN_FILE`), the same federated credential as before; `azure/login` is used only where the Azure CLI exists.
+
 ## Commands
 ```bash
 dotnet build src/NoCap/NoCap.csproj -c Release      # builds on Windows or Linux (EnableWindowsTargeting)
