@@ -52,6 +52,7 @@ namespace NoCap.Editor
             CommitText();
             CancelDrag();
             _tool = t;
+            LoadToolStyle(t);
             foreach (var kv in _toolButtons) kv.Value.IsChecked = kv.Key == t;
             if (t != Tool.Select) _selection.Clear();
             _surface.Cursor = t == Tool.Select ? Cursors.Arrow : t == Tool.Text ? Cursors.IBeam : t == Tool.Eyedropper ? Cursors.Pen : Cursors.Cross;
@@ -64,7 +65,7 @@ namespace NoCap.Editor
             var a = new Annotation
             {
                 Kind = kind, A = p, B = p, Colour = _colour, Stroke = _stroke, Font = _font, FontPx = _fontPx,
-                Fill = UsesFill(kind) ? _fill : Colors.Transparent,
+                Fill = ToolPresets.UsesFill(kind) ? _fill : Colors.Transparent, Amount = ToolPresets.UsesAmount(kind) ? _amount : 0,
                 Shape = kind == Tool.Callout ? _calloutShape : _focusShape, Zoom = _magnifyZoom,
                 StampId = _stampId, StampData = _stampData, Tail = p, Source = p,
             };
@@ -152,6 +153,8 @@ namespace NoCap.Editor
             {
                 if (_tool == Tool.Select && _selection.Count == 1)
                     _surface.Cursor = HitHandle(_selection[0], ImagePoint(e), out _) ? Cursors.SizeAll : Cursors.Arrow;
+                var over = _tool == Tool.Select ? _doc.Items.LastOrDefault(i => i.Hit(ImagePoint(e))) : null;
+                if (over != _hover) { _hover = over; DrawSelection(); }
                 return;
             }
             var p = ImagePoint(e);
@@ -404,6 +407,13 @@ namespace NoCap.Editor
                 Canvas.SetLeft(bandRect, _band.Value.X); Canvas.SetTop(bandRect, _band.Value.Y);
                 _overlay.Children.Add(bandRect);
             }
+            if (_settings.EditorEffectOutlines)
+            {
+                // editor-only guides so blur, pixelate, spotlight and highlight areas can be seen and lined up; never part of the saved image
+                foreach (var a in _doc.Items) if (IsEffectArea(a.Kind) && !_selection.Contains(a)) AddEffectOutline(a, u, a == _hover);
+                if (_draft != null && IsEffectArea(_draft.Kind)) AddEffectOutline(_draft, u, true);
+            }
+            else if (_hover != null && !_selection.Contains(_hover) && _doc.Items.Contains(_hover)) AddEffectOutline(_hover, u, true);
             foreach (var a in _selection) AddOutline(a.Bounds, u);
             if (_selection.Count == 1 && _mode != DragMode.Band)
             {
@@ -418,6 +428,30 @@ namespace NoCap.Editor
                     _overlay.Children.Add(s);
                 }
             }
+        }
+
+        private Annotation _hover;
+
+        /// <summary>Kinds that change the picture without a line of their own, so their edges are hard to see.</summary>
+        internal static bool IsEffectArea(Tool k) => k == Tool.Blur || k == Tool.Pixelate || k == Tool.Spotlight || k == Tool.Highlight;
+
+        /// <summary>Number of effect outlines drawn on the overlay (for tests).</summary>
+        internal int EffectOutlineCount => _overlay.Children.OfType<Path>().Count(x => "effect".Equals(x.Tag));
+
+        private void AddEffectOutline(Annotation a, double u, bool strong)
+        {
+            var geo = a.Kind == Tool.Spotlight ? Annotation.ShapeGeometry(a.Box, a.Shape) : new RectangleGeometry(a.Box);
+            if (!strong)
+            {
+                // a light line under a dark dashed line shows on any picture
+                _overlay.Children.Add(new Path { Data = geo, Stroke = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)), StrokeThickness = 1.5 * u, Tag = "effect" });
+                _overlay.Children.Add(new Path { Data = geo, Stroke = new SolidColorBrush(Color.FromArgb(0xE6, 0x20, 0x24, 0x2A)), StrokeThickness = 1.5 * u, StrokeDashArray = new DoubleCollection { 4, 3 }, Tag = "effect" });
+                return;
+            }
+            var under = new Path { Data = geo, Stroke = Brushes.White, StrokeThickness = 3 * u, Opacity = 0.9, Tag = "effect" };
+            var over = new Path { Data = geo, StrokeThickness = 2 * u, StrokeDashArray = new DoubleCollection { 5, 3 }, Tag = "effect" };
+            over.SetResourceReference(Shape.StrokeProperty, "Nc.Accent");
+            _overlay.Children.Add(under); _overlay.Children.Add(over);
         }
 
         private void AddOutline(Rect r, double u)
@@ -516,7 +550,7 @@ namespace NoCap.Editor
             else if (ctrl && key == Key.Tab) { if (_docs.Count > 1) SelectTab((ActiveTab + (shift ? _docs.Count - 1 : 1)) % _docs.Count); }
             else if (ctrl && key == Key.A) { if (_tool != Tool.Select) SelectTool(Tool.Select); SetSelection(_doc.Items); }
             else if (ctrl && key == Key.D) DuplicateSelection();
-            else if (ctrl && (key == Key.D0 || key == Key.NumPad0)) SetZoom(FitZoom());
+            else if (ctrl && (key == Key.D0 || key == Key.NumPad0)) FitToWindow();
             else if (ctrl && (key == Key.D1 || key == Key.NumPad1)) SetZoom(1);
             else if (ctrl && (key == Key.OemPlus || key == Key.Add)) SetZoom(_zoom * 1.25);
             else if (ctrl && (key == Key.OemMinus || key == Key.Subtract)) SetZoom(_zoom / 1.25);

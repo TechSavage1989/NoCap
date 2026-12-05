@@ -134,7 +134,7 @@ namespace NoCap.Editor
         {
             Kind = a.Kind.ToString(), A = P(a.A), B = P(a.B), Colour = ImageOps.Hex(a.Colour), Stroke = a.Stroke, Text = a.Text ?? "", Number = a.Number,
             Fill = a.HasFill ? ImageOps.Hex(a.Fill) : "", Font = a.Font ?? "", FontPx = a.FontPx, Shadow = a.Shadow,
-            Points = a.Points?.SelectMany(p => P(p)).ToArray(), Tail = P(a.Tail), Shape = a.Shape.ToString(), Source = P(a.Source), Zoom = a.Zoom,
+            Points = a.Points?.SelectMany(p => P(p)).ToArray(), Tail = P(a.Tail), Shape = a.Shape.ToString(), Source = P(a.Source), Zoom = a.Zoom, Amount = a.Amount,
             StampId = a.StampId ?? "", StampData = a.StampData != null ? Convert.ToBase64String(a.StampData) : null,
         };
 
@@ -145,7 +145,7 @@ namespace NoCap.Editor
             {
                 Kind = kind, A = P(d.A), B = P(d.B), Colour = ImageOps.ParseColour(d.Colour, Colors.Red), Stroke = Math.Max(0, d.Stroke), Text = d.Text ?? "", // stroke kept as saved: stamps use 0
                 Number = d.Number, Fill = ImageOps.ParseColour(d.Fill, Colors.Transparent), Font = d.Font ?? "", FontPx = d.FontPx, Shadow = d.Shadow,
-                Tail = P(d.Tail), Source = P(d.Source), Zoom = d.Zoom > 0 ? d.Zoom : 2, StampId = d.StampId ?? "",
+                Tail = P(d.Tail), Source = P(d.Source), Zoom = d.Zoom > 0 ? d.Zoom : 2, StampId = d.StampId ?? "", Amount = Math.Max(0, d.Amount),
             };
             if (Enum.TryParse(d.Shape, out ShapeKind shape)) a.Shape = shape;
             if (d.Points != null)
@@ -203,6 +203,7 @@ namespace NoCap.Editor
         [DataMember(Name = "zoom", Order = 16)] public double Zoom { get; set; }
         [DataMember(Name = "stamp", Order = 17, EmitDefaultValue = false)] public string StampId { get; set; }
         [DataMember(Name = "stampPng", Order = 18, EmitDefaultValue = false)] public string StampData { get; set; }
+        [DataMember(Name = "amount", Order = 19, EmitDefaultValue = false)] public double Amount { get; set; }
     }
 
     [DataContract]

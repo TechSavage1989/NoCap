@@ -104,6 +104,9 @@ namespace NoCap
         [DataMember(Order = 156)] public bool EditorShadow { get; set; }
         [DataMember(Order = 157)] public string EditorRedactStyle { get; set; }
         [DataMember(Order = 158)] public double EditorFontSize { get; set; }
+        [DataMember(Order = 159)] public List<NoCap.Editor.ToolPreset> EditorPresets { get; set; }      // only tools whose list the user changed
+        [DataMember(Order = 160)] public List<NoCap.Editor.ToolPreset> EditorToolStyles { get; set; }   // each tool's current look
+        [DataMember(Order = 161)] public bool EditorEffectOutlines { get; set; }
         // ---- output (200-249) ----
         /// <summary>PDF page: "image" (the capture's size at 96 dpi), "a4" or "letter" (fitted and centred).</summary>
         [DataMember(Order = 200)] public string PdfPageSize { get; set; }
@@ -170,6 +173,7 @@ namespace NoCap
             EditorFont = "Segoe UI";
             EditorFill = "";
             EditorRedactStyle = "Pixelate";
+            EditorEffectOutlines = true;
             PdfPageSize = "image"; // output
             // library and text recognition
             GrabTextKeepLineBreaks = true;
