@@ -1,0 +1,157 @@
+name: Release
+
+# Builds NoCap.exe (portable) and NoCap-Setup.exe (installer), signs both with
+# Azure Artifact Signing, and publishes them with SHA256SUMS.
+# To publish: Actions -> Release -> Run workflow, enter a version (e.g. 0.1.0),
+# or push a v* tag. Leave the version empty to build and sign only (the signed
+# files are kept as a workflow artifact). An unsigned build is never published,
+# and an existing release is never replaced.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish, e.g. 0.1.0 (empty = build and sign only)'
+        required: false
+        default: ''
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Azure Artifact Signing configuration (not secret). The identifiers used to
+# sign in (tenant, client, subscription) are secrets of the release environment.
+env:
+  SIGN_ENDPOINT: https://eus.codesigning.azure.net
+  SIGN_ACCOUNT: networktoolkit-signing
+  SIGN_PROFILE: jpaull-codesign
+  SIGN_TOOL_VERSION: '0.9.1-beta.25278.1'
+  PROJECT: src/NoCap/NoCap.csproj
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    # The Entra federated credential matches this environment's OIDC subject.
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Work out the version
+        id: ver
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if ('${{ github.ref_type }}' -eq 'tag') { $v = '${{ github.ref_name }}' -replace '^v','' ; $publish = 'true' }
+          elseif ($env:INPUT_VERSION) { $v = $env:INPUT_VERSION.Trim() -replace '^v','' ; $publish = 'true' }
+          else { $v = '0.0.0'; $publish = 'false' }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Version must look like 1.2.3, got '$v'" }
+          if ($publish -eq 'true') {
+            $proj = [xml](Get-Content $env:PROJECT)
+            $inProject = ($proj.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ }) | Select-Object -First 1
+            if ($inProject -ne $v) { throw "The project says version $inProject but the release is $v. Bump <Version> in $env:PROJECT first." }
+          }
+          "version=$v" | Out-File $env:GITHUB_OUTPUT -Append
+          "tag=v$v" | Out-File $env:GITHUB_OUTPUT -Append
+          "publish=$publish" | Out-File $env:GITHUB_OUTPUT -Append
+
+      - name: Refuse to replace an existing release
+        if: steps.ver.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        shell: pwsh
+        run: |
+          gh release view $env:TAG --repo '${{ github.repository }}' 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "Release $env:TAG already exists; it is never replaced." }
+          $global:LASTEXITCODE = 0
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $version = '${{ steps.ver.outputs.version }}'
+          dotnet build "$env:PROJECT" -c Release -nologo -warnaserror -p:Version=$version
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item src/NoCap/bin/Release/net48/NoCap.exe dist/
+
+      - name: Install the Azure Artifact Signing client
+        run: dotnet tool install --global sign --version "$env:SIGN_TOOL_VERSION"
+
+      - name: Sign in to Azure with OIDC (no stored password)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign NoCap.exe
+        shell: pwsh
+        run: |
+          sign code trusted-signing dist/NoCap.exe `
+            --trusted-signing-endpoint $env:SIGN_ENDPOINT `
+            --trusted-signing-account $env:SIGN_ACCOUNT `
+            --trusted-signing-certificate-profile $env:SIGN_PROFILE
+          if ($LASTEXITCODE -ne 0) { throw "sign failed" }
+
+      - name: Build the installer around the signed NoCap.exe
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q "/DAppVersion=${{ steps.ver.outputs.version }}" "/DSourceExe=..\dist\NoCap.exe" installer\NoCap.iss
+          if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
+
+      - name: Sign NoCap-Setup.exe
+        shell: pwsh
+        run: |
+          sign code trusted-signing dist/NoCap-Setup.exe `
+            --trusted-signing-endpoint $env:SIGN_ENDPOINT `
+            --trusted-signing-account $env:SIGN_ACCOUNT `
+            --trusted-signing-certificate-profile $env:SIGN_PROFILE
+          if ($LASTEXITCODE -ne 0) { throw "sign failed" }
+
+      - name: Refuse unsigned files, then write SHA256SUMS
+        shell: pwsh
+        run: |
+          $sums = @()
+          foreach ($f in 'NoCap.exe', 'NoCap-Setup.exe') {
+            $sig = Get-AuthenticodeSignature "dist/$f"
+            "$f signature: $($sig.Status) - $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') { throw "$f is not validly signed: $($sig.StatusMessage)" }
+            $sums += (Get-FileHash "dist/$f" -Algorithm SHA256).Hash.ToLower() + "  $f"
+          }
+          $info = (Get-Item dist/NoCap.exe).VersionInfo
+          "NoCap.exe ProductVersion: $($info.ProductVersion)"
+          if (($info.ProductVersion -split '\+')[0] -ne '${{ steps.ver.outputs.version }}') { throw "NoCap.exe has the wrong version" }
+          ($sums -join "`n") + "`n" | Out-File dist/SHA256SUMS -Encoding ascii -NoNewline
+          Get-Content dist/SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed
+          path: dist/*
+
+      - name: Publish the release
+        if: steps.ver.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        shell: pwsh
+        run: |
+          $notes = "docs/releases/$env:TAG.md"
+          $ghArgs = @('release', 'create', $env:TAG, 'dist/NoCap.exe', 'dist/NoCap-Setup.exe', 'dist/SHA256SUMS',
+                    '--repo', '${{ github.repository }}', '--target', '${{ github.sha }}', '--title', "NoCap $env:TAG")
+          if (Test-Path $notes) { $ghArgs += @('--notes-file', $notes) } else { $ghArgs += '--generate-notes' }
+          gh @ghArgs
+          if ($LASTEXITCODE -ne 0) { throw "publishing failed" }

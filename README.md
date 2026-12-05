@@ -1,0 +1,88 @@
+<p align="center">
+  <img src="docs/images/logo.png" width="112" alt="NoCap logo: capture corners around a blue box with an orange arrow">
+</p>
+
+<h1 align="center">NoCap</h1>
+
+<p align="center">A free screenshot and screen-recording tool for Windows, with an editor that opens right where you need it.</p>
+
+<p align="center">
+  <a href="#download">Download</a> · <a href="#getting-started">Get started</a> · <a href="#features">Features</a> · <a href="#screenshots">Screenshots</a> · <a href="#updates-and-settings">Updates</a> · <a href="#development">Development</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/hero.png" width="900" alt="The NoCap editor with arrows, a step number and a pixelated area on a sample dashboard">
+</p>
+
+## Features
+
+NoCap is for anyone who takes a lot of screenshots and wants Snagit-style capture and markup without paying for it.
+
+- **Capture what you mean:** region with a magnifier, crosshair and arrow-key nudge, the last region again, a window, or the full screen.
+- **Hotkeys you choose:** press a combination to record it. NoCap warns when another app already owns it, including Windows 11's Snipping Tool on PrtScn.
+- **Edit straight away:** the editor opens at the capture's real size, or scaled to fit your screen at the same proportions.
+- **Mark it up:** arrows, lines, boxes, ellipses, highlighter, text, step numbers that count themselves, pixelate and crop, with undo and redo.
+- **Saved and copied:** every capture is saved as PNG, JPG or BMP under `Pictures\NoCap\yyyy-MM` and copied to the clipboard.
+- **Light, dark or system theme** with a sun and moon toggle.
+- **Safe updates:** NoCap tells you when a new version is out, downloads only when you ask, checks the download's hash and signature, and keeps your settings.
+
+Still in progress before the first release: scrolling capture, MP4 and GIF recording with audio, grab text, the capture library, and more output formats. See [DEVELOPMENT_HANDOFF.md](DEVELOPMENT_HANDOFF.md).
+
+## Screenshots
+
+<p align="center"><b>Settings</b><br><img src="docs/images/settings-general.png" width="700" alt="NoCap settings, General page, light theme"></p>
+<p align="center"><b>Hotkeys you can record</b><br><img src="docs/images/settings-hotkeys.png" width="700" alt="NoCap settings, Hotkeys page, dark theme"></p>
+<p align="center"><b>Update notice</b><br><img src="docs/images/update-notice.png" width="420" alt="NoCap update notice showing version 0.1.0 to 0.2.0"></p>
+
+## Download
+
+No release is published yet. The first release, v0.1.0, comes once the remaining features above are in. It will be on the [releases page](https://github.com/TechSavage1989/NoCap/releases) as:
+
+- `NoCap-Setup.exe`: installs for your user account only, no admin rights needed.
+- `NoCap.exe`: the portable edition. Put it anywhere and run it.
+- `SHA256SUMS`: hashes for both. Both programs are code-signed.
+
+## Requirements
+
+- Windows 7 SP1 or newer (Windows Server 2008 R2 SP1 or newer), 32- or 64-bit.
+- .NET Framework 4.8 (built into Windows 10 1903 and newer and Windows 11).
+- On Windows 7, Microsoft's SHA-2 signing update (KB4474419) so Windows can show the publisher.
+- Tested so far on Windows Server in CI only. Real Windows 7 and Windows 11 testing is still to do.
+
+## Getting started
+
+1. Run `NoCap-Setup.exe`, or copy `NoCap.exe` somewhere you keep programs and run it.
+2. NoCap opens its settings the first time. Check the **Hotkeys** page; PrtScn captures a region by default.
+3. Close settings. NoCap keeps running in the notification area.
+4. Press PrtScn, drag around what you want, and the editor opens.
+
+## How to use
+
+- **Region:** drag a box. Arrow keys nudge by a pixel, Shift+arrows by ten, Esc cancels.
+- **Editor:** pick a tool on the left, draw on the image, then **Save** or **Copy**. Ctrl+Z and Ctrl+Y undo and redo.
+- **Tray menu:** right-click the NoCap icon for every capture type, settings, and **Exit NoCap**.
+
+## Updates and settings
+
+NoCap checks GitHub for a new version a few seconds after it starts and every five minutes while it runs. It never downloads or restarts without you clicking **Download update** and then **Install and restart**. Turn checks off, or check now, in **Settings > App updates**.
+
+Settings are in `%APPDATA%\NoCap\settings.json`. Logs and update downloads are in `%LOCALAPPDATA%\NoCap`.
+
+## Troubleshooting
+
+- **PrtScn opens Snipping Tool:** Windows 11 gives PrtScn to Snipping Tool. Settings > Hotkeys has a button that opens the Windows setting to turn that off.
+- **A window captures black:** some protected video and secure windows can't be captured on any app.
+
+## Development
+
+Read [AGENTS.md](AGENTS.md) and [DEVELOPMENT_HANDOFF.md](DEVELOPMENT_HANDOFF.md) first.
+
+```bash
+dotnet build src/NoCap/NoCap.csproj -c Release
+```
+
+```powershell
+src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest
+```
+
+Signing and publishing are described in [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md).

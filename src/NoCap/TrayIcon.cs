@@ -1,0 +1,81 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace NoCap
+{
+    /// <summary>Notification-area icon: the always-available way to capture, open settings and quit.</summary>
+    internal sealed class TrayIcon : IDisposable
+    {
+        private readonly NotifyIcon _icon;
+        private readonly NoCapApp _app;
+        private readonly ToolStripMenuItem _region, _last, _full, _window;
+
+        public TrayIcon(NoCapApp app)
+        {
+            _app = app;
+            var menu = new ContextMenuStrip { ShowImageMargin = false };
+            _region = Item("Capture region", () => app.Capture(CaptureAction.Region));
+            _last = Item("Capture last region", () => app.Capture(CaptureAction.LastRegion));
+            _full = Item("Capture full screen", () => app.Capture(CaptureAction.FullScreen));
+            _window = Item("Capture active window", () => app.Capture(CaptureAction.ActiveWindow));
+            var delayed = new ToolStripMenuItem("Capture region after a delay");
+            foreach (var secs in new[] { 3, 5, 10 })
+                delayed.DropDownItems.Add(Item(secs + " seconds", () => app.Capture(CaptureAction.Region, secs)));
+            menu.Items.AddRange(new ToolStripItem[]
+            {
+                _region, _last, _full, _window, delayed, new ToolStripSeparator(),
+                Item("Open captures folder", app.OpenCaptureFolder),
+                Item("Settings", () => app.ShowSettings()),
+                Item("Check for updates", () => app.ShowSettings("updates", checkNow: true)),
+                new ToolStripSeparator(),
+                Item("Exit NoCap", app.Quit),
+            });
+            menu.Opening += (s, e) => RefreshShortcuts();
+
+            _icon = new NotifyIcon
+            {
+                Icon = LoadIcon(),
+                Text = "NoCap " + AppPaths.CurrentVersionText,
+                ContextMenuStrip = menu,
+                Visible = true,
+            };
+            _icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) app.Capture(CaptureAction.Region); };
+            _icon.BalloonTipClicked += (s, e) => app.OpenCaptureFolder();
+        }
+
+        private static ToolStripMenuItem Item(string text, Action action)
+        {
+            var i = new ToolStripMenuItem(text);
+            i.Click += (s, e) => action();
+            return i;
+        }
+
+        private void RefreshShortcuts()
+        {
+            var s = _app.Settings;
+            _region.ShortcutKeyDisplayString = Display(s.GetHotkey(CaptureAction.Region));
+            _last.ShortcutKeyDisplayString = Display(s.GetHotkey(CaptureAction.LastRegion));
+            _full.ShortcutKeyDisplayString = Display(s.GetHotkey(CaptureAction.FullScreen));
+            _window.ShortcutKeyDisplayString = Display(s.GetHotkey(CaptureAction.ActiveWindow));
+        }
+
+        private static string Display(string gesture) => HotkeyGesture.TryParse(gesture, out var g) && !g.IsEmpty ? g.DisplayText : "";
+
+        private static Icon LoadIcon()
+        {
+            try
+            {
+                var stream = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/NoCap;component/Assets/NoCap.ico"))?.Stream;
+                if (stream != null) using (stream) return new Icon(stream, SystemInformation.SmallIconSize);
+            }
+            catch (Exception ex) { Log.Warn("Tray icon fallback: " + ex.Message); }
+            return Icon.ExtractAssociatedIcon(AppPaths.ExecutablePath) ?? SystemIcons.Application;
+        }
+
+        public void Balloon(string title, string text, bool warning) =>
+            _icon.ShowBalloonTip(4000, title, text, warning ? ToolTipIcon.Warning : ToolTipIcon.Info);
+
+        public void Dispose() { _icon.Visible = false; _icon.Dispose(); }
+    }
+}

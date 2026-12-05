@@ -1,0 +1,69 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Root allowlist (negative control first)
+        run: |
+          bash scripts/check-root.sh --self-test
+          bash scripts/check-root.sh
+      - name: Shared standards file matches the other app repos
+        run: echo "fc003720358f1119d48029c9f6596063bffc2d055173a29080b94eced5ecf98e  docs/REPOSITORY_STANDARDS.md" | sha256sum -c -   # identical in every app repo; change it everywhere or nowhere
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build src/NoCap/NoCap.csproj -c Release -nologo -warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+
+      - name: Self-test (settings, hotkeys, editor, updater, portable swap and rollback, screenshots)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'nocap-selftest'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $p = Start-Process src/NoCap/bin/Release/net48/NoCap.exe -ArgumentList '--self-test', "`"$out`"" -Wait -PassThru
+          Get-Content (Join-Path $out 'self-test.txt')
+          if ($p.ExitCode -ne 0) { throw "self-test failed with exit code $($p.ExitCode)" }
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q /DAppVersion=0.0.0 installer\NoCap.iss
+          if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: self-test
+          path: ${{ runner.temp }}/nocap-selftest
