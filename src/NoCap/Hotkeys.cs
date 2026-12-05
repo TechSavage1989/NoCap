@@ -202,6 +202,8 @@ namespace NoCap
                 // library area (grab text only where Windows can recognise text)
                 case CaptureAction.GrabText: return NoCap.Text.TextRecognizer.IsAvailable ? "Grab text from a region" : a.ToString();
                 case CaptureAction.OpenLibrary: return "Open the library";
+                case CaptureAction.RecordVideo: return "Record a video (press again to stop)";
+                case CaptureAction.RecordGif: return "Record a GIF (press again to stop)";
                 default: return a.ToString();
             }
         }

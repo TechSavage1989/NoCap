@@ -59,6 +59,7 @@ namespace NoCap
             _pages["about"] = BuildAbout;
             _pages["editor"] = () => NoCap.Editor.EditorSettingsPage.Build(S, _app.SaveSettingsSoon); // editor area
             _pages["library"] = BuildLibrary; // library area (SettingsWindow.Library.cs)
+            _pages["recording"] = BuildRecording; // feat/recording: page in Recording/SettingsWindow.Recording.cs
 
             BuildShell();
             Content = _root;
@@ -103,6 +104,7 @@ namespace NoCap
             AddNav("presets", PresetsIcon, "Presets");   // capture modes area
             AddNav("editor", Icons.Pixelate, "Editor"); // editor area
             AddNav("library", Icons.Folder, "Library and text"); // library area
+            AddNav("recording", NoCap.Recording.RecIcons.Film, "Recording"); // feat/recording
             AddNav("updates", Icons.Refresh, "App updates");
             AddNav("about", Icons.Check, "About");
 

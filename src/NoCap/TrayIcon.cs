@@ -35,6 +35,22 @@ namespace NoCap
             NoCap.Capture.CaptureModesTray.Install(menu, app, menu.Items.IndexOf(delayed) + 1);
             // ---- end capture modes ----
             menu.Opening += (s, e) => RefreshShortcuts();
+            // --- recording (feat/recording): start/stop items after the capture items ---
+            int recAt = menu.Items.IndexOf(delayed) + 1;
+            var recVideo = Item("Record video", () => app.Capture(CaptureAction.RecordVideo));
+            var recGif = Item("Record GIF", () => app.Capture(CaptureAction.RecordGif));
+            var recStop = Item("Stop recording", app.StopRecording);
+            menu.Items.Insert(recAt, recStop);
+            menu.Items.Insert(recAt, recGif);
+            menu.Items.Insert(recAt, recVideo);
+            menu.Opening += (s, e) =>
+            {
+                recVideo.Visible = recGif.Visible = !app.IsRecording;
+                recStop.Visible = app.IsRecording;
+                recVideo.ShortcutKeyDisplayString = Display(app.Settings.GetHotkey(CaptureAction.RecordVideo));
+                recGif.ShortcutKeyDisplayString = Display(app.Settings.GetHotkey(CaptureAction.RecordGif));
+            };
+            // --- end recording ---
 
             // ---- library and text recognition (library area) ----
             var grabText = Item("Grab text from a region", () => app.Capture(CaptureAction.GrabText));
