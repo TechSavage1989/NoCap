@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using NoCap.Output;
 using NoCap.Ui;
 
@@ -37,26 +38,35 @@ namespace NoCap
             var rows = new List<UIElement>();
             if (programs.Count == 0)
             {
-                var none = new TextBlock { Text = "No programs yet. Add one, or let NoCap look for Paint, Paint.NET, Photoshop and GIMP.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8) };
+                var none = new TextBlock { Text = "No programs yet. Choose an app, browse for a program, or let NoCap look for image editors.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8) };
                 none.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
                 rows.Add(none);
             }
             foreach (var p in programs.ToList()) rows.Add(ProgramRow(p));
 
-            var add = new Button { Content = Icons.WithText(Icons.Folder, "Add program..."), Margin = new Thickness(0, 8, 8, 0) };
+            var choose = new Button { Content = "Choose an app...", Style = (Style)Application.Current.Resources["Nc.Primary"], Margin = new Thickness(0, 8, 8, 0), ToolTip = "Pick from the apps installed on this PC, Store apps included" };
+            choose.Click += (s, e) => ChooseApp();
+            var add = new Button { Content = Icons.WithText(Icons.Folder, "Browse..."), Margin = new Thickness(0, 8, 8, 0), ToolTip = "Pick a program file (.exe) or a shortcut" };
             add.Click += (s, e) => AddProgram();
-            var find = new Button { Content = "Find installed editors", Margin = new Thickness(0, 8, 8, 0) };
-            var findResult = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 8, 0, 0), FontSize = 12 };
+            var find = new Button { Content = "Find installed editors", Margin = new Thickness(0, 8, 8, 0), ToolTip = "Looks for Paint, Photoshop, GIMP, Paint.NET, Krita, Affinity, Snagit Editor and more" };
+            var findResult = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 8, 0, 0), FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxWidth = 420 };
             findResult.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
             AutomationProperties.SetLiveSetting(findResult, AutomationLiveSetting.Polite);
-            find.Click += (s, e) =>
+            if (_lastFindMessage != null) { findResult.Text = _lastFindMessage; _lastFindMessage = null; }
+            find.Click += async (s, e) =>
             {
-                int added = OpenWith.AddDetected(S);
+                find.IsEnabled = false;
+                findResult.Text = "Looking...";
+                List<InstalledApp> found = null;
+                try { found = await System.Threading.Tasks.Task.Run(() => OpenWith.Detect()); }
+                catch (Exception ex) { Log.Warn("Find installed editors failed: " + ex.Message); }
+                find.IsEnabled = true;
+                var r = OpenWith.AddDetected(S, found ?? new List<InstalledApp>());
                 ProgramsChanged();
-                if (added > 0) Navigate("output");
-                else findResult.Text = "No other editors found.";
+                _lastFindMessage = FindMessage(r);
+                Navigate("output");
             };
-            rows.Add(new WrapPanel { Children = { add, find, findResult } });
+            rows.Add(new WrapPanel { Children = { choose, add, find, findResult } });
             var hint = new TextBlock { Text = "Arguments: {file} is the capture's full path, {folder} its folder and {name} its file name. Unsaved captures are passed as a temporary PNG.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 10, 0, 0) };
             hint.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
             rows.Add(hint);
@@ -82,6 +92,7 @@ namespace NoCap
         private FrameworkElement ProgramRow(OpenWithProgram p)
         {
             var grid = new Grid { Margin = new Thickness(0, 6, 0, 6) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 120 });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 120 });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -109,15 +120,44 @@ namespace NoCap
                 Navigate("output");
             };
 
-            bool exists = false;
-            try { exists = File.Exists(Environment.ExpandEnvironmentVariables((p.Path ?? "").Trim().Trim('"'))); } catch { }
-            var path = new TextBlock { Text = (exists ? "" : "Not found: ") + p.Path, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12, Margin = new Thickness(2, 3, 0, 0), ToolTip = p.Path };
+            bool exists = AppCatalog.Exists(p.Path);
+            bool store = AppCatalog.IsStoreTarget(p.Path);
+            string shown = store ? "Microsoft Store app (" + AppCatalog.StoreAumid(p.Path).Split('!')[0].Split('_')[0] + ")" : p.Path;
+            var path = new TextBlock { Text = (exists ? "" : "Not found: ") + shown, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12, Margin = new Thickness(2, 3, 0, 0), ToolTip = p.Path };
             path.SetResourceReference(TextBlock.ForegroundProperty, exists ? "Nc.TextMuted" : "Nc.Danger");
+            if (store)
+            {
+                args.IsEnabled = false;
+                args.Text = "opens the file";
+                args.ToolTip = "Store apps are opened with the file the way Explorer's Open with does; they don't take arguments.";
+            }
 
-            Grid.SetColumn(args, 1); Grid.SetColumn(remove, 2);
-            Grid.SetRow(path, 1); Grid.SetColumnSpan(path, 3);
-            grid.Children.Add(name); grid.Children.Add(args); grid.Children.Add(remove); grid.Children.Add(path);
+            var icon = new Image { Width = 24, Height = 24, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center, Source = AppCatalog.Icon(p.Path, 32) };
+            RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
+            var iconHost = new Border { Width = 34, Child = icon };
+            if (icon.Source == null) iconHost.Child = Icons.Make(Icons.Folder, 18);
+
+            Grid.SetColumn(name, 1); Grid.SetColumn(args, 2); Grid.SetColumn(remove, 3);
+            Grid.SetRow(path, 1); Grid.SetColumn(path, 1); Grid.SetColumnSpan(path, 3);
+            grid.Children.Add(iconHost); grid.Children.Add(name); grid.Children.Add(args); grid.Children.Add(remove); grid.Children.Add(path);
             return grid;
+        }
+
+        private string _lastFindMessage;
+
+        internal static string FindMessage(OpenWith.DetectResult r)
+        {
+            string Join(List<string> names) => names.Count <= 1 ? string.Join("", names) : string.Join(", ", names.Take(names.Count - 1)) + " and " + names.Last();
+            if (r.Added.Count > 0) return "Added " + Join(r.Added) + "." + (r.AlreadyListed.Count > 0 ? " " + Join(r.AlreadyListed) + (r.AlreadyListed.Count == 1 ? " was" : " were") + " already here." : "");
+            if (r.AlreadyListed.Count > 0) return "Found " + Join(r.AlreadyListed) + ", already in your list. Use Choose an app for anything else.";
+            return "No image editors found. Use Choose an app or Browse to add any program.";
+        }
+
+        private void ChooseApp()
+        {
+            var picker = new AppPickerWindow { Owner = this };
+            if (picker.ShowDialog() != true || picker.Chosen == null) return;
+            AddApp(picker.Chosen);
         }
 
         private void AddProgram()
@@ -125,20 +165,40 @@ namespace NoCap
             var dlg = new Microsoft.Win32.OpenFileDialog
             {
                 Title = "Choose a program to open captures with",
-                Filter = "Programs (*.exe)|*.exe",
+                Filter = "Programs and shortcuts (*.exe;*.lnk)|*.exe;*.lnk|Programs (*.exe)|*.exe",
                 InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                DereferenceLinks = true,
             };
             if (dlg.ShowDialog(this) != true) return;
-            string name = Path.GetFileNameWithoutExtension(dlg.FileName);
+            string file = dlg.FileName;
+            if (file.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) file = AppCatalog.ShortcutTarget(file) ?? file;
+            if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                NcDialog.Show(this, "That isn't a program", "Pick a program file (.exe), or use Choose an app for Store apps such as Paint.", file, "OK", null, false, DialogKind.Info);
+                return;
+            }
+            string name = Path.GetFileNameWithoutExtension(file);
             try
             {
-                var info = FileVersionInfo.GetVersionInfo(dlg.FileName);
+                var info = FileVersionInfo.GetVersionInfo(file);
                 if (!string.IsNullOrWhiteSpace(info.FileDescription)) name = info.FileDescription.Trim();
                 else if (!string.IsNullOrWhiteSpace(info.ProductName)) name = info.ProductName.Trim();
             }
-            catch (Exception ex) { Log.Warn("No version info for " + dlg.FileName + ": " + ex.Message); }
+            catch (Exception ex) { Log.Warn("No version info for " + file + ": " + ex.Message); }
+            AddApp(new InstalledApp { Name = name, Target = file, Source = "Browse" });
+        }
+
+        private void AddApp(InstalledApp app)
+        {
             S.OpenWithPrograms = S.OpenWithPrograms ?? new List<OpenWithProgram>();
-            S.OpenWithPrograms.Add(new OpenWithProgram { Name = name, Path = dlg.FileName, Arguments = OpenWith.DefaultArguments });
+            var entry = OpenWith.FromApp(app);
+            var existing = S.OpenWithPrograms.FirstOrDefault(x => OpenWith.SameTarget(x.Path, entry.Path));
+            if (existing != null) _lastFindMessage = existing.Name + " is already in the list.";
+            else
+            {
+                S.OpenWithPrograms.Add(entry);
+                _lastFindMessage = "Added " + entry.Name + ".";
+            }
             ProgramsChanged();
             Navigate("output");
         }

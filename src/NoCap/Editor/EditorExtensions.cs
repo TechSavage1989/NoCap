@@ -23,6 +23,7 @@ namespace NoCap.Editor
         public string Label { get; set; }
         public string Group { get; set; } = "";          // menu section, e.g. "Office", "Open with"
         public string Glyph { get; set; }               // optional Ui/Icons key
+        public Func<System.Windows.Media.ImageSource> Image { get; set; } // optional real icon (e.g. the app's own), used before Glyph
         public Func<bool> IsAvailable { get; set; } = () => true;
         public Action<EditorContext> Run { get; set; }
     }

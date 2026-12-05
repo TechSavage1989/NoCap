@@ -695,7 +695,9 @@ namespace NoCap.Editor
                 foreach (var a in group)
                 {
                     var action = a;
-                    m.Item(a.Label, () => RunSendTo(action), IconData(a.Glyph));
+                    System.Windows.Media.ImageSource image = null;
+                    try { image = a.Image?.Invoke(); } catch (Exception ex) { Log.Warn("Send to icon for '" + a.Label + "' failed: " + ex.Message); }
+                    m.Item(a.Label, () => RunSendTo(action), IconData(a.Glyph), image: image);
                 }
             }
             m.Show();

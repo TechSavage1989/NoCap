@@ -69,7 +69,8 @@ namespace NoCap.Output
                 {
                     Label = program.Name,
                     Group = GroupOpenWith,
-                    IsAvailable = () => File.Exists(Environment.ExpandEnvironmentVariables(program.Path.Trim().Trim('"'))),
+                    IsAvailable = () => AppCatalog.Exists(program.Path),
+                    Image = () => AppCatalog.Icon(program.Path, 32),
                     Run = ctx => Safe(ctx, "Couldn't open " + program.Name, "NoCap couldn't start " + program.Path + ". Check the program is still installed, or change it in Settings > Send to.",
                         () => OpenWith.Run(program, SavedOrTempFile(ctx))),
                 };
