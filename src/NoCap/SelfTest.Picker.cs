@@ -447,11 +447,22 @@ $f.Add_Shown({
                     picker.Activate();
                     Native.SetForegroundWindow(picker.Handle);
                     PkPump(300);
-                    // a real right-click on the overlay
-                    PkMouse(at, PkRightDown, PkRightUp);
-                    PkPump(600);
-                    bool real = picker.MenuOpen;
-                    if (!real) { Skip("a right-click sent to the overlay didn't reach it here (input not delivered); opening the menu the way the click does"); picker.TestRightClick(new Point(at.X - vb.X, at.Y - vb.Y)); PkPump(400); }
+                    // a real right-click on the overlay, when the overlay is what's in front at that point
+                    var front = CaptureNative.WindowFromPoint(new Native.POINT { X = at.X, Y = at.Y });
+                    bool reachable = front == picker.Handle || CaptureNative.GetAncestor(front, CaptureNative.GA_ROOT) == picker.Handle;
+                    bool real = false;
+                    if (reachable)
+                    {
+                        PkMouse(at, PkRightDown, PkRightUp);
+                        PkPump(600);
+                        real = picker.MenuOpen;
+                    }
+                    if (!real)
+                    {
+                        Skip("a real right-click couldn't be used here (" + (reachable ? "input not delivered" : "another window is in front of the overlay: " + Native.ClassName(front) + " \"" + Native.WindowText(front) + "\"") + "); opening the menu the way the click does");
+                        picker.TestRightClick(new Point(at.X - vb.X, at.Y - vb.Y));
+                        PkPump(400);
+                    }
                     else Check(true, "a right-click in the overlay opens its menu");
                     Check(picker.MenuOpen && !picker.IsDisposed && picker.Visible, "the overlay stays open under its menu");
                     lock (PickerMenu.Trace) foreach (var t in PickerMenu.Trace) Line("  info menu: " + t);

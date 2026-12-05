@@ -68,6 +68,7 @@ namespace NoCap
         private Rectangle _blobBox = Rectangle.Empty, _blobClip = Rectangle.Empty;   // the last shape found in the picture (client coordinates)
         private System.Windows.Controls.ContextMenu _menu;
         private Point _menuPoint;                                 // screen point the menu was opened for
+        private MouseButtons _menuDismissedBy = MouseButtons.None;
 
         private static readonly Color Accent = Color.FromArgb(0x08, 0xB9, 0xF2);
         private static readonly Color LabelBack = Color.FromArgb(235, 0x0d, 0x11, 0x19);
@@ -182,11 +183,19 @@ namespace NoCap
         // ---------- input ----------
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            if (MenuOpen) return;   // the highlight stays where the menu was opened
             UpdateCursor(e.Location);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
+            if (MenuOpen)
+            {
+                // a click beside the open menu closes it and does nothing else (a right-click opens it again there)
+                CloseMenu();
+                _menuDismissedBy = e.Button;
+                return;
+            }
             if (e.Button == MouseButtons.Right)
             {
                 // the menu opens on release, like Windows' own; a right press during a drag drops the drag
@@ -200,14 +209,16 @@ namespace NoCap
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
-            if (e.Button == MouseButtons.Right) { if (!_dragging) ShowMenu(e.Location); return; }
+            if (_menuDismissedBy == e.Button && e.Button != MouseButtons.Right) { _menuDismissedBy = MouseButtons.None; return; }   // the release of a click that closed the menu
+            _menuDismissedBy = MouseButtons.None;
+            if (e.Button == MouseButtons.Right) { if (!_dragging) { UpdateCursor(e.Location, force: true); ShowMenu(e.Location); } return; }
             if (e.Button != MouseButtons.Left || !_dragging) return;
             EndDrag(e.Location);
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
-            if (_dragging || Mode == PickerMode.Fixed) return;
+            if (_dragging || Mode == PickerMode.Fixed || MenuOpen) return;
             WalkChain(e.Delta > 0 ? -1 : 1); // wheel up: the bigger parent; wheel down: back toward the child
         }
 

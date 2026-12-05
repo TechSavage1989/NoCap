@@ -82,7 +82,18 @@ namespace NoCap.Capture
         public static ContextMenu Build(Options o, Action<PickerMenuCommand> run)
         {
             var s = o.Settings;
-            var menu = new ContextMenu { Style = (Style)Styles["Menu"] };
+            // StaysOpen: the picker closes it (outside click, Esc, a choice); WPF's own closing on lost capture or focus
+            // fires at once when it's opened from a WinForms window that isn't WPF's, or while another app is in front
+            var menu = new ContextMenu { Style = (Style)Styles["Menu"], StaysOpen = true };
+            menu.PreviewKeyDown += (x, e) =>
+            {
+                if (e.Key != System.Windows.Input.Key.Escape) return;
+                MenuItem open = null;
+                foreach (var it in menu.Items) if (it is MenuItem mi && mi.IsSubmenuOpen) open = mi;
+                if (open != null) { open.IsSubmenuOpen = false; open.Focus(); }
+                else menu.IsOpen = false;
+                e.Handled = true;
+            };
             MenuItem Item(ItemsControl parent, string header, PickerMenuCommand cmd, string gesture = "", bool enabled = true)
             {
                 var mi = new MenuItem { Header = header, InputGestureText = gesture ?? "", IsEnabled = enabled, Style = (Style)Styles["Item"], Tag = cmd };
@@ -130,11 +141,16 @@ namespace NoCap.Capture
             Note("IsOpen after opening: " + menu.IsOpen);
             try
             {
-                if (PresentationSource.FromVisual(menu) is HwndSource src && src.Handle != IntPtr.Zero) { Note("window " + src.Handle); Native.SetForegroundWindow(src.Handle); }
+                // the menu's own window in front, so the keyboard (arrows, Enter, access keys, Esc) goes to the menu
+                if (PresentationSource.FromVisual(menu) is HwndSource src && src.Handle != IntPtr.Zero)
+                {
+                    bool front = Native.SetForegroundWindow(src.Handle);
+                    Note("window " + src.Handle + (front ? " in front" : " not in front"));
+                }
                 else Note("no window yet");
+                menu.Focus();
             }
             catch (Exception ex) { Log.Warn("Picker menu focus: " + ex.Message); Note("focus: " + ex.Message); }
-            menu.Focus();
             Note("IsOpen after focus: " + menu.IsOpen);
         }
 
