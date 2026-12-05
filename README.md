@@ -16,17 +16,20 @@
 
 ## Features
 
-NoCap is for anyone who takes a lot of screenshots and wants Snagit-style capture and markup without paying for it.
+NoCap is for anyone who takes a lot of screenshots and wants Snagit-style capture, markup and recording without paying for it.
 
-- **Capture what you mean:** region with a magnifier, crosshair and arrow-key nudge, the last region again, a window, or the full screen.
+- **Capture what you mean:** region with a magnifier and arrow-key nudge, the last region, a window or control, full screen, a fixed-size region, a delayed capture, several regions at once, or a scrolling capture of a long page. You can also open an image file or the clipboard in the editor.
 - **Hotkeys you choose:** press a combination to record it. NoCap warns when another app already owns it, including Windows 11's Snipping Tool on PrtScn.
-- **Edit straight away:** the editor opens at the capture's real size, or scaled to fit your screen at the same proportions.
-- **Mark it up:** arrows, lines, boxes, ellipses, highlighter, text, step numbers that count themselves, pixelate and crop, with undo and redo.
-- **Saved and copied:** every capture is saved as PNG, JPG or BMP under `Pictures\NoCap\yyyy-MM` and copied to the clipboard.
+- **Edit straight away:** the editor opens at the capture's real size, or scaled to fit your screen at the same proportions. Several captures can open as tabs.
+- **Mark it up:** arrows, lines, shapes, pen, highlighter, text, callouts, step numbers, stamps, spotlight, magnifier, blur and pixelate, crop and cut out, plus borders, shadows, torn edges, rotate and resize. Quick styles keep your favourite looks one click away.
+- **Hide private details:** Smart redact finds email addresses, IP and MAC addresses, phone and card numbers, keys and tokens in the picture and covers them for you to check.
+- **Grab text:** copy the text out of any part of the screen (Windows 10 and newer).
+- **Record the screen:** MP4 video with microphone and system sound, or an animated GIF, then trim it and save a frame as a picture.
+- **Library:** every capture and recording in one searchable place, with the app, window and web address it came from.
+- **Save and share your way:** PNG, JPG, BMP, TIFF, GIF, WebP or PDF, and Send to print, Outlook, Word, PowerPoint, OneNote or any program you choose. Keep markup editable by saving a `.nocap` project.
+- **Saved and copied:** every capture is saved under `Pictures\NoCap\yyyy-MM` and copied to the clipboard, unless you turn that off.
 - **Light, dark or system theme** with a sun and moon toggle.
 - **Safe updates:** NoCap tells you when a new version is out, downloads only when you ask, checks the download's hash and signature, and keeps your settings.
-
-Still in progress before the first release: scrolling capture, MP4 and GIF recording with audio, grab text, the capture library, and more output formats. See [DEVELOPMENT_HANDOFF.md](DEVELOPMENT_HANDOFF.md).
 
 ## Screenshots
 
@@ -36,7 +39,7 @@ Still in progress before the first release: scrolling capture, MP4 and GIF recor
 
 ## Download
 
-No release is published yet. The first release, v0.1.0, comes once the remaining features above are in. It will be on the [releases page](https://github.com/TechSavage1989/NoCap/releases) as:
+No release is published yet. The first release, v0.1.0, will be on the [releases page](https://github.com/TechSavage1989/NoCap/releases) as:
 
 - `NoCap-Setup.exe`: installs for your user account only, no admin rights needed.
 - `NoCap.exe`: the portable edition. Put it anywhere and run it.
