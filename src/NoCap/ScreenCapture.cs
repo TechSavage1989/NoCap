@@ -149,6 +149,13 @@ namespace NoCap
                     result.AddRange(NoCap.Capture.PopupTargets.OwnMenu(dd, h, r)); // NoCap's own tray menu
                     return true;
                 }
+                if (pid == ownPid && Native.ClassName(h) == "#32768")
+                {
+                    // a Windows menu NoCap itself opened (a window's system menu, or a menu in the self-test)
+                    string ownKind = NoCap.Capture.PopupTargets.Kind("#32768", NoCap.Capture.PopupTargets.Style(h), ex, r, Screen.FromRectangle(r).Bounds);
+                    if (ownKind != null) result.AddRange(NoCap.Capture.PopupTargets.Read(h, "#32768", title, r, ownKind));
+                    return true;
+                }
                 if (pid == ownPid)
                 {
                     if (!IsCapturableOwnWindow(h, title)) return true;
