@@ -1,8 +1,8 @@
 # Development handoff
 
 ## Current state
-- Next release: **v0.1.7** (Open NoCap Editor in Settings, Add divider, colour picker field widths, tray editor icon). See `docs/releases/v0.1.7.md`.
-- Latest release: **v0.1.6** (Dec 5 2026, built and signed on SERVER2025): the editor's own icon and taskbar identity, drag and drop toolbar, Open from clipboard, Select at open. v0.1.5 was the TechSavageWorks move bridge (PR #6). Earlier: v0.1.4, v0.1.2, v0.1.1 (PR #4), v0.1.0 (98061b0). Every code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
+- Next release: **v0.1.8** (open menus, submenus, lists and tooltips as capture targets; window vs content in apps with their own title bar). See `docs/releases/v0.1.8.md`.
+- Latest release: **v0.1.7** (Dec 5 2026, SERVER2025; first release from TechSavageWorks/NoCap): Open NoCap Editor in Settings, Add divider, colour picker field widths, tray editor icon. v0.1.6: the editor's own icon and taskbar identity, drag and drop toolbar, Open from clipboard, Select at open. v0.1.5 was the TechSavageWorks move bridge (PR #6). Earlier: v0.1.4, v0.1.2, v0.1.1 (PR #4), v0.1.0 (98061b0). Every code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
 - Release assets: `NoCap.exe` (portable), `NoCap-Setup.exe` (per-user installer), `SHA256SUMS`; both programs signed by Azure Artifact Signing (CN=James Paull).
 - Repository: https://github.com/TechSavage1989/NoCap (public). Update feed: this repo's GitHub Releases.
 - Spec and feature matrix: the "Screenshot app spec and build plan" Claude Doc in the owner's no-cap channel.
@@ -91,13 +91,15 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 - Tray: `ShowImageMargin` was false, so no item could show an icon. Now true, and Open editor is bold with the editor icon.
 - Next (v0.1.8): open context menus, submenus and tooltips as capture targets without closing them, and window vs content detection across Win32, WPF, UWP/WinUI, Chromium/Electron, Office, Explorer and consoles. Needs a real-desktop check.
 
-## v0.1.8 work in progress (branch feat/menu-targets, built on feat/settings-open-editor)
+## v0.1.8 notes (branch feat/menu-targets)
 - `Capture/PopupTargets.cs`: open menus (#32768, Windows 11 XAML, Office, browser, Qt), drop-down lists and tooltips become top-level `SnapTarget`s with `IsPopup`, read in `ScreenCapture.SnapTargets` before the picker covers the screen (the frozen picture keeps them after they close). Win32 menu items come from MN_GETHMENU + GetMenuItemRect; other pop-ups from UI Automation with a 350 ms limit (700 ms in total); NoCap's own tray menu from its ToolStrip items.
 - The picker highlights the whole menu first; one wheel turn (or Smallest first) reaches an item. UI Automation isn't asked about pop-ups at hover time.
 - Self-test section "Open menus and pop-ups" (SelfTest.Popups.cs) opens a real Win32 menu on a second thread and a tray-style menu. Not yet run on CI.
-- Still to do for v0.1.8: window vs content for custom-frame apps (Chromium/Electron, UWP/WinUI, Office, Explorer, Terminal), version bump, notes, real-desktop check.
+- `Capture/ContentAreas.cs`: windows whose client area is the whole window (they draw their own title bar) get a content area from known child windows: Chromium page (`Chrome_RenderWidgetHostHWND`), store apps (under `ApplicationFrameTitleBarWindow`), Office (from the `MsoDockTop` ribbon dock down), Explorer (`ShellTabWindowClass`). `RegionSelector.CustomFramePart` turns it into "Window content" or "Title bar and toolbars", so `DefaultIndex` picks content inside and the window over the bars without waiting for UI Automation. Cached per window for one picker session. Windows Terminal, WPF WindowChrome and Electron apps whose page covers the title bar still rely on UI Automation.
+- Self-test section "Window and content in apps with their own title bar" (SelfTest.ContentAreas.cs) checks the rules with synthetic child windows.
 
 ## Not yet verified
+- v0.1.8: menu, submenu, drop-down list and tooltip targets in real apps (Windows 11 and classic menus, Office, browsers); content areas in real Chrome, Edge, Office, Explorer and store app windows (rules are checked with synthetic child windows).
 - v0.1.6: the editor's own taskbar group and pinned icon on a real desktop (the window's identity is read back in the self-test), the Start menu shortcut icon after a real install, dragging chips with a real mouse (drop positions and moves are tested through the same code).
 - v0.1.4: the remote-window hook inside a real ScreenConnect or RDP session; scrolling capture on real chat pages and in the Both and manual modes (the stitcher and column joining are tested with synthetic pages); Space panning with a real key press (the pan itself is tested); Edit with NoCap from Explorer.
 - v0.1.1 hold-to-scroll with a real PrtScn key (CI can't press keys); the timer logic is tested with a fake key and clock.

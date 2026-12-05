@@ -72,6 +72,7 @@ namespace NoCap
             Section("Editor app, remote windows and scrolling", () => TestNextRelease(settings));
             Section("Editor icon and toolbar", () => TestToolbarRelease(settings));
             Section("Open menus and pop-ups", () => TestPopups());
+            Section("Window and content in apps with their own title bar", () => TestContentAreas());
             Section("Windows and screenshots", () => TestWindows(app, settings, updates));
 
             Line("");
