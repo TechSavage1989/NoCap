@@ -381,25 +381,65 @@ namespace NoCap.Editor
         private double ChromeWidth => 16 + 24 + 4 + PanelWidth + 1 + SplitterSize;
         private double ChromeHeight => 32 + 48 + 28 + 24 + 8 + (_settings.EditorShowRecent ? RecentHeight + 14 + SplitterSize : 0) + (_docs.Count > 1 ? 36 : 0);
 
-        /// <summary>His rule: open at the capture's size; if it can't fit, keep its aspect ratio and fit the work area.</summary>
-        private void SizeToCapture()
+        /// <summary>
+        /// His rule: open at the capture's size; if it can't fit, keep its aspect ratio and fit the work area. The picture area
+        /// matches the capture's shape, with the toolbar, sidebar and recent strip around it (no empty margins), down to the
+        /// editor's minimum size.
+        /// </summary>
+        private void SizeToCapture() => SizeToCapture(SystemParameters.WorkArea, null);
+
+        /// <summary>
+        /// Sizes the window around the current picture on the given work area (in DIPs), centred on <paramref name="centre"/>
+        /// or on the work area.
+        /// </summary>
+        private void SizeToCapture(Rect work, Point? centre)
         {
-            var work = SystemParameters.WorkArea;
-            double dpi = Dpi.Scale;
-            double imgW = _doc.Image.PixelWidth / dpi, imgH = _doc.Image.PixelHeight / dpi;
-            double availW = work.Width - ChromeWidth - 24, availH = work.Height - ChromeHeight - 24;
-            double fit = Math.Min(1, Math.Min(availW / imgW, availH / imgH));
+            var b = CaptureWindowBounds(new Size(_doc.Image.PixelWidth / Dpi.Scale, _doc.Image.PixelHeight / Dpi.Scale), new Size(ChromeWidth, ChromeHeight),
+                work, new Size(MinWidth, MinHeight), centre, out double fit);
             _zoom = fit;
             _doc.Zoom = fit;
-            // a small capture still gets a window with room for the toolbar, the sidebar and the recent strip; the picture sits centred at 100%
-            double comfortW = Math.Min(work.Width - 48, 1000), comfortH = Math.Min(work.Height - 48, 660);
-            Width = Math.Max(Math.Max(MinWidth, comfortW), Math.Min(work.Width, imgW * fit + ChromeWidth));
-            Height = Math.Max(Math.Max(MinHeight, comfortH), Math.Min(work.Height, imgH * fit + ChromeHeight));
-            Left = work.Left + (work.Width - Width) / 2;
-            Top = work.Top + (work.Height - Height) / 2;
+            if (WindowState != WindowState.Normal) { ApplyZoom(); return; }
+            Width = b.Width; Height = b.Height; Left = b.Left; Top = b.Top;
             WindowStartupLocation = WindowStartupLocation.Manual;
             _autoBounds = new Rect(Left, Top, Width, Height);
             ApplyZoom();
+        }
+
+        /// <summary>
+        /// Where the editor goes for a picture of <paramref name="image"/> DIPs: the picture at 100% (or fitted, same shape)
+        /// plus <paramref name="chrome"/>, at least <paramref name="min"/>, inside <paramref name="work"/>.
+        /// </summary>
+        internal static Rect CaptureWindowBounds(Size image, Size chrome, Rect work, Size min, Point? centre, out double zoom)
+        {
+            double availW = work.Width - chrome.Width - 24, availH = work.Height - chrome.Height - 24;
+            zoom = Math.Max(0.05, Math.Min(1, Math.Min(availW / Math.Max(1, image.Width), availH / Math.Max(1, image.Height))));
+            double w = Math.Min(work.Width, Math.Max(min.Width, image.Width * zoom + chrome.Width));
+            double h = Math.Min(work.Height, Math.Max(min.Height, image.Height * zoom + chrome.Height));
+            var c = centre ?? new Point(work.Left + work.Width / 2, work.Top + work.Height / 2);
+            double left = Math.Max(work.Left, Math.Min(work.Right - w, c.X - w / 2));
+            double top = Math.Max(work.Top, Math.Min(work.Bottom - h, c.Y - h / 2));
+            return new Rect(left, top, w, h);
+        }
+
+        /// <summary>A new capture joined this window as a tab: the window takes the new capture's shape on the monitor it's on.</summary>
+        private void SizeToNewCapture()
+        {
+            if (WindowState != WindowState.Normal) { SetZoom(FitZoom(), true); return; }
+            Rect work = SystemParameters.WorkArea;
+            try
+            {
+                var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                if (handle != IntPtr.Zero)
+                {
+                    var wa = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+                    double d = DpiScale;
+                    work = new Rect(wa.Left / d, wa.Top / d, wa.Width / d, wa.Height / d);
+                }
+            }
+            catch (Exception ex) { Log.Warn("Editor monitor: " + ex.Message); }
+            SizeToCapture(work, new Point(Left + Width / 2, Top + Height / 2));
+            UpdateLayout();
+            FitAfterLayout();
         }
 
         private Rect _autoBounds;
@@ -697,6 +737,7 @@ namespace NoCap.Editor
             _docs.Add(d);
             DropUntouchedBlank(d);
             SwitchTo(d);
+            SizeToNewCapture(); // his rule: the editor takes the shape of each new capture
         }
 
         public void SelectTab(int index)

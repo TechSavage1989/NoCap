@@ -522,7 +522,7 @@ namespace NoCap
             var actionRow = Row("Holding it does", "Tap " + keys + " for a region as usual.", action);
             var timeRow = Row("Hold for", "How long the keys stay down before it counts as a hold.", time);
             void Sync() { actionRow.IsEnabled = timeRow.IsEnabled = S.HoldEnabled; }
-            var on = Check("Hold " + keys + " for another capture", "On by default: hold it for a scrolling capture of the window under the pointer.", S.HoldEnabled, v => { S.HoldEnabled = v; _app.SaveSettingsSoon(); Sync(); });
+            var on = Check("Hold " + keys + " for another capture", "On by default: hold it for a scrolling capture of the window under the pointer. Some laptop keyboards only send PrtScn when it's let go, so holding can't work there: use the scrolling capture shortcut instead.", S.HoldEnabled, v => { S.HoldEnabled = v; _app.SaveSettingsSoon(); Sync(); });
             action.SelectionChanged += (s, e) => { if (action.SelectedItem is ComboBoxItem i) { S.HoldAction = i.Tag.ToString(); _app.SaveSettingsSoon(); } };
             time.SelectionChanged += (s, e) => { if (time.SelectedItem is ComboBoxItem i) { S.HoldMs = (int)i.Tag; _app.SaveSettingsSoon(); } };
             Sync();

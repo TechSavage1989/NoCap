@@ -1,8 +1,8 @@
 # Development handoff
 
 ## Current state
-- Next release: **v0.1.8** (open menus, submenus, lists and tooltips as capture targets; window vs content in apps with their own title bar). See `docs/releases/v0.1.8.md`.
-- Latest release: **v0.1.7** (Dec 5 2026, SERVER2025; first release from TechSavageWorks/NoCap): Open NoCap Editor in Settings, Add divider, colour picker field widths, tray editor icon. v0.1.6: the editor's own icon and taskbar identity, drag and drop toolbar, Open from clipboard, Select at open. v0.1.5 was the TechSavageWorks move bridge (PR #6). Earlier: v0.1.4, v0.1.2, v0.1.1 (PR #4), v0.1.0 (98061b0). Every code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
+- Next release: **v0.1.8** (hold PrtScn via a key hook, editor fits each capture, open menus as capture targets, window vs content in apps with their own title bar, plus the v0.1.7 items). See `docs/releases/v0.1.8.md`.
+- Latest release: **v0.1.6** (Dec 5 2026, SERVER2025). v0.1.7 was merged (PR #10) but its release run failed twice when SERVER2025 lost its connection to GitHub; its items ship in v0.1.8. v0.1.6: the editor's own icon and taskbar identity, drag and drop toolbar, Open from clipboard, Select at open. v0.1.5 was the TechSavageWorks move bridge (PR #6). Earlier: v0.1.4, v0.1.2, v0.1.1 (PR #4), v0.1.0 (98061b0). Every code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
 - Release assets: `NoCap.exe` (portable), `NoCap-Setup.exe` (per-user installer), `SHA256SUMS`; both programs signed by Azure Artifact Signing (CN=James Paull).
 - Repository: https://github.com/TechSavage1989/NoCap (public). Update feed: this repo's GitHub Releases.
 - Spec and feature matrix: the "Screenshot app spec and build plan" Claude Doc in the owner's no-cap channel.
@@ -13,7 +13,7 @@ Everything planned for phase 1 (the owner moved all of phase 2 in on Dec 5 2026)
 | Area | Folder | Settings `Order` | What it does |
 | --- | --- | --- | --- |
 | Core | root, `Capture/`, `Editor/`, `Updates/`, `Themes/`, `Ui/` | 1–99 | Tray app, single instance, hotkeys, region/last/window/full screen, editor basics, auto-save and copy, updater |
-| Capture modes | `Capture/` | 100–149 (100–117 used) | Fixed, delayed, multi-region, scrolling capture, window child elements, open file or clipboard, presets, capture info |
+| Capture modes | `Capture/` | 100–149 (100–118 used) | Fixed, delayed, multi-region, scrolling capture, window child elements, open file or clipboard, presets, capture info |
 | Editor tools | `Editor/` | 150–199 (150–173 used) | Pen, callouts, blur, spotlight, magnifier, stamps, cut out, border/shadow/torn edge, rotate/resize/auto-crop, colour picker, per-tool presets (`ToolPresets.cs`, `EditorWindow.Presets.cs`), effect outlines, quick styles for mixed selections, smart redact button, tabs, `.nocap` projects |
 | Outputs | `Output/` | 200–249 | TIFF, GIF, WebP (lossless), PDF; Send to print, Outlook (MAPI), Word, PowerPoint, OneNote, Open with, copy as file |
 | Library and text | `Library/`, `Text/` | 250–299 | Library window with search, tags and filters; grab text and smart redact via Windows OCR (Windows 10+, hidden on Windows 7) |
@@ -97,9 +97,12 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 - Self-test section "Open menus and pop-ups" (SelfTest.Popups.cs) opens a real Win32 menu on a second thread and a tray-style menu. Not yet run on CI.
 - `Capture/ContentAreas.cs`: windows whose client area is the whole window (they draw their own title bar) get a content area from known child windows: Chromium page (`Chrome_RenderWidgetHostHWND`), store apps (under `ApplicationFrameTitleBarWindow`), Office (from the `MsoDockTop` ribbon dock down), Explorer (`ShellTabWindowClass`). `RegionSelector.CustomFramePart` turns it into "Window content" or "Title bar and toolbars", so `DefaultIndex` picks content inside and the window over the bars without waiting for UI Automation. Cached per window for one picker session. Windows Terminal, WPF WindowChrome and Electron apps whose page covers the title bar still rely on UI Automation.
 - Self-test section "Window and content in apps with their own title bar" (SelfTest.ContentAreas.cs) checks the rules with synthetic child windows.
+- Hold to capture: Windows never reports PrtScn as down to `GetAsyncKeyState`, so `HoldWatcher` always saw a tap. `Capture/KeyHoldHook.cs` is a low-level keyboard hook on its own thread that watches only the region shortcut's key (down/up times, nothing else kept). If the shortcut arrives on release after a press of at least the hold time, that's a hold (`NoCapApp.HeldBeforeRelease`). Keyboards that send press and release together on let-go get a one-time tray tip naming the scrolling shortcut (setting 118 `HoldTipShown`).
+- Editor sizing: `EditorWindow.CaptureWindowBounds` sizes the window to picture + chrome (no more 1000 x 660 comfort minimum, only `MinWidth`/`MinHeight`), and `AdoptTab` calls `SizeToNewCapture` so a capture joining as a tab resizes the window on its monitor.
+- Self-test "Window and content in a real Edge window" (SelfTest.RealEdge.cs) opens Edge with two tabs on the CI desktop and drives the real picker (default and smallest first): the page or a part is highlighted and clicked, never the whole window.
 
 ## Not yet verified
-- v0.1.8: menu, submenu, drop-down list and tooltip targets in real apps (Windows 11 and classic menus, Office, browsers); content areas in real Chrome, Edge, Office, Explorer and store app windows (rules are checked with synthetic child windows).
+- v0.1.8: holding a physical PrtScn (the hook is tested with injected PrtScn and F24 presses); menu, submenu, drop-down list and tooltip targets in real apps (Windows 11 and classic menus, Office, browsers); content areas in real Chrome, Edge, Office, Explorer and store app windows (rules are checked with synthetic child windows).
 - v0.1.6: the editor's own taskbar group and pinned icon on a real desktop (the window's identity is read back in the self-test), the Start menu shortcut icon after a real install, dragging chips with a real mouse (drop positions and moves are tested through the same code).
 - v0.1.4: the remote-window hook inside a real ScreenConnect or RDP session; scrolling capture on real chat pages and in the Both and manual modes (the stitcher and column joining are tested with synthetic pages); Space panning with a real key press (the pan itself is tested); Edit with NoCap from Explorer.
 - v0.1.1 hold-to-scroll with a real PrtScn key (CI can't press keys); the timer logic is tested with a fake key and clock.

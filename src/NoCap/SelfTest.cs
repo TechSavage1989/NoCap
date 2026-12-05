@@ -73,6 +73,8 @@ namespace NoCap
             Section("Editor icon and toolbar", () => TestToolbarRelease(settings));
             Section("Open menus and pop-ups", () => TestPopups());
             Section("Window and content in apps with their own title bar", () => TestContentAreas());
+            Section("Editor takes the shape of each capture", () => TestEditorFit(settings));
+            Section("Window and content in a real Edge window", () => TestRealEdge());
             Section("Windows and screenshots", () => TestWindows(app, settings, updates));
 
             Line("");
