@@ -1,8 +1,8 @@
 # Development handoff
 
 ## Current state
-- Next release: **v0.1.4** (0.1.3 is held by PR #6, the TechSavageWorks move bridge). See `docs/releases/v0.1.4.md`.
-- Latest release: **v0.1.2** (Dec 5 2026, built and signed on the SERVER2025 runner): own-window picking, GIF loop and quality presets, copy after every change, resizable editor sidebar and recent strip. v0.1.1 was from PR #4 (Send to apps and icons, smooth capture overlay, window/part picking, hold-to-scroll, tool presets, effect outlines, editor fit on resize, startup hotkey retry and fix notice). v0.1.0 was from main at 98061b0. Next code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
+- Next release: **v0.1.5** (editor icon, customisable toolbar, Open from clipboard, Select at open). See `docs/releases/v0.1.5.md`. PR #6 (the TechSavageWorks move bridge) still says 0.1.3 and must move past the latest release before it ships.
+- Latest release: **v0.1.4** (Dec 5 2026, built and signed on SERVER2025): window vs content picking, scrolling fix and directions, capture outline, Space pan, NoCap Editor on its own, PrtScn in remote windows, naming by host, colour picker. Earlier: v0.1.2, v0.1.1 (PR #4), v0.1.0 (98061b0). Every code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
 - Release assets: `NoCap.exe` (portable), `NoCap-Setup.exe` (per-user installer), `SHA256SUMS`; both programs signed by Azure Artifact Signing (CN=James Paull).
 - Repository: https://github.com/TechSavage1989/NoCap (public). Update feed: this repo's GitHub Releases.
 - Spec and feature matrix: the "Screenshot app spec and build plan" Claude Doc in the owner's no-cap channel.
@@ -14,7 +14,7 @@ Everything planned for phase 1 (the owner moved all of phase 2 in on Dec 5 2026)
 | --- | --- | --- | --- |
 | Core | root, `Capture/`, `Editor/`, `Updates/`, `Themes/`, `Ui/` | 1–99 | Tray app, single instance, hotkeys, region/last/window/full screen, editor basics, auto-save and copy, updater |
 | Capture modes | `Capture/` | 100–149 (100–117 used) | Fixed, delayed, multi-region, scrolling capture, window child elements, open file or clipboard, presets, capture info |
-| Editor tools | `Editor/` | 150–199 (150–171 used) | Pen, callouts, blur, spotlight, magnifier, stamps, cut out, border/shadow/torn edge, rotate/resize/auto-crop, colour picker, per-tool presets (`ToolPresets.cs`, `EditorWindow.Presets.cs`), effect outlines, quick styles for mixed selections, smart redact button, tabs, `.nocap` projects |
+| Editor tools | `Editor/` | 150–199 (150–173 used) | Pen, callouts, blur, spotlight, magnifier, stamps, cut out, border/shadow/torn edge, rotate/resize/auto-crop, colour picker, per-tool presets (`ToolPresets.cs`, `EditorWindow.Presets.cs`), effect outlines, quick styles for mixed selections, smart redact button, tabs, `.nocap` projects |
 | Outputs | `Output/` | 200–249 | TIFF, GIF, WebP (lossless), PDF; Send to print, Outlook (MAPI), Word, PowerPoint, OneNote, Open with, copy as file |
 | Library and text | `Library/`, `Text/` | 250–299 | Library window with search, tags and filters; grab text and smart redact via Windows OCR (Windows 10+, hidden on Windows 7) |
 | Recording | `Recording/` | 300–349 (300–312 used) | MP4 (Media Foundation, WASAPI mic and system audio) and GIF recording, review and trim window, save a frame |
@@ -72,7 +72,14 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 - Picker default level: `RegionSelector.DefaultIndex`. A title or menu bar level, or a pointer where every level touches the window's top edge (a browser's tabs), highlights the window; otherwise the first level starting below the top edge (client area, a browser's page). Setting 117 `PickSmallestPart` restores the deepest level.
 - Naming: `ImageFiles.NameFromPattern` (setting 114, default `{source} {date} {time}`); `CaptureInfo.Host` comes from the remote client's title (`CaptureInfoBuilder.RemoteHost`) and is stored and searched in the library (`LibraryItem` 17).
 
+## v0.1.5 notes
+- Editor icon: `assets/NoCapEditor.ico`/`.png` from `scripts/generate_icon.py` (draws both icons). `AppIcons.EditorIcon` for the window, `EditorTrayIcon` for the tray item, `EditorIconFile()` for Windows (the installer's copy next to NoCap.exe, or one written to `%LOCALAPPDATA%\NoCap` by a portable copy). `ExplorerVerb.RefreshIcon` updates an Edit with NoCap entry made by 0.1.4 at start.
+- Taskbar: `Editor/EditorIdentity.cs` sets AppUserModelID `TechSavage1989.NoCap.Editor` plus relaunch command, icon and name on every editor window (cleared on WM_DESTROY). The installer's NoCap Editor shortcut carries the same ID and icon, so pinned and grouped editors show the editor icon.
+- Toolbar: `Editor/ToolbarLayout.cs` (catalog of ids with overflow priorities, defaults, `Normalize`), stored in settings 172–173 (null = built-in, so new buttons appear for everyone who hasn't customised). `EditorWindow.ApplyToolbarLayout` rebuilds the OverflowPanel from it; left side in groups, right side one item at a time. `Editor/ToolbarCustomizer.cs` is the drag and drop window (right-click the toolbar, the More menu, or Settings > Editor); every change applies to all open editors at once. Save is locked on.
+- Open from clipboard: `CaptureModes.ClipboardHasImage` (no decoding) greys the button; editors listen with `AddClipboardFormatListener`.
+
 ## Not yet verified
+- v0.1.5: the editor's own taskbar group and pinned icon on a real desktop (the window's identity is read back in the self-test), the Start menu shortcut icon after a real install, dragging chips with a real mouse (drop positions and moves are tested through the same code).
 - v0.1.4: the remote-window hook inside a real ScreenConnect or RDP session; scrolling capture on real chat pages and in the Both and manual modes (the stitcher and column joining are tested with synthetic pages); Space panning with a real key press (the pan itself is tested); Edit with NoCap from Explorer.
 - v0.1.1 hold-to-scroll with a real PrtScn key (CI can't press keys); the timer logic is tested with a fake key and clock.
 - The Snipping Tool fix button on a real Windows 11 desktop.

@@ -28,6 +28,17 @@ namespace NoCap.Editor
                 Check("Show \"Edit with NoCap\" when you right-click a picture in File Explorer", "For your account only. It opens this copy of NoCap, so turn it off and on again if you move NoCap.exe.",
                     ExplorerVerb.IsAdded(), v => { if (v) ExplorerVerb.Add(AppPaths.ExecutablePath); else ExplorerVerb.Remove(); })));
 
+            var customize = new Button { Content = Icons.WithText(Icons.Gear, "Customize toolbar"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 8, 0) };
+            customize.Click += (o, e) =>
+            {
+                var open = Application.Current.Windows.OfType<ToolbarCustomizer>().FirstOrDefault();
+                if (open != null) { open.Activate(); return; }
+                new ToolbarCustomizer(s, save, Window.GetWindow(customize)).Show();
+            };
+            var toolbarButtons = new StackPanel { Orientation = Orientation.Horizontal };
+            toolbarButtons.Children.Add(customize);
+            page.Children.Add(Card("Toolbar", Muted("Choose which buttons the editor's toolbar shows and in what order, by dragging them. You can also right-click the toolbar.", new Thickness(0, 0, 0, 8)), toolbarButtons));
+
             var redact = new WrapPanel();
             foreach (var (value, text) in new[] { ("Pixelate", "Pixelate"), ("Blur", "Blur") })
             {

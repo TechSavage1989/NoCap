@@ -48,7 +48,7 @@ Root: HKCU; Subkey: "Software\Classes\NoCap.Project\DefaultIcon"; ValueType: str
 Root: HKCU; Subkey: "Software\Classes\NoCap.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\NoCap.exe"" ""%1"""
 ; "Edit with NoCap" on pictures' right-click menu (this user only)
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\image\shell\NoCap.Edit"; ValueType: string; ValueName: ""; ValueData: "Edit with NoCap"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\image\shell\NoCap.Edit"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\NoCap.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\image\shell\NoCap.Edit"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\NoCapEditor.ico"",0"
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\image\shell\NoCap.Edit\command"; ValueType: string; ValueName: ""; ValueData: """{app}\NoCap.exe"" --editor ""%1"""
 
 [Tasks]
@@ -56,10 +56,11 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "NoCap.exe"; Flags: ignoreversion
+Source: "..\assets\NoCapEditor.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\NoCap"; Filename: "{app}\NoCap.exe"
-Name: "{group}\NoCap Editor"; Filename: "{app}\NoCap.exe"; Parameters: "--editor"; Comment: "Open, edit and save any picture"
+Name: "{group}\NoCap Editor"; Filename: "{app}\NoCap.exe"; Parameters: "--editor"; Comment: "Open, edit and save any picture"; IconFilename: "{app}\NoCapEditor.ico"; AppUserModelID: "TechSavage1989.NoCap.Editor"
 Name: "{userdesktop}\NoCap"; Filename: "{app}\NoCap.exe"; Tasks: desktopicon
 
 [Run]

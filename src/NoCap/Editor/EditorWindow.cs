@@ -39,7 +39,7 @@ namespace NoCap.Editor
         private bool _closing;
 
         // tool defaults (also what a new item gets)
-        private Tool _tool = Tool.Arrow;
+        private Tool _tool = Tool.Select;
         private Color _colour;
         private double _stroke;
         private Color _fill;
@@ -100,7 +100,7 @@ namespace NoCap.Editor
             _shadow = settings.EditorShadow;
 
             Style = (Style)Application.Current.Resources["NcWindow"];
-            Icon = AppIcons.WindowIcon;
+            Icon = AppIcons.EditorIcon;
             MinWidth = 560; MinHeight = 460;
             ShowActivated = true;
 
@@ -142,7 +142,7 @@ namespace NoCap.Editor
             PreviewKeyDown += OnKey;
             Closing += OnClosing;
             Closed += (s, e) => { _closing = true; ThemeManager.Changed -= OnThemeChanged; };
-            SourceInitialized += (s, e) => ThemeManager.ApplyTitleBar(this);
+            SourceInitialized += (s, e) => { ThemeManager.ApplyTitleBar(this); EditorIdentity.Attach(this); };
             ThemeManager.Changed += OnThemeChanged;
             Loaded += (s, e) => RefreshRecent(force: true);
             InitDropAndPaste();
@@ -154,7 +154,7 @@ namespace NoCap.Editor
             _doc = new EditorDocument { Image = ImageOps.Normalize(image), SavedPath = savedPath, Title = title, Info = info };
             _docs.Add(_doc);
             LoadImage();
-            SelectTool(Tool.Arrow);
+            SelectTool(Tool.Select); // his rule: Select, move and resize is the tool at open
             SizeToCapture();
             UpdateTitleAndPath();
             RefreshTabs();
@@ -198,60 +198,53 @@ namespace NoCap.Editor
             _moreButton = MenuButton(EditorIcons.Chevron, "More tools", () => ShowToolbarMore());
             ((StackPanel)_moreButton.Content).Children.RemoveAt(1); // one chevron is enough
             ((StackPanel)_moreButton.Content).Children.Insert(0, new TextBlock { Text = "More", Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
-            var tools = _toolbarPanel = new OverflowPanel(_moreButton);
+            _toolbarPanel = new OverflowPanel(_moreButton) { Background = Brushes.Transparent };
 
-            void Add(UIElement e, int priority, bool right = false)
-            {
-                OverflowPanel.SetPriority(e, priority);
-                OverflowPanel.SetAlignRight(e, right);
-                tools.Children.Add(e);
-            }
-
-            Add(Group(AddTool(Tool.Select, Icons.Select, "Select, move and resize (V)")), 100);
-            Add(Group(
-                AddTool(Tool.Arrow, Icons.Arrow, "Arrow (A)"),
-                AddTool(Tool.Line, Icons.Line, "Line (L)"),
-                AddTool(Tool.Rectangle, Icons.Rectangle, "Rectangle (R)"),
-                AddTool(Tool.Ellipse, Icons.Ellipse, "Ellipse (E)"),
-                AddTool(Tool.Pen, EditorIcons.Pen, "Freehand pen (P)"),
-                AddTool(Tool.Highlight, Icons.Highlight, "Highlight (H)")), 95);
-            Add(Group(
-                AddTool(Tool.Text, Icons.Text, "Text (T)"),
-                AddTool(Tool.Callout, EditorIcons.Callout, "Callout: text in a bubble with a tail you can drag (K)"),
-                AddTool(Tool.Step, Icons.Step, "Numbered step (N)"),
-                AddTool(Tool.Stamp, EditorIcons.Stamp, "Stamp (S)")), 85);
-            Add(Group(
-                AddTool(Tool.Blur, EditorIcons.Blur, "Blur to hide details (B)"),
-                AddTool(Tool.Pixelate, Icons.Pixelate, "Pixelate to hide details (X)"),
-                AddTool(Tool.Spotlight, EditorIcons.Spotlight, "Spotlight: dim everything else (G)"),
-                AddTool(Tool.Magnify, EditorIcons.Magnify, "Magnify: drag over the area to enlarge (M)")), 75);
+            var items = _toolbarItems;
+            items["select"] = AddTool(Tool.Select, Icons.Select, "Select, move and resize (V)");
+            items["arrow"] = AddTool(Tool.Arrow, Icons.Arrow, "Arrow (A)");
+            items["line"] = AddTool(Tool.Line, Icons.Line, "Line (L)");
+            items["rectangle"] = AddTool(Tool.Rectangle, Icons.Rectangle, "Rectangle (R)");
+            items["ellipse"] = AddTool(Tool.Ellipse, Icons.Ellipse, "Ellipse (E)");
+            items["pen"] = AddTool(Tool.Pen, EditorIcons.Pen, "Freehand pen (P)");
+            items["highlight"] = AddTool(Tool.Highlight, Icons.Highlight, "Highlight (H)");
+            items["text"] = AddTool(Tool.Text, Icons.Text, "Text (T)");
+            items["callout"] = AddTool(Tool.Callout, EditorIcons.Callout, "Callout: text in a bubble with a tail you can drag (K)");
+            items["step"] = AddTool(Tool.Step, Icons.Step, "Numbered step (N)");
+            items["stamp"] = AddTool(Tool.Stamp, EditorIcons.Stamp, "Stamp (S)");
+            items["blur"] = AddTool(Tool.Blur, EditorIcons.Blur, "Blur to hide details (B)");
+            items["pixelate"] = AddTool(Tool.Pixelate, Icons.Pixelate, "Pixelate to hide details (X)");
+            items["spotlight"] = AddTool(Tool.Spotlight, EditorIcons.Spotlight, "Spotlight: dim everything else (G)");
+            items["magnify"] = AddTool(Tool.Magnify, EditorIcons.Magnify, "Magnify: drag over the area to enlarge (M)");
+            items["crop"] = AddTool(Tool.Crop, Icons.Crop, "Crop (C)");
+            items["cutout"] = AddTool(Tool.CutOut, EditorIcons.CutOut, "Cut out a strip (U)");
             Button imageMenu = null, effectsMenu = null;
-            imageMenu = MenuButton(EditorIcons.ImageOps, "Image: resize, rotate, flip, trim", () => ShowImageMenu(MenuAnchor(imageMenu)));
-            effectsMenu = MenuButton(EditorIcons.Effects, "Effects: border, shadow, torn edges", () => ShowEffectsMenu(MenuAnchor(effectsMenu)));
-            Add(Group(
-                AddTool(Tool.Crop, Icons.Crop, "Crop (C)"),
-                AddTool(Tool.CutOut, EditorIcons.CutOut, "Cut out a strip (U)"),
-                imageMenu, effectsMenu), 55);
+            items["image"] = imageMenu = MenuButton(EditorIcons.ImageOps, "Image: resize, rotate, flip, trim", () => ShowImageMenu(MenuAnchor(imageMenu)));
+            items["effects"] = effectsMenu = MenuButton(EditorIcons.Effects, "Effects: border, shadow, torn edges", () => ShowEffectsMenu(MenuAnchor(effectsMenu)));
+            items["eyedropper"] = AddTool(Tool.Eyedropper, EditorIcons.Eyedropper, "Pick a colour from the image (I)");
             _redactButton = IconButton(EditorIcons.Redact, "Smart redact: hide emails, addresses and serial numbers", null);
             _redactButton.Click += async (s, e) => await SmartRedactAsync();
+            items["redact"] = _redactButton;
             _grabButton = IconButton(EditorIcons.GrabText, "Grab text: copy the text in this image", null);
             _grabButton.Click += async (s, e) => await GrabTextAsync();
-            Add(Group(AddTool(Tool.Eyedropper, EditorIcons.Eyedropper, "Pick a colour from the image (I)"), _redactButton, _grabButton), 30);
+            items["grabtext"] = _grabButton;
 
-            _undoButton = IconButton(Icons.Undo, "Undo (Ctrl+Z)", Undo);
-            _redoButton = IconButton(Icons.Redo, "Redo (Ctrl+Y)", Redo);
+            items["undo"] = _undoButton = IconButton(Icons.Undo, "Undo (Ctrl+Z)", Undo);
+            items["redo"] = _redoButton = IconButton(Icons.Redo, "Redo (Ctrl+Y)", Redo);
+            items["fit"] = IconButton(Icons.Fit, "Fit to window (Ctrl+0)", FitToWindow);
             var actual = new Button { Content = "1:1", ToolTip = "Actual pixels (Ctrl+1)", MinWidth = 40, Margin = new Thickness(2, 0, 2, 0) };
             actual.Click += (s, e) => SetZoom(1);
             AutomationName(actual, "Actual pixels");
-            Add(Group(_undoButton, _redoButton, IconButton(Icons.Fit, "Fit to window (Ctrl+0)", FitToWindow), actual), 65);
+            items["actual"] = actual;
 
-            // right end: theme and open go first, then Send to and Save as; Copy and Save always stay
-            _themeToggle = new ToggleButton { Style = (Style)Application.Current.Resources["Nc.Tool"], ToolTip = "Switch light or dark theme", Margin = new Thickness(12, 0, 4, 0) };
+            _themeToggle = new ToggleButton { Style = (Style)Application.Current.Resources["Nc.Tool"], ToolTip = "Switch light or dark theme", Margin = new Thickness(4, 0, 4, 0) };
             _themeToggle.Click += (s, e) => ToggleTheme();
             UpdateThemeToggle();
             AutomationName(_themeToggle, "Switch light or dark theme");
-            Add(_themeToggle, 10, right: true);
-            Add(IconButton(Icons.Folder, "Open an image or NoCap project in a new tab (Ctrl+O)", OpenWithDialog), 20, right: true);
+            items["theme"] = _themeToggle;
+            items["open"] = IconButton(Icons.Folder, "Open an image or NoCap project in a new tab (Ctrl+O)", OpenWithDialog);
+            items["clipboard"] = _clipboardButton = IconButton(EditorIcons.FromClipboard, "Open the picture on the clipboard in a new tab (Ctrl+V)", () => PasteAsTab());
+            AutomationName(_clipboardButton, "Open image from clipboard");
             Button capture = null;
             capture = new Button { Content = Icons.WithText(Icons.Camera, "Capture"), ToolTip = "Take a new capture; it opens here as a tab", Margin = new Thickness(2, 0, 6, 0) };
             capture.Click += (s, e) => ShowCaptureMenu(MenuAnchor(capture));
@@ -259,28 +252,32 @@ namespace NoCap.Editor
             _menuIcons[capture] = Icons.Camera;
             if (StartCapture == null) capture.Visibility = Visibility.Collapsed;
             _captureButton = capture;
-            Add(capture, 50, right: true);
+            items["capture"] = capture;
             Button send = null;
             send = new Button { Content = Icons.WithText(EditorIcons.Send, "Send to"), ToolTip = "Send the finished image to another app or place", Margin = new Thickness(2, 0, 6, 0) };
             send.Click += (s, e) => ShowSendTo(MenuAnchor(send));
             AutomationName(send, "Send to");
             _menuIcons[send] = EditorIcons.Send;
-            Add(send, 45, right: true);
+            items["send"] = send;
             var copy = new Button { Content = Icons.WithText(Icons.Copy, "Copy"), ToolTip = "Copy the finished image (Ctrl+C)", Margin = new Thickness(0, 0, 6, 0) };
             copy.Click += (s, e) => CopyToClipboard();
             AutomationName(copy, "Copy");
+            _menuIcons[copy] = Icons.Copy;
+            items["copy"] = copy;
             var saveAs = new Button { Content = Icons.WithText(Icons.Folder, "Save as"), ToolTip = "Save a copy, or a NoCap project that keeps the markup editable (Ctrl+Shift+S)", Margin = new Thickness(0, 0, 6, 0) };
             saveAs.Click += (s, e) => SaveAs();
             AutomationName(saveAs, "Save as");
             _menuIcons[saveAs] = Icons.Folder;
+            items["saveas"] = saveAs;
             var save = new Button { Content = Icons.WithText(Icons.Save, "Save"), Style = (Style)Application.Current.Resources["Nc.Primary"], ToolTip = "Save changes (Ctrl+S)" };
             save.Click += (s, e) => Save();
             AutomationName(save, "Save");
-            Add(copy, int.MaxValue, right: true);
-            Add(saveAs, 40, right: true);
-            Add(save, int.MaxValue, right: true);
-            var dock = tools;
-            bar.Child = dock;
+            _menuIcons[save] = Icons.Save;
+            items["save"] = save;
+
+            ApplyToolbarLayout();
+            InitToolbarCustomizing(bar);
+            bar.Child = _toolbarPanel;
             return bar;
         }
 

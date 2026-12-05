@@ -1,0 +1,175 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
+using NoCap.Capture;
+using NoCap.Editor;
+using NoCap.Ui;
+
+namespace NoCap
+{
+    // v0.1.5: the NoCap Editor's own icon and taskbar identity, Select at open, Open from clipboard, and the customisable toolbar.
+    internal static partial class SelfTest
+    {
+        private static void TestToolbarRelease(AppSettings settings)
+        {
+            EditorIcon();
+            ToolbarModel();
+            EditorToolbarLive(settings);
+        }
+
+        private static void EditorIcon()
+        {
+            var ico = BitmapDecoder.Create(new Uri(AppIcons.EditorIconUri), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            var sizes = ico.Frames.Select(f => f.PixelWidth).Distinct().OrderBy(x => x).ToList();
+            Check(new[] { 16, 24, 32, 48, 64, 128, 256 }.All(sizes.Contains), "the editor icon has every size (" + string.Join(", ", sizes) + ")");
+            Check(AppIcons.EditorIcon != null && AppIcons.WindowIcon != null && !ReferenceEquals(AppIcons.EditorIcon, AppIcons.WindowIcon), "the editor has its own icon, apart from NoCap's");
+            var a = ReadPixels(Frame(AppIcons.AppIconUri, 32));
+            var b = ReadPixels(Frame(AppIcons.EditorIconUri, 32));
+            int differ = 0;
+            for (int i = 0; i < a.Length; i++)
+            {
+                int d = 0;
+                for (int sh = 0; sh < 24; sh += 8) d += Math.Abs(((a[i] >> sh) & 255) - ((b[i] >> sh) & 255));
+                if (d > 60) differ++;
+            }
+            Check(differ > 32 * 32 / 6, "and it looks different at 32 px (" + differ + " pixels differ)");
+            Check(AppIcons.EditorTrayIcon(16) != null, "the tray's Open editor item gets the editor icon");
+            string file = AppIcons.EditorIconFile();
+            Check(file != null && File.Exists(file) && file.EndsWith("NoCapEditor.ico", StringComparison.OrdinalIgnoreCase), "Windows gets an editor icon file to show (" + file + ")");
+            Check(ExplorerVerb.IconValue(AppPaths.ExecutablePath) == "\"" + file + "\",0", "Edit with NoCap shows the editor icon");
+
+            const string key = @"Software\Classes\NoCapSelfTest\shell\NoCap.Edit";
+            try
+            {
+                ExplorerVerb.Add(AppPaths.ExecutablePath, key);
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key, true)) k.SetValue("Icon", "\"" + AppPaths.ExecutablePath + "\",0"); // as 0.1.4 made it
+                Check(ExplorerVerb.RefreshIcon(AppPaths.ExecutablePath, key), "an entry from an earlier NoCap gets the editor icon at start");
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key)) Check((k.GetValue("Icon") as string) == ExplorerVerb.IconValue(AppPaths.ExecutablePath), "and keeps it");
+                Check(!ExplorerVerb.RefreshIcon(AppPaths.ExecutablePath, key), "which is only done once");
+                Check(!ExplorerVerb.RefreshIcon(@"C:\Other\NoCap.exe", key), "an entry for another copy of NoCap is left alone");
+            }
+            finally { try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\NoCapSelfTest", false); } catch { } }
+        }
+
+        private static BitmapSource Frame(string uri, int size) =>
+            BitmapDecoder.Create(new Uri(uri), BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames.First(f => f.PixelWidth == size);
+
+        private static void ToolbarModel()
+        {
+            var (l, r) = ToolbarLayout.Normalize(null, null);
+            Check(l.SequenceEqual(ToolbarLayout.DefaultLeft) && r.SequenceEqual(ToolbarLayout.DefaultRight) && ToolbarLayout.IsDefault(l, r), "no saved layout gives NoCap's own toolbar");
+            Check(ToolbarLayout.DefaultLeft.Concat(ToolbarLayout.DefaultRight).Where(x => x != ToolbarLayout.Divider).OrderBy(x => x)
+                .SequenceEqual(ToolbarLayout.Catalog.Select(c => c.Id).OrderBy(x => x)), "the built-in toolbar shows every button once");
+            Check(ToolbarLayout.DefaultRight.SequenceEqual(new[] { "theme", "open", "clipboard", "capture", "send", "copy", "saveas", "save" }), "Open from clipboard sits next to Open");
+            Check(ToolbarLayout.Groups(ToolbarLayout.DefaultLeft).Count == 7, "the left side keeps its 7 groups");
+
+            (l, r) = ToolbarLayout.Normalize(new[] { "|", "Arrow", "bogus", "arrow", "|", "|", "text", "|" }, new[] { "copy" });
+            Check(l.SequenceEqual(new[] { "arrow", "|", "text" }), "a stored layout is cleaned: case, unknown buttons, repeats and spare dividers (" + string.Join(",", l) + ")");
+            Check(r.SequenceEqual(new[] { "copy", "save" }), "Save comes back if it went missing");
+            Check(ToolbarLayout.Unused(l, r).Contains("clipboard") && !ToolbarLayout.Unused(l, r).Contains("arrow"), "buttons not shown are listed as available");
+
+            var a = new System.Collections.Generic.List<string> { "a", "b", "c", "d" };
+            ToolbarLayout.Move(a, 0, a, 3);
+            Check(a.SequenceEqual(new[] { "b", "c", "a", "d" }), "dropping before a later button lands just before it");
+            var b = new System.Collections.Generic.List<string> { "x" };
+            ToolbarLayout.Move(a, 3, b, 0);
+            Check(a.SequenceEqual(new[] { "b", "c", "a" }) && b.SequenceEqual(new[] { "d", "x" }), "a button can move to the other side");
+        }
+
+        private static void EditorToolbarLive(AppSettings settings)
+        {
+            var savedLeft = settings.EditorToolbarLeft;
+            var savedRight = settings.EditorToolbarRight;
+            settings.EditorToolbarLeft = settings.EditorToolbarRight = null;
+            int saves = 0;
+            var editor = new EditorWindow(SampleImage(400, 300), null, "Toolbar", settings, () => saves++) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, ShowActivated = false, Width = 1900, Height = 700 };
+            ToolbarCustomizer customizer = null;
+            try
+            {
+                editor.Show();
+                for (int i = 0; i < 10; i++) Pump();
+                Check(editor.CurrentTool == Tool.Select, "the editor opens with Select, move and resize picked (his rule)");
+                Check(((System.Windows.Controls.Primitives.ToggleButton)editor.ToolbarItem("select")).IsChecked == true, "and its button shows as picked");
+                Check(editor.Icon == AppIcons.EditorIcon, "the editor window shows the editor icon");
+                var hwnd = new WindowInteropHelper(editor).Handle;
+                Check(EditorIdentity.Read(hwnd) == EditorIdentity.AppId, "it has its own taskbar identity (" + EditorIdentity.Read(hwnd) + ")");
+                Check((EditorIdentity.ReadRelaunchIcon(hwnd) ?? "").IndexOf("NoCapEditor.ico", StringComparison.OrdinalIgnoreCase) >= 0, "so a pinned or grouped editor shows the editor icon");
+
+                var shown = editor.ToolbarShown;
+                Check(shown.SequenceEqual(ToolbarLayout.DefaultLeft.Concat(ToolbarLayout.DefaultRight).Where(x => x != ToolbarLayout.Divider)), "the toolbar shows NoCap's own layout in order (" + shown.Count + " buttons)");
+
+                // Open from clipboard
+                ClipboardHelper.TrySetText("no picture here");
+                editor.RefreshClipboardButton();
+                Check(!editor.ClipboardButtonEnabled, "Open from clipboard is greyed out with only text on the clipboard");
+                int tabs = editor.TabCount;
+                ClipboardHelper.TrySetImage(SampleImage(80, 60));
+                for (int i = 0; i < 10; i++) Pump();   // the clipboard watcher wakes the button
+                Check(editor.ClipboardButtonEnabled, "and ready once a picture is copied");
+                Check(CaptureModes.ClipboardHasImage(), "a copied picture counts");
+                editor.InvokeFromMore((System.Windows.Controls.Button)editor.ToolbarItem("clipboard"));
+                for (int i = 0; i < 5; i++) Pump();
+                Check(editor.TabCount == tabs + 1, "clicking it opens the picture in a new tab");
+
+                // customising
+                customizer = editor.OpenToolbarCustomizer();
+                customizer.Left = -20000;
+                for (int i = 0; i < 10; i++) Pump();
+                Check(customizer.PanelOf(ToolbarCustomizer.Zone.Left).Children.OfType<System.Windows.Controls.Border>().Count() == ToolbarLayout.DefaultLeft.Count, "the customise window shows every button and divider of the left side");
+                Check(customizer.Available.SequenceEqual(new[] { ToolbarLayout.Divider }), "with nothing left over but a divider to drag in");
+
+                int idx = customizer.LeftSide.ToList().IndexOf("pen");
+                Check(customizer.MoveChip(ToolbarCustomizer.Zone.Left, idx, ToolbarCustomizer.Zone.Available, 0), "dragging Freehand pen off the toolbar works");
+                for (int i = 0; i < 3; i++) Pump();
+                Check(!editor.ToolbarShown.Contains("pen") && customizer.Available.Contains("pen"), "it leaves the editor's toolbar at once and waits under Available");
+                Check(settings.EditorToolbarLeft != null && !settings.EditorToolbarLeft.Contains("pen") && saves > 0, "and the layout is saved");
+                editor.SelectTool(Tool.Pen);
+                Check(editor.CurrentTool == Tool.Pen, "its shortcut still picks the tool");
+
+                customizer.MoveChip(ToolbarCustomizer.Zone.Available, customizer.Available.IndexOf("pen"), ToolbarCustomizer.Zone.Left, 0);
+                Check(customizer.LeftSide.First() == "pen" && editor.ToolbarShown.First() == "pen", "dragging it back to the front puts it first");
+                int clip = customizer.RightSide.ToList().IndexOf("clipboard");
+                customizer.MoveChip(ToolbarCustomizer.Zone.Right, clip, ToolbarCustomizer.Zone.Left, 1);
+                Check(customizer.LeftSide[1] == "clipboard" && editor.ToolbarShown[1] == "clipboard", "a button can cross from the right side to the left");
+                customizer.MoveChip(ToolbarCustomizer.Zone.Available, customizer.Available.IndexOf(ToolbarLayout.Divider), ToolbarCustomizer.Zone.Left, 1);
+                Check(customizer.LeftSide.Take(3).SequenceEqual(new[] { "pen", ToolbarLayout.Divider, "clipboard" }), "a divider can be dragged in to start a group");
+
+                int save = customizer.RightSide.ToList().IndexOf("save");
+                Check(!customizer.MoveChip(ToolbarCustomizer.Zone.Right, save, ToolbarCustomizer.Zone.Available, 0) && customizer.RightSide.Contains("save"), "Save can't be taken off");
+                Check(customizer.HintText.Contains("always stays"), "and the window says why");
+
+                customizer.Select(ToolbarCustomizer.Zone.Left, 2, focus: false);
+                customizer.Nudge(1);
+                Check(customizer.LeftSide[3] == "clipboard", "Move right (Ctrl+Right) moves the picked button one place");
+                customizer.Nudge(-1);
+                Check(customizer.LeftSide[2] == "clipboard", "and Move left brings it back");
+
+                // the narrow window still sends what doesn't fit to More
+                editor.Width = 640;
+                for (int i = 0; i < 10; i++) Pump();
+                Check(editor.ToolbarMoreShown && editor.ToolbarOverflow.Count > 0, "a customised toolbar still overflows into More when narrow");
+
+                // drop position from a point on screen
+                customizer.UpdateLayout();
+                Check(customizer.InsertIndexAt(ToolbarCustomizer.Zone.Left, new Point(0, 0)) == 0, "dropping at the start of a side lands first");
+                Check(customizer.InsertIndexAt(ToolbarCustomizer.Zone.Left, new Point(5000, 5000)) == customizer.LeftSide.Count, "dropping past the end lands last");
+
+                customizer.Reset();
+                Check(settings.EditorToolbarLeft == null && settings.EditorToolbarRight == null, "Reset to default forgets the custom layout");
+                editor.Width = 1900;
+                for (int i = 0; i < 5; i++) Pump();
+                Check(editor.ToolbarShown.SequenceEqual(shown), "and the editor's toolbar is back as it was");
+            }
+            finally
+            {
+                customizer?.Close();
+                editor.DiscardAndClose();
+                settings.EditorToolbarLeft = savedLeft;
+                settings.EditorToolbarRight = savedRight;
+            }
+        }
+    }
+}

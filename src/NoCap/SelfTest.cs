@@ -70,6 +70,7 @@ namespace NoCap
             Section("Library and text recognition", () => TestLibrary(settings));
             Section("Recording", () => TestRecording(settings));
             Section("Editor app, remote windows and scrolling", () => TestNextRelease(settings));
+            Section("Editor icon and toolbar", () => TestToolbarRelease(settings));
             Section("Windows and screenshots", () => TestWindows(app, settings, updates));
 
             Line("");

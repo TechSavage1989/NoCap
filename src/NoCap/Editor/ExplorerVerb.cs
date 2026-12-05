@@ -44,12 +44,37 @@ namespace NoCap.Editor
                 using (var k = Registry.CurrentUser.CreateSubKey(keyPath))
                 {
                     k.SetValue("", Label);
-                    k.SetValue("Icon", "\"" + exe + "\",0");
+                    k.SetValue("Icon", IconValue(exe));
                 }
                 using (var c = Registry.CurrentUser.CreateSubKey(keyPath + @"\command")) c.SetValue("", Command(exe));
                 return true;
             }
             catch (Exception ex) { Log.Warn("Couldn't add Edit with NoCap: " + ex.Message); return false; }
+        }
+
+        /// <summary>The menu entry's icon: the NoCap Editor icon file, or NoCap.exe's own icon when there is none.</summary>
+        public static string IconValue(string exe)
+        {
+            string ico = Ui.AppIcons.EditorIconFile();
+            return "\"" + (ico ?? exe) + "\",0";
+        }
+
+        /// <summary>An entry made by an earlier NoCap (with the capture icon) gets the editor icon; true when it changed.</summary>
+        public static bool RefreshIcon(string exe, string keyPath = KeyPath)
+        {
+            try
+            {
+                if (!string.Equals(Target(keyPath), exe, StringComparison.OrdinalIgnoreCase)) return false;
+                using (var k = Registry.CurrentUser.OpenSubKey(keyPath, true))
+                {
+                    if (k == null) return false;
+                    string want = IconValue(exe);
+                    if (string.Equals(k.GetValue("Icon") as string, want, StringComparison.OrdinalIgnoreCase)) return false;
+                    k.SetValue("Icon", want);
+                    return true;
+                }
+            }
+            catch (Exception ex) { Log.Warn("Couldn't update the Edit with NoCap icon: " + ex.Message); return false; }
         }
 
         public static bool Remove(string keyPath = KeyPath)
