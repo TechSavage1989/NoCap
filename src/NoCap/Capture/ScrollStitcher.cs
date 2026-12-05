@@ -520,7 +520,7 @@ namespace NoCap.Capture
             string note = "shift " + nearD + ", " + nearN + " rows with content, " + nearM + " differ, " + Math.Max(0, nearU) + " pinned (need " + minEvidence + ", at most "
                 + (int)(nearN * (1 - _o.MinMatch)) + " differing, " + minProof + " pinned), " + nearRuns + " differing spot(s)" + nearBad + ", bars " + nearLead + "/" + nearTrail
                 + ", header " + header + ", body " + body;
-            if (best.Shift <= 0) best.Note = note;
+            if (best.Shift <= 0) best.Note = note + PixelNote(prev, prevPlain, cur, curPlain, prevPx, curPx, left, right, header, body, nearD);
             return best;
         }
 
@@ -549,6 +549,27 @@ namespace NoCap.Capture
             }
             if (first < 0 || mismatched < 3) return 0;
             return last + 1;
+        }
+
+        /// <summary>For diagnosis: where the rows that differ at shift d differ (columns and how many pixels), a few of them.</summary>
+        private string PixelNote(ulong[] prev, bool[] prevPlain, ulong[] cur, bool[] curPlain, int[] prevPx, int[] curPx, int left, int right, int header, int body, int d)
+        {
+            if (prevPx == null || curPx == null || d <= 0) return "";
+            CompareRange(left, right, out int x0, out int x1);
+            var sb = new System.Text.StringBuilder("; where:");
+            int shown = 0;
+            for (int i = 0; i < body - d && shown < 10; i++)
+            {
+                int yp = header + d + i, yc = header + i;
+                if (prev[yp] == cur[yc] || (prevPlain[yp] && curPlain[yc])) continue;
+                int a = -1, b = -1, n = 0, pa = 0, ca = 0;
+                for (int x = x0; x < x1; x++)
+                    if (prevPx[yp * _w + x] != curPx[yc * _w + x]) { if (a < 0) { a = x; pa = prevPx[yp * _w + x]; ca = curPx[yc * _w + x]; } b = x; n++; }
+                sb.Append(" row ").Append(i).Append(" x ").Append(a).Append('-').Append(b).Append(" (").Append(n).Append(" px, ")
+                  .Append((ca & 0xFFFFFF).ToString("X6")).Append(" now, ").Append((pa & 0xFFFFFF).ToString("X6")).Append(" before);");
+                shown++;
+            }
+            return sb.ToString();
         }
 
         /// <summary>

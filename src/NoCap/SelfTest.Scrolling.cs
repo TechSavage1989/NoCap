@@ -468,7 +468,7 @@ namespace NoCap
                     try
                     {
                         var run = ScrollingCapture.RunAsync(area, hwnd, ScSettings(settings, preview), manual);
-                        if (preview) ScPumpUntil(() => run.IsCompleted || (seen != null && seen.Updates >= (manual ? 1 : 2)), 20000);
+                        if (preview) ScPumpUntil(() => run.IsCompleted || (seen != null && seen.ShownFrames >= (manual ? 1 : 2)), 20000);
                         else ScPumpFor(3000);
                         if (!run.IsCompleted) during(seen);
                         if (!ScPumpUntil(() => run.IsCompleted, 30000)) { Check(false, what + ": the capture ended"); ScPress(0x1B); ScPumpUntil(() => run.IsCompleted, 10000); return null; }
