@@ -592,7 +592,7 @@ namespace NoCap.Editor
             var dlg = new SaveFileDialog
             {
                 Title = "Save capture as",
-                Filter = "PNG image (*.png)|*.png|JPEG image (*.jpg)|*.jpg|Bitmap (*.bmp)|*.bmp",
+                Filter = ImageFiles.SaveDialogFilter,
                 FileName = _savedPath != null ? System.IO.Path.GetFileName(_savedPath) : ImageFiles.DefaultName("png"),
                 InitialDirectory = _savedPath != null ? System.IO.Path.GetDirectoryName(_savedPath) : _settings.EffectiveCaptureFolder,
                 AddExtension = true,
