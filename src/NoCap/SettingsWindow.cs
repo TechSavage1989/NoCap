@@ -55,6 +55,7 @@ namespace NoCap
             _pages["hotkeys"] = BuildHotkeys;
             _pages["updates"] = BuildUpdates;
             _pages["about"] = BuildAbout;
+            _pages["editor"] = () => NoCap.Editor.EditorSettingsPage.Build(S, _app.SaveSettingsSoon); // editor area
 
             BuildShell();
             Content = _root;
@@ -95,6 +96,7 @@ namespace NoCap
             AddNav("general", Icons.Gear, "General");
             AddNav("capture", Icons.Camera, "Capture");
             AddNav("hotkeys", Icons.Text, "Hotkeys");
+            AddNav("editor", Icons.Pixelate, "Editor"); // editor area
             AddNav("updates", Icons.Refresh, "App updates");
             AddNav("about", Icons.Check, "About");
 

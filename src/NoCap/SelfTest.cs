@@ -238,7 +238,7 @@ namespace NoCap
         {
             var red = (Color)ColorConverter.ConvertFromString("#E53935");
             var blue = (Color)ColorConverter.ConvertFromString("#1E88E5");
-            editor.AddAnnotation(new Annotation { Kind = Tool.Rectangle, A = new Point(262, 132), B = new Point(578, 236), Colour = red, Stroke = 4 });
+            editor.AddAnnotation(new Annotation { Kind = Tool.Rectangle, A = new Point(262, 132), B = new Point(578, 236), Colour = red, Stroke = 4, Shadow = true });
             editor.AddAnnotation(new Annotation { Kind = Tool.Arrow, A = new Point(720, 90), B = new Point(590, 160), Colour = red, Stroke = 5 });
             editor.AddAnnotation(new Annotation { Kind = Tool.Text, A = new Point(630, 56), B = new Point(630, 56), Colour = red, Stroke = 4, Text = "New this week" });
             editor.AddAnnotation(new Annotation { Kind = Tool.Highlight, A = new Point(250, 318), B = new Point(870, 346), Colour = (Color)ColorConverter.ConvertFromString("#FDD835"), Stroke = 4 });
@@ -246,6 +246,12 @@ namespace NoCap
             editor.AddAnnotation(new Annotation { Kind = Tool.Step, A = new Point(232, 330), B = new Point(232, 330), Colour = blue, Stroke = 4 });
             editor.AddAnnotation(new Annotation { Kind = Tool.Step, A = new Point(232, 404), B = new Point(232, 404), Colour = blue, Stroke = 4 });
             editor.AddAnnotation(new Annotation { Kind = Tool.Pixelate, A = new Point(640, 394), B = new Point(860, 418), Colour = red, Stroke = 4 });
+            editor.AddAnnotation(new Annotation { Kind = Tool.Blur, A = new Point(684, 240), B = new Point(862, 312), Colour = red, Stroke = 4 });
+            editor.AddAnnotation(new Annotation
+            {
+                Kind = Tool.Callout, A = new Point(18, 430), B = new Point(192, 500), Tail = new Point(560, 365), Text = "Disk nearly full: clean up first",
+                Colour = (Color)ColorConverter.ConvertFromString("#5D4037"), Fill = (Color)ColorConverter.ConvertFromString("#FFF59D"), Stroke = 2, FontPx = 14, Shadow = true,
+            });
         }
 
         private static int[] ReadPixels(BitmapSource src)

@@ -43,6 +43,7 @@ namespace NoCap
                 _mutex = new Mutex(true, MutexName, out bool first);
                 if (!first)
                 {
+                    if (ForwardFilesToRunningInstance(args)) return 0; // editor area: open .nocap/image paths in the running NoCap
                     try { EventWaitHandle.OpenExisting(SignalName).Set(); } catch { }
                     return 0;
                 }
@@ -112,7 +113,7 @@ namespace NoCap
                 return;
             }
 
-            bool startup = args.Contains("--startup");
+            bool startup = args.Contains("--startup") || HasEditorFileArg(args); // editor area: opening a file doesn't show Settings
             if (firstRun || args.Contains("--settings") || (!startup && updatedFrom == null && updateFailed == null)) ShowSettings();
             if (firstRun) Settings.Save();
             if (updatedFrom != null)
@@ -184,6 +185,8 @@ namespace NoCap
         public void OpenEditor(CaptureResult r)
         {
             var editor = new EditorWindow(r.Image, r.SavedPath, r.Title, Settings, SaveSettingsSoon);
+
+            if (EditorWindow.OpenAsTab(editor)) return; // editor area: joins an open editor as a tab when the setting allows
             editor.Show();
             editor.Activate();
             editor.Topmost = true; editor.Topmost = false; // bring in front of whatever was captured

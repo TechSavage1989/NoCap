@@ -336,7 +336,7 @@ namespace NoCap.Editor
             return b;
         }
 
-        private void RefreshSmartButtons()
+        internal void RefreshSmartButtons()
         {
             if (_redactButton != null) _redactButton.Visibility = EditorExtensions.SmartRedact != null ? Visibility.Visible : Visibility.Collapsed;
             if (_grabButton != null) _grabButton.Visibility = EditorExtensions.GrabText != null ? Visibility.Visible : Visibility.Collapsed;
