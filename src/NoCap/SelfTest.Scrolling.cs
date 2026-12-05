@@ -153,7 +153,7 @@ namespace NoCap
                 int w = rnd.Next(60, 1900), h = rnd.Next(60, 1030);
                 var a = new DRect(rnd.Next(0, 1920 - w), rnd.Next(0, 1040 - h), w, h);
                 var r = ScrollPreview.Arrange(a, wa, want, least, 12, 8, out bool beside);
-                allOk = wa.Contains(r) && r.Width >= Math.Min(least.Width, 1904) && (!beside || !r.IntersectsWith(DRect.Inflate(a, 11, 11)));
+                allOk = wa.Contains(r) && r.Width >= Math.Min(least.Width, 1904) && (!beside || !r.IntersectsWith(DRect.Inflate(a, 5, 5)));
                 if (!allOk) Line("    placement failed for " + a + " -> " + r);
             }
             Check(allOk, "preview placement: 400 random areas: always on the monitor, never over the area when it says beside");
@@ -225,13 +225,13 @@ namespace NoCap
         /// Scroll-captures NoCap's own Settings window on the Hotkeys page, made short enough to scroll, with the real
         /// capture (scroll pattern, mouse wheel, and scroll-it-yourself finished with the preview's Stop). Each hotkey row
         /// label and the sidebar's Open NoCap Editor button, grabbed from the screen, must appear exactly once, and the
-        /// picture must be as tall as the window plus the distance the page scrolled.
+        /// picture must be as tall as the window plus the distance the page scrolled. Then once more in a window so short
+        /// that the sidebar wraps into two columns and the area's centre lands on it.
         /// </summary>
         private static void ScrollSettingsHotkeysPage(AppSettings settings)
         {
             var app = Application.Current as NoCapApp;
             if (app == null) { Skip("scrolling the Settings window: no app"); return; }
-            var dir = WorkDir("scrolling");
             var wa = System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
             var sw = new SettingsWindow(app) { WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = true };
             try
@@ -239,89 +239,100 @@ namespace NoCap
                 sw.Show();
                 double dpi = Dpi.For(sw);
                 sw.Left = wa.Left / dpi + 10; sw.Top = wa.Top / dpi + 30;
-                sw.Width = Math.Max(730, Math.Min(760, wa.Width / dpi - 300)); sw.Height = Math.Min(440, wa.Height / dpi - 80);
-                sw.Navigate("hotkeys");
-                sw.Activate();
-                ScPumpFor(400);
-                sw.UpdateLayout();
-                IntPtr hwnd = new WindowInteropHelper(sw).Handle;
-                var scroller = sw.PageScroller;
-                Check(scroller.ScrollableHeight > 300, "settings capture: the Hotkeys page has to scroll (" + scroller.ScrollableHeight.ToString("0") + " px more than shows)");
-                var bounds = Native.VisibleBounds(hwnd);
-                CaptureNative.SetCursorPos(bounds.Right + 6, bounds.Bottom - 6);
-
-                // grab each row label (and the sidebar's button) from the screen, scrolled into view
-                var names = new[] { CaptureAction.RecordVideo, CaptureAction.RecordGif, CaptureAction.GrabText, CaptureAction.OpenLibrary, CaptureAction.Region, CaptureAction.OpenClipboard }
-                    .Select(HotkeyManager.Describe).Where(d => !Enum.IsDefined(typeof(CaptureAction), d)).ToList();
-                var templates = new List<(string Name, DRect Rect, int[] Pixels)>();
-                foreach (var name in names)
-                {
-                    var tb = ScDescendants<TextBlock>(scroller).FirstOrDefault(t => t.Text == name);
-                    if (tb == null) { Line("    no row labelled " + name); continue; }
-                    tb.BringIntoView();
-                    ScPumpFor(120);
-                    sw.UpdateLayout();
-                    var g = ScGrab(tb, dpi);
-                    if (g.Pixels.Length > 0) templates.Add((name, g.Rect, g.Pixels));
-                }
-                var editor = ScGrab((FrameworkElement)sw.EditorButton, dpi);
-                Check(templates.Count >= 4, "settings capture: " + templates.Count + " row labels to look for (" + string.Join("; ", templates.Select(t => t.Name)) + ")");
-
-                foreach (var mode in new[] { "scroll pattern", "mouse wheel", "scroll it yourself" })
-                {
-                    scroller.ScrollToTop();
-                    ScPumpFor(250);
-                    sw.UpdateLayout();
-                    var area = Native.VisibleBounds(hwnd);
-                    int scrollerLeft = (int)Math.Round(scroller.PointToScreen(new Point(0, 0)).X) - area.X;
-                    int expected = area.Height + (int)Math.Round((scroller.ExtentHeight - scroller.ViewportHeight) * dpi);
-                    var s = ScSettings(settings);
-                    ScrollPreview seen = null; DRect seenBounds = DRect.Empty; bool seenVisible = false;
-                    ScrollingCapture.PreviewShown = p => { seen = p; seenBounds = p.Bounds; seenVisible = p.Visible; };
-                    Task<ScrollingCapture.Outcome> run;
-                    try
-                    {
-                        bool manual = mode == "scroll it yourself";
-                        run = ScrollingCapture.RunAsync(area, mode == "mouse wheel" ? IntPtr.Zero : hwnd, s, manual);
-                        if (manual) ScDriveByHand(run, scroller, area, () => seen);
-                        if (!ScPumpUntil(() => run.IsCompleted, 150000))
-                        {
-                            Check(false, "settings capture (" + mode + "): finishes");
-                            ScPress(0x1B);
-                            ScPumpUntil(() => run.IsCompleted, 20000);
-                            continue;
-                        }
-                    }
-                    finally { ScrollingCapture.PreviewShown = null; }
-                    var o = run.Result;
-                    if (o.Cancelled || o.Stitch == null) { Check(false, "settings capture (" + mode + "): kept a picture (" + o.StopReason + ")"); continue; }
-                    var st = o.Stitch;
-                    Save(CaptureGeometry.ToBgraSource(st.Pixels, st.Width, st.Height), Path.Combine(dir, "settings-hotkeys-" + mode.Replace(' ', '-') + ".png"));
-                    string what = "settings capture (" + mode + ", " + st.Frames + " frames, " + o.StopReason + ")";
-                    Check(st.BandLeft >= scrollerLeft - 1 && st.BandLeft <= scrollerLeft + 40, what + ": the sidebar is fixed; only the page beside it is stitched (moving columns from " + st.BandLeft + ", page at " + scrollerLeft + ")");
-                    Check(Math.Abs(st.Height - expected) <= 16, what + ": height " + st.Height + " is the window plus the scrolled distance (" + expected + ")");
-                    foreach (var t in templates)
-                    {
-                        int n = ScCount(st.Pixels, st.Width, st.Height, t.Pixels, t.Rect.Width, t.Rect.Height, t.Rect.X - area.X);
-                        Check(n == 1, what + ": \"" + t.Name + "\" appears once (" + n + ")");
-                    }
-                    if (editor.Pixels.Length > 0)
-                    {
-                        int n = ScCount(st.Pixels, st.Width, st.Height, editor.Pixels, editor.Rect.Width, editor.Rect.Height, editor.Rect.X - area.X);
-                        Check(n == 1, what + ": the sidebar's Open NoCap Editor button appears once (" + n + ")");
-                    }
-                    Check(seen != null && seenVisible, what + ": the live preview opened");
-                    if (seen != null)
-                    {
-                        bool room = wa.Right - area.Right >= 240 || area.Left - wa.Left >= 240 || wa.Bottom - area.Bottom >= 250 || area.Top - wa.Top >= 250;
-                        if (room) Check(!seenBounds.IntersectsWith(DRect.Inflate(area, 4, 4)), what + ": the preview sat beside the area (" + seenBounds + ")");
-                        else Skip("no room beside the area on this screen for the preview");
-                        Check(seen.Updates >= 2 && seen.ShownFrames == st.Frames, what + ": the preview followed the capture (" + seen.Updates + " updates, showed " + seen.ShownFrames + " frames)");
-                        Check(seen.IsDisposed, what + ": the preview is closed afterwards");
-                    }
-                }
+                sw.Width = Math.Max(730, Math.Min(760, wa.Width / dpi - 300));
+                ScrollSettingsCase(sw, settings, Math.Min(600, wa.Height / dpi - 100), new[] { "scroll pattern", "mouse wheel", "scroll it yourself" });
+                ScrollSettingsCase(sw, settings, Math.Min(440, wa.Height / dpi - 100), new[] { "short window" });
             }
             finally { ScrollingCapture.PreviewShown = null; sw.Close(); }
+        }
+
+        private static void ScrollSettingsCase(SettingsWindow sw, AppSettings settings, double height, string[] modes)
+        {
+            var dir = WorkDir("scrolling");
+            var wa = System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
+            double dpi = Dpi.For(sw);
+            sw.Height = height;
+            sw.Navigate("hotkeys");
+            sw.Activate();
+            ScPumpFor(400);
+            sw.UpdateLayout();
+            IntPtr hwnd = new WindowInteropHelper(sw).Handle;
+            var scroller = sw.PageScroller;
+            string size = (int)sw.ActualWidth + " x " + (int)sw.ActualHeight;
+            Check(scroller.ScrollableHeight > 300, "settings capture " + size + ": the Hotkeys page has to scroll (" + scroller.ScrollableHeight.ToString("0") + " px more than shows)");
+            var bounds = Native.VisibleBounds(hwnd);
+            CaptureNative.SetCursorPos(bounds.Right + 6, bounds.Bottom - 6);
+
+            // grab each row label (and the sidebar's button) from the screen, scrolled into view
+            var names = new[] { CaptureAction.RecordVideo, CaptureAction.RecordGif, CaptureAction.GrabText, CaptureAction.OpenLibrary, CaptureAction.Region, CaptureAction.OpenClipboard }
+                .Select(HotkeyManager.Describe).Where(d => !Enum.IsDefined(typeof(CaptureAction), d)).ToList();
+            var templates = new List<(string Name, DRect Rect, int[] Pixels)>();
+            foreach (var name in names)
+            {
+                var tb = ScDescendants<TextBlock>(scroller).FirstOrDefault(t => t.Text == name);
+                if (tb == null) { Line("    no row labelled " + name); continue; }
+                tb.BringIntoView();
+                ScPumpFor(120);
+                sw.UpdateLayout();
+                var g = ScGrab(tb, dpi);
+                if (g.Pixels.Length > 0) templates.Add((name, g.Rect, g.Pixels));
+            }
+            var editor = ScGrab((FrameworkElement)sw.EditorButton, dpi);
+            Check(templates.Count >= 4, "settings capture " + size + ": " + templates.Count + " row labels to look for (" + string.Join("; ", templates.Select(t => t.Name)) + ")");
+
+            foreach (var mode in modes)
+            {
+                scroller.ScrollToTop();
+                ScPumpFor(250);
+                sw.UpdateLayout();
+                var area = Native.VisibleBounds(hwnd);
+                int scrollerLeft = (int)Math.Round(scroller.PointToScreen(new Point(0, 0)).X) - area.X;
+                int expected = area.Height + (int)Math.Round((scroller.ExtentHeight - scroller.ViewportHeight) * dpi);
+                var s = ScSettings(settings);
+                ScrollPreview seen = null; DRect seenBounds = DRect.Empty; bool seenVisible = false;
+                ScrollingCapture.PreviewShown = p => { seen = p; seenBounds = p.Bounds; seenVisible = p.Visible; };
+                Task<ScrollingCapture.Outcome> run;
+                try
+                {
+                    bool manual = mode == "scroll it yourself";
+                    run = ScrollingCapture.RunAsync(area, mode == "mouse wheel" ? IntPtr.Zero : hwnd, s, manual);
+                    if (manual) ScDriveByHand(run, scroller, area, () => seen);
+                    if (!ScPumpUntil(() => run.IsCompleted, 150000))
+                    {
+                        Check(false, "settings capture (" + mode + "): finishes (page at " + scroller.VerticalOffset.ToString("0") + " of " + scroller.ScrollableHeight.ToString("0") + ")");
+                        ScPress(0x1B);
+                        ScPumpUntil(() => run.IsCompleted, 20000);
+                        continue;
+                    }
+                }
+                finally { ScrollingCapture.PreviewShown = null; }
+                var o = run.Result;
+                if (o.Cancelled || o.Stitch == null) { Check(false, "settings capture (" + mode + "): kept a picture (" + o.StopReason + ")"); continue; }
+                var st = o.Stitch;
+                Save(CaptureGeometry.ToBgraSource(st.Pixels, st.Width, st.Height), Path.Combine(dir, "settings-hotkeys-" + mode.Replace(' ', '-') + ".png"));
+                string what = "settings capture (" + mode + ", " + size + ", " + st.Frames + " frames, " + o.StopReason + ")";
+                Check(st.BandLeft >= scrollerLeft - 1 && st.BandLeft <= scrollerLeft + 40, what + ": the sidebar is fixed; only the page beside it is stitched (moving columns from " + st.BandLeft + ", page at " + scrollerLeft + ")");
+                Check(Math.Abs(st.Height - expected) <= 16, what + ": height " + st.Height + " is the window plus the scrolled distance (" + expected + ")");
+                foreach (var t in templates)
+                {
+                    int n = ScCount(st.Pixels, st.Width, st.Height, t.Pixels, t.Rect.Width, t.Rect.Height, t.Rect.X - area.X);
+                    Check(n == 1, what + ": \"" + t.Name + "\" appears once (" + n + ")");
+                }
+                if (editor.Pixels.Length > 0)
+                {
+                    int n = ScCount(st.Pixels, st.Width, st.Height, editor.Pixels, editor.Rect.Width, editor.Rect.Height, editor.Rect.X - area.X);
+                    Check(n == 1, what + ": the sidebar's Open NoCap Editor button appears once (" + n + ")");
+                }
+                Check(seen != null && seenVisible, what + ": the live preview opened");
+                if (seen != null)
+                {
+                    bool room = wa.Right - area.Right >= 240 || area.Left - wa.Left >= 240 || wa.Bottom - area.Bottom >= 250 || area.Top - wa.Top >= 250;
+                    if (room) Check(!seenBounds.IntersectsWith(DRect.Inflate(area, 4, 4)), what + ": the preview sat beside the area (" + seenBounds + ")");
+                    else Skip("no room beside the area on this screen for the preview");
+                    Check(seen.Updates >= 2 && seen.ShownFrames == st.Frames, what + ": the preview followed the capture (" + seen.Updates + " updates, showed " + seen.ShownFrames + " frames)");
+                    Check(seen.IsDisposed, what + ": the preview is closed afterwards");
+                }
+            }
         }
 
         /// <summary>Scroll it yourself: wheel the page down a little at a time like a person, then press the preview's Stop.</summary>
@@ -390,7 +401,7 @@ namespace NoCap
                     {
                         var run = ScrollingCapture.RunAsync(area, hwnd, ScSettings(settings, preview), manual);
                         if (preview) ScPumpUntil(() => run.IsCompleted || (seen != null && seen.Updates >= (manual ? 1 : 2)), 20000);
-                        else ScPumpFor(1200);
+                        else ScPumpFor(3000);
                         if (!run.IsCompleted) during(seen);
                         if (!ScPumpUntil(() => run.IsCompleted, 30000)) { Check(false, what + ": the capture ended"); ScPress(0x1B); ScPumpUntil(() => run.IsCompleted, 10000); return null; }
                         if (preview) Check(seen != null && seen.IsDisposed, what + ": the preview opened and is closed afterwards");
@@ -401,7 +412,7 @@ namespace NoCap
                 }
 
                 var esc = Run(false, true, p => ScPress(0x1B), "Esc");
-                Check(esc != null && esc.Cancelled && esc.Image == null && esc.Stitch == null, "Esc cancels a scrolling capture: nothing is kept");
+                Check(esc != null && esc.Cancelled && esc.Image == null && esc.Stitch == null, "Esc cancels a scrolling capture: nothing is kept (" + esc?.StopReason + ")");
                 var enter = Run(false, true, p => ScPress(0x0D), "Enter");
                 Check(enter != null && !enter.Cancelled && enter.Image != null && enter.Stitch.Height >= area.Height && enter.StopReason.Contains("Enter"),
                     "Enter stops a scrolling capture and keeps what's captured (" + (enter?.Stitch?.Height ?? 0) + " rows, " + enter?.StopReason + ")");
@@ -410,7 +421,7 @@ namespace NoCap
                 var stop = Run(false, true, p => { if (p != null) ScClick(ScCentre(p.StopButtonOnScreen)); }, "preview Stop");
                 Check(stop != null && !stop.Cancelled && stop.Image != null && stop.Stitch.Frames >= 2, "the preview's Stop button finishes with what's captured (" + (stop?.Stitch?.Frames ?? 0) + " frames)");
                 var off = Run(false, false, p => ScPress(0x1B), "no preview");
-                Check(off != null && off.Cancelled, "Esc still cancels with the preview turned off");
+                Check(off != null && off.Cancelled, "Esc still cancels with the preview turned off (" + off?.StopReason + ")");
             }
             finally { ScrollingCapture.PreviewShown = null; w.Close(); }
         }

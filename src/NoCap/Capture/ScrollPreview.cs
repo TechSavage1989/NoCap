@@ -161,7 +161,7 @@ namespace NoCap.Capture
                     || ((r.Contains(centre) == best.Contains(centre)) && (Cover(r) < Cover(best) || (Cover(r) == Cover(best) && Away(r) > Away(best))));
                 if (better) best = r;
             }
-            beside = !best.IntersectsWith(area);
+            beside = !best.IntersectsWith(Rectangle.Inflate(area, gap / 2, gap / 2));   // clear of the area's outline too
             return best;
         }
 
@@ -298,7 +298,8 @@ namespace NoCap.Capture
             base.OnMouseUp(e);
             if (e.Button != MouseButtons.Left) return;
             int at = StopRect.Contains(e.Location) ? 1 : CancelRect.Contains(e.Location) ? 2 : 0;
-            if (at != 0 && at == _pressed)
+            // a press that began on the other button doesn't count; one Windows didn't report (a first click) does
+            if (at != 0 && (at == _pressed || _pressed == 0))
             {
                 if (at == 1) RequestStop(); else RequestCancel();
             }

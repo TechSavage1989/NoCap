@@ -95,7 +95,8 @@ namespace NoCap.Capture
         private sealed class Pass
         {
             public Rectangle Area;
-            public Point Center;
+            public Point Center;              // where the wheel turns
+            public List<Point> OtherSpots = new List<Point>();   // where else to try when the wheel there moves nothing
             public bool Horizontal;
             public ScrollPattern Pattern;
             public bool PatternUnproven;
@@ -113,18 +114,22 @@ namespace NoCap.Capture
             int maxLength = Math.Max(2000, Math.Min(100000, s.ScrollMaxLength <= 0 ? 20000 : s.ScrollMaxLength));
             var center = new Point(area.X + area.Width / 2, area.Y + area.Height / 2);
             Native.GetCursorPos(out var startCursor);
+            // keys count from the start, so an Esc while NoCap looks for what scrolls isn't lost
+            var control = new RunControl();
 
+            // the centre may be over a fixed part (a sidebar): look for what scrolls at a few spots, centre first
+            var spots = Spots(area);
             ScrollPattern vertical = null, horizontal = null;
             if (!manual && window != IntPtr.Zero)
             {
-                vertical = direction != "Right" ? await FindPatternAsync(window, center, false) : null;
-                horizontal = direction != "Down" ? await FindPatternAsync(window, center, true) : null;
+                if (direction != "Right") { var f = await FindPatternAsync(window, spots, false); vertical = f.Pattern; if (f.Pattern != null) center = f.At; }
+                if (direction != "Down") horizontal = (await FindPatternAsync(window, direction == "Right" ? spots : new List<Point> { center }, true)).Pattern;
             }
             if (window != IntPtr.Zero) Native.SetForegroundWindow(window);
 
             var marker = new AreaMarker(area, s.DimOutsideCaptureArea);
             marker.Show();
-            var control = new RunControl { Toast = new CaptureToast(new Size(340, 44)) };
+            control.Toast = new CaptureToast(new Size(340, 44));
             if (s.ShowScrollPreview)
             {
                 var preview = new ScrollPreview();
@@ -154,6 +159,7 @@ namespace NoCap.Capture
                 {
                     bool h = direction == "Right";
                     var pass = new Pass { Area = area, Center = center, Horizontal = h, Pattern = h ? horizontal : vertical, Delay = delay, StartCursor = startCursor, Control = control };
+                    pass.OtherSpots.AddRange(spots.Where(p => p != center));
                     if (pass.Pattern != null)
                     {
                         await Task.Run(() => TryScrollToStart(pass.Pattern, h));
@@ -172,7 +178,7 @@ namespace NoCap.Capture
                 marker.Dispose();
                 CaptureNative.SetCursorPos(startCursor.X, startCursor.Y);
             }
-            if (control.Cancel)
+            if (control.Cancel || outcome.Stitch == null)
             {
                 outcome.Cancelled = true;
                 outcome.Stitch = null;
@@ -188,15 +194,33 @@ namespace NoCap.Capture
             return outcome;
         }
 
-        private static async Task<ScrollPattern> FindPatternAsync(IntPtr window, Point center, bool horizontal)
+        /// <summary>Spots in the area to look for something that scrolls: the centre, then left, right, above and below it.</summary>
+        internal static List<Point> Spots(Rectangle a)
         {
-            var probe = Task.Run(() =>
+            var list = new List<Point>();
+            foreach (var (fx, fy) in new[] { (0.5, 0.5), (0.75, 0.5), (0.25, 0.5), (0.5, 0.3), (0.5, 0.7), (0.75, 0.3), (0.75, 0.7), (0.9, 0.5) })
             {
-                var chain = ElementProbe.Chain(window, center, 1500);
-                return ElementProbe.FindScrollable(chain, horizontal, out _);
-            });
-            if (await Task.WhenAny(probe, Task.Delay(2500)) == probe && !probe.IsFaulted) return probe.Result;
-            return null;
+                var p = new Point(a.X + (int)(a.Width * fx), a.Y + (int)(a.Height * fy));
+                if (!list.Contains(p)) list.Add(p);
+            }
+            return list;
+        }
+
+        /// <summary>The first spot where UI Automation finds something that scrolls this way, within about four seconds in all.</summary>
+        private static async Task<(ScrollPattern Pattern, Point At)> FindPatternAsync(IntPtr window, IList<Point> spots, bool horizontal)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            foreach (var at in spots)
+            {
+                if (clock.ElapsedMilliseconds > 4000) break;
+                var probe = Task.Run(() =>
+                {
+                    var chain = ElementProbe.Chain(window, at, 1500);
+                    return ElementProbe.FindScrollable(chain, horizontal, out _);
+                });
+                if (await Task.WhenAny(probe, Task.Delay(2500)) == probe && !probe.IsFaulted && probe.Result != null) return (probe.Result, at);
+            }
+            return (null, spots.Count > 0 ? spots[0] : Point.Empty);
         }
 
         private static StitchOptions Options(Rectangle area, bool horizontal, int maxLength)
@@ -241,6 +265,13 @@ namespace NoCap.Capture
                     // the element's own scrolling didn't move what was picked: use the mouse wheel instead
                     Log.Info("Scrolling capture: scroll pattern didn't move the area, using the mouse wheel");
                     p.Pattern = null; p.PatternUnproven = false;
+                }
+                else if (p.Pattern == null && stitcher.Frames == 1 && lastNotches > 0 && p.OtherSpots.Count > 0 && stitcher.IsUnmoved(px))
+                {
+                    // the wheel there moved nothing (it may be over a sidebar): try it somewhere else in the area
+                    p.Center = p.OtherSpots[0];
+                    p.OtherSpots.RemoveAt(0);
+                    Log.Info("Scrolling capture: the wheel moved nothing, trying it at " + p.Center);
                 }
                 else
                 {
