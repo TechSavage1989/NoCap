@@ -8,12 +8,29 @@ using System.Text;
 
 namespace NoCap
 {
+    /// <summary>Hotkey and tray actions. Numbers are grouped by feature area; never renumber (bindings are stored by name).</summary>
     public enum CaptureAction
     {
-        Region,
-        LastRegion,
-        FullScreen,
-        ActiveWindow,
+        Region = 0,
+        LastRegion = 1,
+        FullScreen = 2,
+        ActiveWindow = 3,
+
+        // capture modes
+        FixedRegion = 10,
+        DelayedRegion = 11,
+        MultiRegion = 12,
+        Scrolling = 13,
+        OpenFile = 14,
+        OpenClipboard = 15,
+
+        // recording
+        RecordVideo = 30,
+        RecordGif = 31,
+
+        // library and text
+        GrabText = 40,
+        OpenLibrary = 41,
     }
 
     [DataContract]

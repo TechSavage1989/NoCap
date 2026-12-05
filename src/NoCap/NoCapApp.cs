@@ -13,7 +13,7 @@ using NoCap.Updates;
 
 namespace NoCap
 {
-    internal sealed class NoCapApp : Application
+    internal sealed partial class NoCapApp : Application
     {
         private const string MutexName = @"Local\NoCap.SingleInstance.v1";
         private const string SignalName = @"Local\NoCap.ShowSettings.v1";
@@ -99,6 +99,7 @@ namespace NoCap
             Updates = new UpdateService(Settings);
             Updates.StateChanged += OnUpdateStateChanged;
             Updates.Start();
+            InitAreas();
 
             string updatedFrom = ArgValue(args, "--updated");
             string updateFailed = ArgValue(args, "--update-failed");
@@ -149,7 +150,11 @@ namespace NoCap
         public bool IsHotkeyAvailable(HotkeyGesture g) => _hotkeys.IsAvailable(g);
         public void SuspendHotkeys() => _hotkeys.UnregisterAll();
 
-        public void Capture(CaptureAction action, int delaySeconds = 0) => _pipeline.Run(action, delaySeconds);
+        public void Capture(CaptureAction action, int delaySeconds = 0)
+        {
+            if (ActionHandlers.TryGetValue(action, out var handler)) { handler(); return; }
+            _pipeline.Run(action, delaySeconds);
+        }
 
         public bool IsCapturing => _pipeline?.IsBusy == true;
 
@@ -159,6 +164,7 @@ namespace NoCap
             Settings = settings;
             Updates = updates;
             _hotkeys = new HotkeyManager();
+            InitAreas();
         }
 
         /// <summary>Closes every window (editors may ask to save) and exits so the update can replace NoCap. False when the user kept an editor open.</summary>
