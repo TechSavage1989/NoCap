@@ -6,8 +6,8 @@ namespace NoCap.Capture
 {
     /// <summary>
     /// Tells whether the region shortcut's key (PrtScn by default) is physically held, for hold to capture.
-    /// Windows doesn't report PrtScn as down to GetAsyncKeyState (it keeps the key for itself), so a real held PrtScn
-    /// always looked like a tap. A low-level keyboard hook does see its press and release. The hook runs on its own
+    /// A real held PrtScn could look like a tap: GetAsyncKeyState may not see the key as down on some keyboards, and
+    /// the shortcut can arrive only on release. A low-level keyboard hook sees its press and release either way. The hook runs on its own
     /// thread (so a busy UI can't make Windows drop it), looks only at the one key it was given, and keeps nothing but
     /// when that key went down and up. Every other key is passed on untouched and never read further.
     /// </summary>

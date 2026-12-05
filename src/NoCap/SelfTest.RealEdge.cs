@@ -92,8 +92,16 @@ namespace NoCap
                         picker.TestClick(new Point(inPage.X - vs.X, inPage.Y - vs.Y));
                         Check(picker.SelectedRegion.Width > 0 && picker.SelectedRegion != bounds && bounds.Contains(picker.SelectedRegion),
                             "a click in the page captures " + (smallest ? "the part" : "the page") + ", not the whole window (" + picker.SelectedRegion + ")");
+                        Line("  info elements loaded during this pick: " + (picker.ProbeTree?.LoadedNodes ?? 0));
                     }
                 }
+                // what UI Automation itself reports at the same point, for the log
+                var direct = ElementProbe.Chain(win, inPage, 3000);
+                Line("  info UI Automation chain at the point: " + string.Join(" > ", direct.Select(e => e.Label + " " + e.Bounds)));
+                IntPtr render = IntPtr.Zero;
+                Native.EnumChildWindows(win, (c, _) => { if (Native.IsWindowVisible(c) && Native.ClassName(c) == "Chrome_RenderWidgetHostHWND") { render = c; return false; } return true; }, IntPtr.Zero);
+                if (render != IntPtr.Zero)
+                    Line("  info UI Automation chain from the page's own window: " + string.Join(" > ", ElementProbe.Chain(render, inPage, 3000).Select(e => e.Label + " " + e.Bounds)));
             }
             catch (Exception ex) { Check(false, "real Edge window test ran (" + ex.GetType().Name + ": " + ex.Message + ")"); }
             finally

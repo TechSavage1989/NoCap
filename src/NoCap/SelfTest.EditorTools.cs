@@ -444,6 +444,7 @@ namespace NoCap
 
         private static void EditorUi(EditorWindow editor, AppSettings settings)
         {
+            if (editor.Width < 1000 || editor.Height < 680) { editor.Width = Math.Max(editor.Width, 1000); editor.Height = Math.Max(editor.Height, 680); Pump(); editor.UpdateLayout(); } // room for the layout checks (a small capture opens a small editor since 0.1.8)
             // every tool's panel builds, with and without a selection
             foreach (Tool t in Enum.GetValues(typeof(Tool)))
             {

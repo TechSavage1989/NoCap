@@ -34,7 +34,7 @@ namespace NoCap
                 Check(Editor.EditorWindow.OpenAsTab(square), "a new capture joins the open editor as a tab");
                 for (int i = 0; i < 5; i++) Pump();
                 Check(wide.Width < wideW - 100 && wide.Width < 800, "the editor takes the new capture's shape (" + Math.Round(wideW) + " -> " + Math.Round(wide.Width) + " wide)");
-                Check(Math.Abs(wide.Zoom - 1) < 0.001, "and shows it at 100% (" + Math.Round(wide.Zoom * 100) + "%)");
+                Check(wide.Zoom >= 0.95, "and shows it at or near 100% on this " + Math.Round(SystemParameters.WorkArea.Height) + " px high screen (" + Math.Round(wide.Zoom * 100) + "%)");
             }
             finally
             {

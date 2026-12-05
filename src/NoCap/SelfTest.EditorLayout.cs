@@ -46,6 +46,7 @@ namespace NoCap
 
         private static void EditorResize(EditorWindow editor, AppSettings settings)
         {
+            if (editor.Width < 1000 || editor.Height < 680) { editor.Width = Math.Max(editor.Width, 1000); editor.Height = Math.Max(editor.Height, 680); Pump(); editor.UpdateLayout(); } // room for the layout checks (a small capture opens a small editor since 0.1.8)
             double panel = settings.EditorPanelWidth, recent = settings.EditorRecentHeight;
             bool showRecent = settings.EditorShowRecent;
             try
