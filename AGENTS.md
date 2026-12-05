@@ -8,7 +8,7 @@ NoCap is a free Windows screenshot and screen-recording tool in the spirit of Sn
 ## Working with the owner
 - The owner never merges or releases by hand. Claude pushes, opens the PR, merges when checks are green, and publishes signed releases.
 - Messages that need the owner start with **⚠️ ACTION NEEDED:**; a published release starts with **🚀 PUBLISHED:**. Every message ends with a short status line.
-- v0.1.0 was published Dec 5 2026 with all of phase 1. Every later code change bumps the version; docs-only changes don't.
+- v0.1.0 was published Dec 5 2026 with all of phase 1, v0.1.1 the same day. Every later code change bumps the version; docs-only changes don't.
 
 ## Rules
 - Never re-run checks that already passed on unchanged code. Record what was verified, at which commit, in DEVELOPMENT_HANDOFF.md.
@@ -29,3 +29,6 @@ NoCap is a free Windows screenshot and screen-recording tool in the spirit of Sn
 - Builds on Linux too (`dotnet build -c Release` with `EnableWindowsTargeting`) but WPF can't run there; the self-test runs on the Windows CI runner.
 - `System.IO.Path` vs `System.Windows.Shapes.Path`, and WPF vs WinForms `Button`, `Keys`, `Application`: qualify the type.
 - The .NET SDK appends `+<commit>` to ProductVersion; compare only the part before `+`.
+- Region picker: never turn WinForms double buffering back on or invalidate the whole form per mouse move; that was the v0.1.0 lag. Add new overlay parts to `OverlayRects` so only their strips repaint.
+- Editor-only guides (selection, effect outlines) go on `_overlay`, never in `Annotation.Render`, so they never reach `RenderFinal` (saved and copied images).
+- Preset previews are cached by look (`ToolPreset.LookKey`); a change to how a tool renders needs no cache work, but a new look field must be added to `LookKey`.
