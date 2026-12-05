@@ -67,7 +67,10 @@ jobs:
           $zip = Join-Path $env:RUNNER_TEMP 'screenshots.zip'
           $files = Get-ChildItem $out -Recurse -Filter *.png | Where-Object { $_.Length -lt 400KB }
           $files | ForEach-Object { Write-Host ("{0}  {1} KB" -f $_.FullName.Substring($out.Length), [int]($_.Length / 1KB)) }
-          Compress-Archive -Path $files.FullName -DestinationPath $zip
+          $stage = Join-Path $env:RUNNER_TEMP 'screenshots'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          foreach ($f in $files) { Copy-Item $f.FullName (Join-Path $stage ($f.FullName.Substring($out.Length + 1) -replace '[\\/]', '__')) }
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
           Write-Host 'NOCAP-SCREENSHOTS-BEGIN'
           [Convert]::ToBase64String([IO.File]::ReadAllBytes($zip)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Host $_ }
           Write-Host 'NOCAP-SCREENSHOTS-END'
