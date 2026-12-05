@@ -14,9 +14,11 @@ namespace NoCap
 
     /// <summary>
     /// Full-screen region picker over a frozen copy of every monitor. Drag to select, click to take the highlighted
-    /// element (UI Automation: buttons, panes, a browser's page) or window. The mouse wheel or Tab walks up to the
+    /// element (UI Automation: buttons, panes, a browser's page; desktop icons, files and taskbar buttons on their own;
+    /// a shape found in the picture where nothing else answers) or window. The mouse wheel or Tab walks up to the
     /// parent element, Shift+Tab or wheel down back toward the child; Space or W switches to whole windows only. Arrow
-    /// keys nudge the pointer by a pixel (Shift: 10), Enter starts or ends a selection, Esc or right-click cancels.
+    /// keys nudge the pointer by a pixel (Shift: 10), Enter starts or ends a selection, Esc cancels, right-click (or
+    /// the menu key) opens a menu of other captures.
     /// Ctrl+drag (or <see cref="PickerMode.Multi"/>) collects several areas: Enter finishes, Backspace removes the last.
     /// <see cref="PickerMode.Fixed"/> shows a frame of <see cref="FixedSize"/> that follows the pointer; click to take it.
     /// Works in physical pixels, so mixed-DPI monitors line up.
@@ -61,6 +63,11 @@ namespace NoCap
         private readonly List<Rectangle> _multi = new List<Rectangle>();   // client coordinates
         private readonly Rectangle[] _monitors;
         private readonly List<SnapTarget> _screens;
+        private readonly List<SnapTarget> _desktopIcons;          // read once: the desktop doesn't change under a frozen screen
+        private readonly Dictionary<IntPtr, bool> _trayHosts = new Dictionary<IntPtr, bool>();
+        private Rectangle _blobBox = Rectangle.Empty, _blobClip = Rectangle.Empty;   // the last shape found in the picture (client coordinates)
+        private System.Windows.Controls.ContextMenu _menu;
+        private Point _menuPoint;                                 // screen point the menu was opened for
 
         private static readonly Color Accent = Color.FromArgb(0x08, 0xB9, 0xF2);
         private static readonly Color LabelBack = Color.FromArgb(235, 0x0d, 0x11, 0x19);
@@ -94,6 +101,7 @@ namespace NoCap
             ContentAreas.ClearCache();
             _smallestFirst = (System.Windows.Application.Current as NoCapApp)?.Settings?.PickSmallestPart ?? false;
             _targets = ScreenCapture.SnapTargets();
+            _desktopIcons = ListViewItems.DesktopIcons();
             _frozenSurface = DibSurface.From(frozen);
             _dimSurface = _frozenSurface.Veiled(Color.FromArgb(0x0d, 0x11, 0x19), 120);
             _back = new DibSurface(frozen.Width, frozen.Height);
@@ -179,7 +187,12 @@ namespace NoCap
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
-            if (e.Button == MouseButtons.Right) { Cancel(); return; }
+            if (e.Button == MouseButtons.Right)
+            {
+                // the menu opens on release, like Windows' own; a right press during a drag drops the drag
+                if (_dragging) { _dragging = false; UpdateCursor(e.Location, force: true); Invalidate(); }
+                return;
+            }
             if (e.Button != MouseButtons.Left) return;
             if (Mode == PickerMode.Fixed) { UpdateCursor(e.Location); FinishFixed(); return; }
             BeginDrag(e.Location);
@@ -187,6 +200,7 @@ namespace NoCap
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
+            if (e.Button == MouseButtons.Right) { if (!_dragging) ShowMenu(e.Location); return; }
             if (e.Button != MouseButtons.Left || !_dragging) return;
             EndDrag(e.Location);
         }
@@ -212,9 +226,22 @@ namespace NoCap
         protected override void OnKeyDown(KeyEventArgs e)
         {
             int step = e.Shift ? 10 : 1;
+            if (MenuOpen)
+            {
+                // the menu normally has the keyboard; if a key reaches the picker instead, Esc closes the menu only
+                if (e.KeyCode == Keys.Escape) { _menu.IsOpen = false; e.Handled = true; }
+                return;
+            }
             switch (e.KeyCode)
             {
                 case Keys.Escape: Cancel(); break;
+                case Keys.Apps:
+                    if (!_dragging) ShowMenu(_cursor);
+                    break;
+                case Keys.F10:
+                    if (!e.Shift) return;
+                    if (!_dragging) ShowMenu(_cursor);
+                    break;
                 case Keys.Space:
                 case Keys.W:
                     if (Mode == PickerMode.Fixed) break;
@@ -317,8 +344,92 @@ namespace NoCap
 
         private void Cancel()
         {
+            CloseMenu();
             DialogResult = DialogResult.Cancel;
             Close();
+        }
+
+        // ---------- right-click menu ----------
+
+        internal bool MenuOpen => _menu != null && _menu.IsOpen;
+
+        private void CloseMenu()
+        {
+            if (_menu != null && _menu.IsOpen) _menu.IsOpen = false;
+        }
+
+        /// <summary>Opens the right-click menu for a point (client coordinates).</summary>
+        private void ShowMenu(Point client)
+        {
+            CloseMenu();
+            _menuPoint = ToScreen(client);
+            var app = System.Windows.Application.Current as NoCapApp;
+            var s = app?.Settings;
+            var lr = s?.LastRegion;
+            var opts = new PickerMenu.Options
+            {
+                Settings = s,
+                WindowUnderPointer = TopAt(_menuPoint) != null,
+                HasLastRegion = lr != null && lr.Length == 4 && lr[2] >= 2 && lr[3] >= 2 && Rectangle.Intersect(new Rectangle(lr[0], lr[1], lr[2], lr[3]), _virtual).Width >= 2,
+                GrabText = app != null && app.ActionHandlers.ContainsKey(CaptureAction.GrabText),
+            };
+            try
+            {
+                var menu = PickerMenu.Build(opts, RunMenu);
+                menu.Closed += (x, e) =>
+                {
+                    if (_menu != menu) return;
+                    // give the keyboard back to the picker (Esc, Space, arrows) if it's still open
+                    if (!IsDisposed && Visible) { try { Activate(); Native.SetForegroundWindow(Handle); } catch (Exception ex) { Log.Warn("Picker focus after menu: " + ex.Message); } }
+                };
+                _menu = menu;
+                PickerMenu.Open(menu);
+            }
+            catch (Exception ex) { Log.Error("Picker menu couldn't open", ex); }
+        }
+
+        private void RunMenu(PickerMenuCommand cmd)
+        {
+            CloseMenu();
+            if (IsDisposed) return;
+            Log.Info("Picker menu: " + cmd);
+            switch (cmd)
+            {
+                case PickerMenuCommand.Region: return;   // keep selecting
+                case PickerMenuCommand.Cancel: Cancel(); return;
+                case PickerMenuCommand.FullScreen:
+                {
+                    var scope = (System.Windows.Application.Current as NoCapApp)?.Settings?.FullScreenScope;
+                    var r = scope == "AllMonitors" ? _virtual : ScreenAt(_menuPoint).Bounds;
+                    _pickedScreen = true; SelectedWindow = IntPtr.Zero; SelectedTitle = "Full screen";
+                    _dragging = false;
+                    Finish(ToClient(r));
+                    return;
+                }
+                case PickerMenuCommand.ThisWindow:
+                {
+                    var top = TopAt(_menuPoint);
+                    if (top == null) return;
+                    _pickedScreen = false; SelectedWindow = top.Handle; SelectedTitle = top.Title ?? "";
+                    _dragging = false;
+                    Finish(ToClient(top.Bounds));
+                    return;
+                }
+                case PickerMenuCommand.LastRegion:
+                {
+                    var lr = (System.Windows.Application.Current as NoCapApp)?.Settings?.LastRegion;
+                    if (lr == null || lr.Length != 4) return;
+                    var r = Rectangle.Intersect(new Rectangle(lr[0], lr[1], lr[2], lr[3]), _virtual);
+                    if (r.Width < 2 || r.Height < 2) return;
+                    _dragging = false;
+                    Finish(ToClient(r));
+                    return;
+                }
+            }
+            var follow = PickerMenu.FollowUp(cmd);
+            if (follow == null) return;
+            Cancel();
+            PickerMenu.RunAfter(follow.Value.action, follow.Value.delay);
         }
 
         private Rectangle ToClient(Rectangle screen) => new Rectangle(screen.X - _virtual.X, screen.Y - _virtual.Y, screen.Width, screen.Height);
@@ -366,11 +477,17 @@ namespace NoCap
         /// then panes and controls (UI Automation when it answered, child windows otherwise). Levels that would select
         /// the same pixels are merged.
         /// </summary>
-        internal static List<SnapTarget> BuildChain(Point p, SnapTarget screen, SnapTarget top, IList<ElementHit> hits, IEnumerable<SnapTarget> childWindows, SnapTarget part, bool windowMode)
+        internal static List<SnapTarget> BuildChain(Point p, SnapTarget screen, SnapTarget top, IList<ElementHit> hits, IEnumerable<SnapTarget> childWindows, SnapTarget part, bool windowMode,
+            bool trayHost = false, SnapTarget desktopItem = null)
         {
             var chain = new List<SnapTarget>();
             if (top == null || !Near(top.Bounds, screen.Bounds)) chain.Add(screen);
-            if (top == null) return chain;
+            if (top == null)
+            {
+                // the desktop: an icon under the pointer is the level inside the screen
+                if (desktopItem != null && !windowMode && desktopItem.Bounds.Contains(p)) AddNested(chain, desktopItem);
+                return chain;
+            }
             chain.Add(top);
             if (windowMode) return chain;
             if (hits != null && hits.Count >= 2)
@@ -379,7 +496,7 @@ namespace NoCap
                 {
                     var r = Rectangle.Intersect(hits[i].Bounds, top.Bounds);
                     if (r.Width < 4 || r.Height < 4 || !r.Contains(p)) continue;
-                    AddNested(chain, new SnapTarget { Handle = top.Handle, Bounds = r, Title = top.Title, Label = hits[i].Label });
+                    AddNested(chain, new SnapTarget { Handle = top.Handle, Bounds = r, Title = top.Title, Label = hits[i].Label, IsItem = PickerItems.IsItem(hits[i], trayHost) && r == hits[i].Bounds });
                 }
             }
             else
@@ -402,6 +519,10 @@ namespace NoCap
             if (chain == null || chain.Count == 0) return -1;
             int win = -1;
             for (int i = 0; i < chain.Count; i++) if (chain[i].IsTopLevel) { win = i; break; }
+            // one small item (a desktop icon, a file, a taskbar or tray button) is taken on its own, even inside a part of it
+            if (!smallestFirst)
+                for (int i = chain.Count - 1; i > win; i--)
+                    if (chain[i].IsItem) return i;
             if (win < 0) return chain.Count - 1;
             if (chain[win].IsPopup) return smallestFirst ? chain.Count - 1 : win;   // an open menu: the whole menu, items one turn of the wheel in
             var top = chain[win].Bounds;
@@ -429,7 +550,7 @@ namespace NoCap
             if (Near(t.Bounds, last.Bounds))
             {
                 // the same box: keep the more specific name, never replace the window or screen
-                if (!last.IsTopLevel && !last.IsScreen) chain[chain.Count - 1] = t;
+                if (!last.IsTopLevel && !last.IsScreen) { t.IsItem |= last.IsItem; chain[chain.Count - 1] = t; }
                 return;
             }
             if (!Inside(t.Bounds, last.Bounds)) return; // not inside its parent: an off-screen or overlapping element
@@ -514,12 +635,58 @@ namespace NoCap
             var children = top == null || _windowMode ? null : ChildWindowsOf(top);
             var part = _windowMode || (top?.IsPopup ?? false) ? null : WindowPart(top, screenPoint);
             _chainPoint = screenPoint;
-            _chain = BuildChain(screenPoint, ScreenAt(screenPoint), top, hits, children, part, _windowMode);
+            var icon = top == null && !_windowMode ? DesktopIconAt(screenPoint) : null;
+            _chain = BuildChain(screenPoint, ScreenAt(screenPoint), top, hits, children, part, _windowMode, IsTrayHost(top), icon);
+            if (top != null) AddDetected(screenPoint, top);
             int idx = keep.HasValue ? _chain.FindLastIndex(c => c.Bounds == keep.Value && c.Bounds.Contains(screenPoint)) : -1;
             if (idx < 0) _walked = false;
             _chainIndex = idx >= 0 ? idx : DefaultIndex(_chain, _smallestFirst);
             if (lookUp && top != null && !top.IsOwn && !top.IsPopup && !_windowMode) _probe?.Request(top.Handle, screenPoint);
         }
+
+        /// <summary>The desktop icon under the point (the smallest, if they overlap), or null.</summary>
+        private SnapTarget DesktopIconAt(Point screen)
+        {
+            SnapTarget best = null;
+            foreach (var i in _desktopIcons)
+                if (i.Bounds.Contains(screen) && (best == null || (long)i.Bounds.Width * i.Bounds.Height < (long)best.Bounds.Width * best.Bounds.Height)) best = i;
+            return best;
+        }
+
+        private bool IsTrayHost(SnapTarget top)
+        {
+            if (top == null) return false;
+            if (!_trayHosts.TryGetValue(top.Handle, out bool tray)) _trayHosts[top.Handle] = tray = PickerItems.IsTrayHost(Native.ClassName(top.Handle));
+            return tray;
+        }
+
+        /// <summary>
+        /// Where UI Automation gives nothing small under the pointer (an app that draws its own controls), the shape the
+        /// picture shows there (an icon and its label, a drawn button) becomes the smallest level: one wheel turn in.
+        /// </summary>
+        private void AddDetected(Point screenPoint, SnapTarget top)
+        {
+            if (!UseAutomation || _windowMode || Mode == PickerMode.Fixed || top.IsOwn || top.IsPopup || _chain.Count == 0) return;
+            var last = _chain[_chain.Count - 1];
+            if (last.IsItem || last.IsScreen) return;
+            if (!last.IsTopLevel && last.Bounds.Width <= 2 * VisualBlob.Reach && last.Bounds.Height <= 2 * VisualBlob.Reach) return;   // already a small part
+            var clip = ToClient(last.Bounds);
+            var p = new Point(screenPoint.X - _virtual.X, screenPoint.Y - _virtual.Y);
+            Rectangle box;
+            if (clip == _blobClip && _blobBox.Contains(p)) box = _blobBox;   // steady: anywhere inside the shape found last keeps it
+            else
+            {
+                try { box = VisualBlob.Find(_frozenSurface, p, clip); }
+                catch (Exception ex) { Log.Warn("Shape detection: " + ex.Message); box = Rectangle.Empty; }
+                if (!box.IsEmpty) { _blobBox = box; _blobClip = clip; }
+            }
+            if (box.IsEmpty) return;
+            var screenBox = ToScreen(box);
+            if (Near(screenBox, last.Bounds) || !Inside(screenBox, last.Bounds)) return;
+            _chain.Add(new SnapTarget { Handle = top.Handle, Bounds = screenBox, Title = top.Title, Label = DetectedLabel });
+        }
+
+        internal const string DetectedLabel = "Item (found in the picture)";
 
         private void OnProbeDone(IntPtr window, Point screenPoint, List<ElementHit> hits)
         {
@@ -833,11 +1000,16 @@ namespace NoCap
         internal ElementTree ProbeTree => _probe?.Tree;
         internal Point ChainPoint => _chainPoint;
         internal void TestProbe(IntPtr window, Point screenPoint, List<ElementHit> hits) => ApplyProbe(window, screenPoint, hits);
+        internal IReadOnlyList<SnapTarget> DesktopIcons => _desktopIcons;
+        internal System.Windows.Controls.ContextMenu TestMenu => _menu;
+        /// <summary>The same as a right-button release at the point (client coordinates).</summary>
+        internal void TestRightClick(Point client) { UpdateCursor(client); ShowMenu(client); }
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                try { CloseMenu(); } catch (InvalidOperationException) { }
                 _probe?.Dispose(); _probe = null;
                 _frozenSurface.Dispose(); _dimSurface.Dispose(); _back.Dispose();
                 _labelFont.Dispose(); _badgeFont.Dispose(); _monoFont.Dispose();

@@ -20,6 +20,7 @@ namespace NoCap
         public bool IsDesktop; // the desktop window: the picker offers the monitor instead
         public bool IsOwn;     // one of NoCap's own windows (its parts come from WPF, not UI Automation)
         public bool IsPopup;   // an open menu, drop-down list or tooltip (read before the picker covers the screen)
+        public bool IsItem;    // one small item (a desktop icon, list item, taskbar or tray button): highlighted first
     }
 
     /// <summary>GDI screen capture. Works from Windows 7 onwards on every monitor.</summary>
