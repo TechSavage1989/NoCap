@@ -56,6 +56,8 @@ namespace NoCap
             var grabText = Item("Grab text from a region", () => app.Capture(CaptureAction.GrabText));
             var library = Item("Library", () => app.Capture(CaptureAction.OpenLibrary));
             var editor = Item("Open editor", app.OpenEditorWindow);
+            var editorIcon = Ui.AppIcons.EditorTrayIcon(16);
+            if (editorIcon != null) { editor.Image = editorIcon.ToBitmap(); editorIcon.Dispose(); }
             menu.Items.Insert(menu.Items.IndexOf(delayed) + 1, grabText);
             menu.Items.Insert(menu.Items.IndexOf(grabText) + 2, library); // first item after the capture section
             menu.Items.Insert(menu.Items.IndexOf(library) + 1, editor);

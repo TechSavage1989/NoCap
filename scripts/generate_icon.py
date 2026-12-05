@@ -1,4 +1,5 @@
-"""Draws the NoCap icon (flat, no gradients) and writes assets/NoCap.png and assets/NoCap.ico.
+"""Draws the NoCap icons (flat, no gradients): the capture icon (assets/NoCap.png, assets/NoCap.ico) and the
+NoCap Editor icon (assets/NoCapEditor.png, assets/NoCapEditor.ico): same tile, a picture with an orange pencil.
 
 Usage: python3 scripts/generate_icon.py
 Needs Pillow. Each size is drawn at 8x and downsampled; 16-24 px use a simpler drawing.
@@ -41,13 +42,69 @@ def draw(size: int) -> Image.Image:
     return im.resize((size, size), Image.LANCZOS)
 
 
-def main() -> None:
-    sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-    images = [draw(n) for n in sizes]
+def draw_editor(size: int) -> Image.Image:
+    """The NoCap Editor icon: the same tile, a white picture (cyan hills) and an orange pencil across it."""
+    s = 8 * size
+    u = s / 256.0
+    im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    simple = size <= 24
+    border = (14 if simple else 9) * u
+    d.rounded_rectangle([4 * u, 4 * u, 252 * u, 252 * u], radius=40 * u, fill=CYAN)
+    d.rounded_rectangle([4 * u + border, 4 * u + border, 252 * u - border, 252 * u - border],
+                        radius=40 * u - border * 0.7, fill=NAVY)
+    # Picture: white sheet with cyan hills (and a sun when there is room).
+    x0, y0, x1, y1 = (46, 58, 180, 170) if not simple else (40, 52, 176, 168)
+    d.rounded_rectangle([x0 * u, y0 * u, x1 * u, y1 * u], radius=(10 if not simple else 8) * u, fill=WHITE)
+    if simple:
+        d.polygon([(x0 * u, y1 * u), (96 * u, 104 * u), (x1 * u, y1 * u)], fill=CYAN)
+    else:
+        m = 12
+        d.polygon([((x0 + m) * u, (y1 - m) * u), (86 * u, 110 * u), (116 * u, 140 * u), (136 * u, 120 * u),
+                   ((x1 - m) * u, (y1 - m) * u)], fill=CYAN)
+        d.ellipse([134 * u, 74 * u, 160 * u, 100 * u], fill=CYAN)
+    # Pencil from the bottom right towards the picture, outlined in navy so it reads over the sheet.
+    import math
+    ax, ay = (118, 136) if not simple else (112, 132)   # tip
+    bx, by = (214, 216) if not simple else (220, 222)   # end
+    ang = math.atan2(by - ay, bx - ax)
+    half = (17 if not simple else 24) * u
+    nx, ny = -math.sin(ang) * half, math.cos(ang) * half
+    tipl = (30 if not simple else 40) * u
+    cx, cy = ax * u + math.cos(ang) * tipl, ay * u + math.sin(ang) * tipl
+    ex, ey = bx * u, by * u
+    out = 7 * u
+    onx, ony = -math.sin(ang) * (half + out), math.cos(ang) * (half + out)
+    d.polygon([(ax * u - math.cos(ang) * out, ay * u - math.sin(ang) * out), (cx + onx, cy + ony),
+               (ex + onx + math.cos(ang) * out, ey + ony + math.sin(ang) * out),
+               (ex - onx + math.cos(ang) * out, ey - ony + math.sin(ang) * out), (cx - onx, cy - ony)], fill=NAVY)
+    d.polygon([(cx + nx, cy + ny), (ex + nx, ey + ny), (ex - nx, ey - ny), (cx - nx, cy - ny)], fill=ORANGE)
+    d.polygon([(ax * u, ay * u), (cx + nx, cy + ny), (cx - nx, cy - ny)], fill=WHITE)
+    if not simple:
+        lead = 0.4
+        lx, ly = ax * u + math.cos(ang) * tipl * lead, ay * u + math.sin(ang) * tipl * lead
+        d.polygon([(ax * u, ay * u), (lx + nx * lead, ly + ny * lead), (lx - nx * lead, ly - ny * lead)], fill=NAVY)
+        # Eraser band.
+        bandl = 22 * u
+        fx, fy = ex - math.cos(ang) * bandl, ey - math.sin(ang) * bandl
+        d.polygon([(fx + nx, fy + ny), (ex + nx, ey + ny), (ex - nx, ey - ny), (fx - nx, fy - ny)], fill=WHITE)
+    return im.resize((size, size), Image.LANCZOS)
+
+
+SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+
+
+def write(name: str, painter) -> None:
+    images = [painter(n) for n in SIZES]
     (ROOT / "assets").mkdir(exist_ok=True)
-    images[-1].save(ROOT / "assets" / "NoCap.png")
-    images[-1].save(ROOT / "assets" / "NoCap.ico", sizes=[(n, n) for n in sizes], append_images=images[:-1])
-    print("wrote assets/NoCap.png and assets/NoCap.ico", sizes)
+    images[-1].save(ROOT / "assets" / f"{name}.png")
+    images[-1].save(ROOT / "assets" / f"{name}.ico", sizes=[(n, n) for n in SIZES], append_images=images[:-1])
+    print(f"wrote assets/{name}.png and assets/{name}.ico", SIZES)
+
+
+def main() -> None:
+    write("NoCap", draw)
+    write("NoCapEditor", draw_editor)
 
 
 if __name__ == "__main__":

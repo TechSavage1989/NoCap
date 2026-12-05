@@ -120,6 +120,24 @@ namespace NoCap.Capture
         }
 
         /// <summary>The picture on the clipboard: PNG data (keeps transparency), a copied image file, or a plain bitmap. Null when there is none.</summary>
+        /// <summary>
+        /// True when the clipboard holds a picture (or a copied picture file), without decoding it, so the editor's
+        /// "Open from clipboard" button can be greyed out. A busy clipboard counts as yes: the click says if not.
+        /// </summary>
+        public static bool ClipboardHasImage()
+        {
+            try
+            {
+                var data = System.Windows.Clipboard.GetDataObject();
+                if (data == null) return false;
+                if (data.GetDataPresent("PNG") || data.GetDataPresent(System.Windows.DataFormats.Bitmap) || data.GetDataPresent(System.Windows.DataFormats.Dib)) return true;
+                if (data.GetDataPresent(System.Windows.DataFormats.FileDrop) && data.GetData(System.Windows.DataFormats.FileDrop) is string[] files)
+                    return files.Any(f => NoCap.Editor.EditorWindow.OpenableExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()) && !f.EndsWith(".nocap", StringComparison.OrdinalIgnoreCase));
+                return false;
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException || ex is OutOfMemoryException) { return true; }
+        }
+
         public static BitmapSource ReadClipboardImage(out string source)
         {
             source = "Clipboard";

@@ -128,6 +128,8 @@ namespace NoCap
         [DataMember(Order = 169)] public string EditorSeamLineColour { get; set; }
         [DataMember(Order = 170)] public int EditorSeamLineWidth { get; set; }
         [DataMember(Order = 171)] public List<string> EditorSavedColours { get; set; } // the colour picker's saved swatches
+        [DataMember(Order = 172)] public List<string> EditorToolbarLeft { get; set; }  // customised toolbar, left side (null: built-in layout)
+        [DataMember(Order = 173)] public List<string> EditorToolbarRight { get; set; } // customised toolbar, right side
         // ---- output (200-249) ----
         /// <summary>PDF page: "image" (the capture's size at 96 dpi), "a4" or "letter" (fitted and centred).</summary>
         [DataMember(Order = 200)] public string PdfPageSize { get; set; }

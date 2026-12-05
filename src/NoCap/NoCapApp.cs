@@ -92,6 +92,7 @@ namespace NoCap
             RetryHotkeysAfterStartup(RegisterHotkeys(showProblems: true));
             StartRemoteKeys();
             StartupRegistration.Sync(Settings.StartWithWindows);
+            NoCap.Editor.ExplorerVerb.RefreshIcon(AppPaths.ExecutablePath); // an entry from an earlier NoCap gets the editor icon
 
             // second launches ask this instance to show its settings
             var listener = new Thread(() =>
