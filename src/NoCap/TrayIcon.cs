@@ -11,10 +11,15 @@ namespace NoCap
         private readonly NoCapApp _app;
         private readonly ToolStripMenuItem _region, _last, _full, _window;
 
+        /// <summary>Test hooks: the tray menu and its Open editor item.</summary>
+        internal ContextMenuStrip TrayMenu { get; }
+        internal ToolStripMenuItem EditorItem { get; }
+
         public TrayIcon(NoCapApp app)
         {
             _app = app;
-            var menu = new ContextMenuStrip { ShowImageMargin = false };
+            var menu = new ContextMenuStrip { ShowImageMargin = true }; // room for the Open editor icon
+            TrayMenu = menu;
             _region = Item("Capture region", () => app.Capture(CaptureAction.Region));
             _last = Item("Capture last region", () => app.Capture(CaptureAction.LastRegion));
             _full = Item("Capture full screen", () => app.Capture(CaptureAction.FullScreen));
@@ -58,6 +63,9 @@ namespace NoCap
             var editor = Item("Open editor", app.OpenEditorWindow);
             var editorIcon = Ui.AppIcons.EditorTrayIcon(16);
             if (editorIcon != null) { editor.Image = editorIcon.ToBitmap(); editorIcon.Dispose(); }
+            editor.ImageScaling = ToolStripItemImageScaling.SizeToFit;
+            editor.Font = new Font(menu.Font, System.Drawing.FontStyle.Bold); // stands out from the capture items
+            EditorItem = editor;
             menu.Items.Insert(menu.Items.IndexOf(delayed) + 1, grabText);
             menu.Items.Insert(menu.Items.IndexOf(grabText) + 2, library); // first item after the capture section
             menu.Items.Insert(menu.Items.IndexOf(library) + 1, editor);

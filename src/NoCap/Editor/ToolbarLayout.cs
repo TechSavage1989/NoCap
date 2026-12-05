@@ -136,6 +136,15 @@ namespace NoCap.Editor
         /// Moves an item (or a new divider when id is "|" and fromIndex is -1) to a place in a side. Used by drag and
         /// drop and by the keyboard; returns the index it landed at.
         /// </summary>
+        /// <summary>The place nearest <paramref name="desired"/> where a divider can go (between two buttons, not beside another divider), or -1 when there's none.</summary>
+        public static int DividerSpot(IList<string> side, int desired)
+        {
+            for (int d = 0; d <= side.Count; d++)
+                foreach (int p in new[] { desired + d, desired - d })
+                    if (p > 0 && p < side.Count && side[p - 1] != Divider && side[p] != Divider) return p;
+            return -1;
+        }
+
         public static int Move(List<string> from, int fromIndex, List<string> to, int toIndex)
         {
             if (from == null || fromIndex < 0) throw new ArgumentException("nothing to move");

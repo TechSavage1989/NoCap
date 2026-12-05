@@ -1,7 +1,7 @@
 # Development handoff
 
 ## Current state
-- Next release: **v0.1.7** (Open NoCap Editor button in Settings). See `docs/releases/v0.1.7.md`.
+- Next release: **v0.1.7** (Open NoCap Editor in Settings, Add divider, colour picker field widths, tray editor icon). See `docs/releases/v0.1.7.md`.
 - Latest release: **v0.1.6** (Dec 5 2026, built and signed on SERVER2025): the editor's own icon and taskbar identity, drag and drop toolbar, Open from clipboard, Select at open. v0.1.5 was the TechSavageWorks move bridge (PR #6). Earlier: v0.1.4, v0.1.2, v0.1.1 (PR #4), v0.1.0 (98061b0). Every code change bumps `<Version>` in `src/NoCap/NoCap.csproj`.
 - Release assets: `NoCap.exe` (portable), `NoCap-Setup.exe` (per-user installer), `SHA256SUMS`; both programs signed by Azure Artifact Signing (CN=James Paull).
 - Repository: https://github.com/TechSavage1989/NoCap (public). Update feed: this repo's GitHub Releases.
@@ -86,6 +86,10 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 
 ## v0.1.7 notes
 - Settings sidebar: `SettingsWindow._editorButton` (docked at the bottom above the theme switch, right of it in the narrow layout) calls `NoCapApp.OpenEditorWindow`; Settings > Editor has the same button.
+- Add divider: `ToolbarCustomizer.AddDivider(afterId)` uses `ToolbarLayout.DividerSpot` (between two buttons, never beside another divider) and selects the new divider; the toolbar's right-click menu passes the clicked button from `EditorWindow.ToolbarItemAt`.
+- Colour picker: `SquareW` 244, Opacity box 54. The self-test types each field's widest value and checks the text box's extent fits its viewport.
+- Tray: `ShowImageMargin` was false, so no item could show an icon. Now true, and Open editor is bold with the editor icon.
+- Next (v0.1.8): open context menus, submenus and tooltips as capture targets without closing them, and window vs content detection across Win32, WPF, UWP/WinUI, Chromium/Electron, Office, Explorer and consoles. Needs a real-desktop check.
 
 ## Not yet verified
 - v0.1.6: the editor's own taskbar group and pinned icon on a real desktop (the window's identity is read back in the self-test), the Start menu shortcut icon after a real install, dragging chips with a real mouse (drop positions and moves are tested through the same code).

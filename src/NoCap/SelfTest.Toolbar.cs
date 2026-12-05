@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using NoCap.Capture;
 using NoCap.Editor;
@@ -19,6 +20,46 @@ namespace NoCap
             ToolbarModel();
             EditorToolbarLive(settings);
             SettingsOpensEditor();
+            TrayEditorItem();
+            ColourFieldsFit();
+        }
+
+        private static void ColourFieldsFit()
+        {
+            var picker = new ColourPicker(Colors.White, new System.Collections.Generic.List<string>(), null);
+            var w = new Window { Content = picker, SizeToContent = SizeToContent.WidthAndHeight, WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0 };
+            try
+            {
+                w.Show();
+                foreach (var pair in picker.FieldsWithWidestText)
+                {
+                    pair.Key.Text = pair.Value;
+                    w.UpdateLayout();
+                    Pump();
+                    var host = pair.Key.Template?.FindName("PART_ContentHost", pair.Key) as System.Windows.Controls.ScrollViewer;
+                    string name = System.Windows.Automation.AutomationProperties.GetName(pair.Key);
+                    Check(host != null && host.ViewportWidth > 0 && host.ExtentWidth <= host.ViewportWidth + 0.5,
+                        "the colour picker's " + name + " field shows \"" + pair.Value + "\" whole (" + (host == null ? "no host" : host.ExtentWidth.ToString("0.#") + " of " + host.ViewportWidth.ToString("0.#")) + ")");
+                }
+            }
+            finally { w.Close(); }
+        }
+
+        private static void TrayEditorItem()
+        {
+            var app = Application.Current as NoCapApp;
+            if (app == null) { Skip("tray editor item: no app"); return; }
+            var tray = app.Tray;
+            bool own = tray == null;
+            if (own) tray = new TrayIcon(app);
+            try
+            {
+                Check(tray.TrayMenu.ShowImageMargin, "the tray menu has room for icons (0.1.6 hid them)");
+                var item = tray.EditorItem;
+                Check(item != null && item.Image != null && item.Image.Width >= 16, "the tray's Open editor item shows the editor icon");
+                Check(item != null && item.Font.Bold, "and is bold so it stands out");
+            }
+            finally { if (own) tray.Dispose(); }
         }
 
         private static void SettingsOpensEditor()
@@ -202,6 +243,25 @@ namespace NoCap
                 customizer.UpdateLayout();
                 Check(customizer.InsertIndexAt(ToolbarCustomizer.Zone.Left, new Point(0, 0)) == 0, "dropping at the start of a side lands first");
                 Check(customizer.InsertIndexAt(ToolbarCustomizer.Zone.Left, new Point(5000, 5000)) == customizer.LeftSide.Count, "dropping past the end lands last");
+
+                // Add divider (0.1.7): a labelled button and the toolbar's right-click menu
+                customizer.Reset();
+                int dividersBefore = customizer.LeftSide.Count(x => x == ToolbarLayout.Divider);
+                Check(FindChildren<System.Windows.Controls.Button>(customizer).Any(x => System.Windows.Automation.AutomationProperties.GetName(x) == "Add divider" && x.IsVisible), "the customise window has an Add divider button");
+                Check(customizer.AddDivider(), "Add divider adds one");
+                int added = customizer.LeftSide.Count(x => x == ToolbarLayout.Divider);
+                Check(added == dividersBefore + 1 && settings.EditorToolbarLeft != null, "and it's saved on the left side (" + added + " dividers)");
+                var leftNow = customizer.LeftSide.ToList();
+                bool validSpots = true;
+                for (int i = 0; i < leftNow.Count; i++)
+                    if (leftNow[i] == ToolbarLayout.Divider && (i == 0 || i == leftNow.Count - 1 || leftNow[i - 1] == ToolbarLayout.Divider)) validSpots = false;
+                Check(validSpots, "it lands between two buttons, never at an end or beside another divider");
+                Check(customizer.HintText.StartsWith("Divider added"), "and the hint says to drag it into place (" + customizer.HintText + ")");
+                string afterId = customizer.LeftSide.First(x => x != ToolbarLayout.Divider);
+                Check(customizer.AddDivider(afterId) && customizer.LeftSide[customizer.LeftSide.ToList().IndexOf(afterId) + 1] == ToolbarLayout.Divider, "right-click > Add divider here puts one right after that button");
+                Check(editor.ToolbarItemAt(editor.ToolbarItem("save")) == "save", "the toolbar knows which button was right-clicked");
+                var full = new System.Collections.Generic.List<string> { "a", ToolbarLayout.Divider, "b" };
+                Check(ToolbarLayout.DividerSpot(full, 2) == -1 && ToolbarLayout.DividerSpot(new[] { "a", "b", "c" }, 3) == 2, "no divider goes where there's no room, and one past the end moves inside");
 
                 customizer.Reset();
                 Check(settings.EditorToolbarLeft == null && settings.EditorToolbarRight == null, "Reset to default forgets the custom layout");
