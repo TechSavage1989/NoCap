@@ -94,6 +94,16 @@ namespace NoCap
         [DataMember(Order = 106)] public bool ScrollHorizontal { get; set; }
         [DataMember(Order = 107)] public List<NoCap.Capture.CapturePreset> CapturePresets { get; set; }
         // ---- end capture modes ----
+        // editor (150-199)
+        [DataMember(Order = 150)] public bool EditorOpenInTabs { get; set; }
+        [DataMember(Order = 151)] public List<NoCap.Editor.QuickStyle> EditorStyles { get; set; }
+        [DataMember(Order = 152)] public List<string> EditorRecentColors { get; set; }
+        [DataMember(Order = 153)] public bool EditorShowRecent { get; set; }
+        [DataMember(Order = 154)] public string EditorFont { get; set; }
+        [DataMember(Order = 155)] public string EditorFill { get; set; }
+        [DataMember(Order = 156)] public bool EditorShadow { get; set; }
+        [DataMember(Order = 157)] public string EditorRedactStyle { get; set; }
+        [DataMember(Order = 158)] public double EditorFontSize { get; set; }
 
         public ExtensionDataObject ExtensionData { get; set; }
 
@@ -126,6 +136,12 @@ namespace NoCap
             ScrollMaxLength = 20000;
             ScrollStepDelayMs = 250;
             CapturePresets = NoCap.Capture.CapturePresets.Samples();
+            // editor
+            EditorOpenInTabs = true;
+            EditorShowRecent = true;
+            EditorFont = "Segoe UI";
+            EditorFill = "";
+            EditorRedactStyle = "Pixelate";
         }
 
         public static readonly IReadOnlyDictionary<CaptureAction, string> DefaultHotkeys = new Dictionary<CaptureAction, string>
