@@ -18,6 +18,7 @@ namespace NoCap
             TestOverlayFrames();
             TestOverlayChain();
             TestOverlayOnRealWindow();
+            TestOverlayOnOwnEditor(settings);
         }
 
         private static Bitmap Gradient(int w, int h)

@@ -130,6 +130,9 @@ namespace NoCap
         }
 
         private static RegionSelector _open;
+        private static IntPtr _openHandle;
+        /// <summary>The open picker's window (left out of what can be picked), or zero.</summary>
+        internal static IntPtr OpenHandle => _openHandle;
 
         /// <summary>Brings an open picker to the front, if there is one.</summary>
         public static void BringOpenToFront()
@@ -141,7 +144,7 @@ namespace NoCap
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            if (_open == this) _open = null;
+            if (_open == this) { _open = null; _openHandle = IntPtr.Zero; }
             base.OnFormClosed(e);
         }
 
@@ -149,6 +152,7 @@ namespace NoCap
         {
             base.OnShown(e);
             _open = this;
+            _openHandle = Handle;
             Bounds = _virtual;
             Activate();
             Native.SetForegroundWindow(Handle);
@@ -448,7 +452,8 @@ namespace NoCap
         {
             var keep = _walked ? Hover?.Bounds : null;
             var top = TopAt(screenPoint);
-            if (hits == null && top != null && !_windowMode && _probe != null) hits = _probe.Tree.Cached(top.Handle, screenPoint);
+            // NoCap's own windows: their parts were read from WPF up front, and UI Automation isn't asked about them
+            if (hits == null && top != null && !top.IsOwn && !_windowMode && _probe != null) hits = _probe.Tree.Cached(top.Handle, screenPoint);
             var children = top == null || _windowMode ? null : ChildWindowsOf(top);
             var part = _windowMode ? null : WindowPart(top, screenPoint);
             _chainPoint = screenPoint;
@@ -456,7 +461,7 @@ namespace NoCap
             int idx = keep.HasValue ? _chain.FindLastIndex(c => c.Bounds == keep.Value && c.Bounds.Contains(screenPoint)) : -1;
             if (idx < 0) _walked = false;
             _chainIndex = idx >= 0 ? idx : _chain.Count - 1;
-            if (lookUp && top != null && !_windowMode) _probe?.Request(top.Handle, screenPoint);
+            if (lookUp && top != null && !top.IsOwn && !_windowMode) _probe?.Request(top.Handle, screenPoint);
         }
 
         private void OnProbeDone(IntPtr window, Point screenPoint, List<ElementHit> hits)

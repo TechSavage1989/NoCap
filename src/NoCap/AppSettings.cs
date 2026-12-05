@@ -111,6 +111,9 @@ namespace NoCap
         [DataMember(Order = 159)] public List<NoCap.Editor.ToolPreset> EditorPresets { get; set; }      // only tools whose list the user changed
         [DataMember(Order = 160)] public List<NoCap.Editor.ToolPreset> EditorToolStyles { get; set; }   // each tool's current look
         [DataMember(Order = 161)] public bool EditorEffectOutlines { get; set; }
+        [DataMember(Order = 162)] public bool EditorAutoCopy { get; set; }      // copy the finished image after every change
+        [DataMember(Order = 163)] public double EditorPanelWidth { get; set; }  // the tool settings sidebar
+        [DataMember(Order = 164)] public double EditorRecentHeight { get; set; } // the recent captures strip
         // ---- output (200-249) ----
         /// <summary>PDF page: "image" (the capture's size at 96 dpi), "a4" or "letter" (fitted and centred).</summary>
         [DataMember(Order = 200)] public string PdfPageSize { get; set; }
@@ -139,6 +142,9 @@ namespace NoCap
         [DataMember(Order = 307)] public int GifMaxWidth { get; set; }
         [DataMember(Order = 308)] public int GifMaxSeconds { get; set; }
         [DataMember(Order = 309)] public bool GifDither { get; set; }
+        [DataMember(Order = 310)] public int GifColors { get; set; }
+        [DataMember(Order = 311)] public bool GifLoop { get; set; }
+        [DataMember(Order = 312)] public bool ReviewLoopPlayback { get; set; }
 
         public ExtensionDataObject ExtensionData { get; set; }
 
@@ -181,6 +187,9 @@ namespace NoCap
             EditorFill = "";
             EditorRedactStyle = "Pixelate";
             EditorEffectOutlines = true;
+            EditorAutoCopy = true;
+            EditorPanelWidth = 236;
+            EditorRecentHeight = 70;
             PdfPageSize = "image"; // output
             // library and text recognition
             GrabTextKeepLineBreaks = true;
@@ -198,6 +207,9 @@ namespace NoCap
             GifMaxWidth = 800;
             GifMaxSeconds = 30;
             GifDither = true;
+            GifColors = 256;
+            GifLoop = true;
+            ReviewLoopPlayback = true;
         }
 
         /// <summary>What holding the region shortcut does, or null when holding does nothing.</summary>

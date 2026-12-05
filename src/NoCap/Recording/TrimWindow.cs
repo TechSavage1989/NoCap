@@ -25,7 +25,7 @@ namespace NoCap.Recording
     /// saving a frame to the editor, Save / Save as (re-encoded with the edits), GIF export of an MP4, copy, show in
     /// folder and delete. A GIF recording is encoded into the captures folder as soon as the window opens.
     /// </summary>
-    internal sealed class TrimWindow : Window
+    internal sealed partial class TrimWindow : Window
     {
         private readonly NoCapApp _app;
         private readonly RecordingResult _r;
@@ -95,6 +95,16 @@ namespace NoCap.Recording
             _saveAs.Click += (s, e) => SaveAs();
             _save.Click += (s, e) => Save();
 
+            _gif = RecordingSettings.GifOutputOf(app.Settings);
+            _loop = new ToggleButton
+            {
+                Style = (Style)Application.Current.Resources["Nc.Tool"], Content = Icons.WithText(RecIcons.Loop, "Loop"), Margin = new Thickness(0, 0, 6, 0),
+                ToolTip = "Play the recording (or the selection) over and over (L)", IsChecked = app.Settings.ReviewLoopPlayback, BorderThickness = new Thickness(1),
+            };
+            _loop.SetResourceReference(Control.BorderBrushProperty, "Nc.Line");
+            AutomationProperties.SetName(_loop, "Loop playback");
+            _loop.Click += (s, e) => { _app.Settings.ReviewLoopPlayback = _loop.IsChecked == true; _app.SaveSettingsSoon(); };
+
             _timeline.Plan = _plan;
             _timeline.Scrubbed += t => { if (_playing) Pause(); Seek(t); };
             _timeline.SelectionChanged += (a, b) => { _in = a; _out = b; RefreshButtons(); };
@@ -121,7 +131,7 @@ namespace NoCap.Recording
         }
 
         private bool IsGif => _r.Kind == RecordingKind.Gif;
-        private string Signature => string.Join(";", _plan.Removed.Select(r => r.Start + "-" + r.End));
+        private string Signature => string.Join(";", _plan.Removed.Select(r => r.Start + "-" + r.End)) + (IsGif ? "|" + _gif.Key : "");
         private bool Dirty => Signature != _savedSignature;
 
         // ---------------- layout ----------------
@@ -180,6 +190,7 @@ namespace NoCap.Recording
 
             var editRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
             editRow.Children.Add(_play);
+            editRow.Children.Add(_loop);
             _timeText.FontFamily = (FontFamily)Application.Current.Resources["CodeFont"];
             _timeText.SetResourceReference(TextBlock.ForegroundProperty, "Nc.Text");
             var timeHost = new Border { Child = _timeText, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -194,8 +205,11 @@ namespace NoCap.Recording
             _timeline.Margin = new Thickness(-12, 10, -12, 0);
             DockPanel.SetDock(_timeline, Dock.Bottom);
 
+            var gifRow = BuildGifRow();
+            DockPanel.SetDock(gifRow, Dock.Bottom);
             root.Children.Add(statusRow);
             root.Children.Add(fileRow);
+            root.Children.Add(gifRow);
             root.Children.Add(editRow);
             root.Children.Add(_timeline);
 
@@ -308,6 +322,7 @@ namespace NoCap.Recording
             _folder.IsEnabled = fileReady;
             _delete.IsEnabled = idle;
             _frame.IsEnabled = idle;
+            RefreshGifControls(idle);
         }
 
         // ---------------- playback ----------------
@@ -322,6 +337,7 @@ namespace NoCap.Recording
             long last = kept[kept.Count - 1].End;
             long start = _plan.NextKept(_playhead);
             if (start >= last - 10_000) start = kept[0].Start; // at the end: from the start
+            if (LoopOn && LoopRange(out long ls, out long le) && (start < ls || start >= le - 10_000)) start = ls;
             _playing = true;
             _play.Content = Icons.WithText(RecIcons.Pause, "Pause");
             if (IsGif) { _playBase = start; _playWatch.Restart(); }
@@ -346,11 +362,19 @@ namespace NoCap.Recording
             if (_plan.IsRemoved(pos))
             {
                 long next = _plan.NextKept(pos);
-                if (next >= _plan.Duration) { pos = _plan.Duration; StopAtEnd(); }
+                if (next >= _plan.Duration) pos = _plan.Duration; // the loop check below restarts or stops
                 else if (IsGif) { _playBase += next - pos; pos = next; }
                 else { MediaDo(m => m.Position = TimeSpan.FromTicks(next)); pos = next; }
             }
-            if (pos >= _plan.Duration) { pos = _plan.Duration; StopAtEnd(); }
+            if (LoopOn && LoopRange(out long loopStart, out long loopEnd) && pos >= loopEnd)
+            {
+                // back to the start of the selection (or the recording) and keep playing
+                if (IsGif) { _playBase = loopStart; _playWatch.Restart(); }
+                else MediaDo(m => m.Position = TimeSpan.FromTicks(loopStart));
+                pos = loopStart;
+                LoopCount++;
+            }
+            else if (pos >= _plan.Duration) { pos = _plan.Duration; StopAtEnd(); }
             _playhead = pos;
             if (IsGif) ShowGifFrame(pos);
             SyncTimeline();
@@ -410,6 +434,7 @@ namespace NoCap.Recording
                 case Key.Home: Pause(); Seek(0); break;
                 case Key.End: Pause(); Seek(_plan.Duration); break;
                 case Key.I: SetIn(_playhead); break;
+                case Key.L when !(Keyboard.FocusedElement is TextBox): _loop.IsChecked = _loop.IsChecked != true; _app.Settings.ReviewLoopPlayback = _loop.IsChecked == true; _app.SaveSettingsSoon(); break;
                 case Key.O: SetOut(_playhead); break;
                 case Key.S when Keyboard.Modifiers == ModifierKeys.Control: if (_save.IsEnabled) Save(); break;
                 case Key.Escape: Close(); break;
@@ -486,12 +511,13 @@ namespace NoCap.Recording
         {
             var store = _r.Store;
             if (store == null) return;
-            bool dither = _app.Settings.GifDither;
+            var output = _gif.Copy();
             string path = _r.Path;
             var plan = new TrimPlan(_plan.Duration);
-            if (await RunBusy("Making the GIF...", (p, ct) => RecordingExport.StoreToGif(store, path, plan, dither, p, ct)))
+            if (await RunBusy("Making the GIF...", (p, ct) => RecordingExport.StoreToGif(store, path, plan, output, p, ct)))
             {
                 _gifEncoded = true;
+                if (!_plan.IsEdited && output.Key == _gif.Key) _savedSignature = Signature;
                 ReportToLibrary(path, "GIF");
                 SetStatus("Saved " + Path.GetFileName(path) + " in your captures folder.", warning: false);
                 UpdateInfo();
@@ -515,9 +541,9 @@ namespace NoCap.Recording
             string path = _r.Path;
             if (IsGif)
             {
-                var store = _r.Store; bool dither = _app.Settings.GifDither;
-                if (!await RunBusy("Saving the GIF...", (p, ct) => RecordingExport.StoreToGif(store, path, plan, dither, p, ct))) return false;
-                _savedSignature = Signature;
+                var store = _r.Store; var output = _gif.Copy(); string saved = Signature;
+                if (!await RunBusy("Saving the GIF...", (p, ct) => RecordingExport.StoreToGif(store, path, plan, output, p, ct))) return false;
+                _savedSignature = saved;
             }
             else
             {
@@ -556,13 +582,13 @@ namespace NoCap.Recording
             bool ok;
             if (IsGif)
             {
-                var store = _r.Store; bool dither = s.GifDither;
-                ok = await RunBusy("Saving the GIF...", (p, ct) => RecordingExport.StoreToGif(store, dest, plan, dither, p, ct));
+                var store = _r.Store; var output = _gif.Copy();
+                ok = await RunBusy("Saving the GIF...", (p, ct) => RecordingExport.StoreToGif(store, dest, plan, output, p, ct));
             }
             else if (dest.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
             {
-                string src = _r.Path; int fps = RecordingSettings.GifFps(s), width = RecordingSettings.GifMaxWidth(s); bool dither = s.GifDither;
-                ok = await RunBusy("Making the GIF...", (p, ct) => RecordingExport.Mp4ToGif(src, dest, plan, fps, width, dither, p, ct));
+                string src = _r.Path; var output = _gif.Copy();
+                ok = await RunBusy("Making the GIF...", (p, ct) => RecordingExport.Mp4ToGif(src, dest, plan, output, p, ct));
             }
             else
             {
@@ -582,8 +608,8 @@ namespace NoCap.Recording
             var s = _app.Settings;
             string src = _r.Path, dest = RecordingSettings.NextPath(s, "gif", _r.Started);
             var plan = _plan.Clone();
-            int fps = RecordingSettings.GifFps(s), width = RecordingSettings.GifMaxWidth(s); bool dither = s.GifDither;
-            if (await RunBusy("Making the GIF...", (p, ct) => RecordingExport.Mp4ToGif(src, dest, plan, fps, width, dither, p, ct)))
+            var output = _gif.Copy();
+            if (await RunBusy("Making the GIF...", (p, ct) => RecordingExport.Mp4ToGif(src, dest, plan, output, p, ct)))
             {
                 ReportToLibrary(dest, "GIF");
                 SetStatus("Saved " + Path.GetFileName(dest) + " next to the video.", warning: false);

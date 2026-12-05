@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 
@@ -68,18 +69,18 @@ namespace NoCap.Recording
             catch { TryDelete(temp); throw; }
         }
 
-        public static void Mp4ToGif(string source, string dest, TrimPlan plan, int gifFps, int maxWidth, bool dither, IProgress<double> progress, CancellationToken ct)
+        public static void Mp4ToGif(string source, string dest, TrimPlan plan, GifOutput output, IProgress<double> progress, CancellationToken ct)
         {
             string temp = TempBeside(dest, ".gif");
             try
             {
                 using (var reader = new Mp4Reader(source, decodeVideo: true, decodeAudio: false))
                 {
-                    GifSize(reader.Width, reader.Height, maxWidth, out int gw, out int gh);
-                    long step = 10_000_000L / Math.Max(1, gifFps);
+                    GifSize(reader.Width, reader.Height, output.MaxWidth, out int gw, out int gh);
+                    long step = 10_000_000L / Math.Max(1, output.Fps);
                     using (var fs = File.Create(temp))
                     {
-                        var gif = new GifEncoder(fs, gw, gh, new GifEncoderOptions { Dither = dither });
+                        var gif = new GifEncoder(fs, gw, gh, output.EncoderOptions());
                         long frameLength = 10_000_000L / Math.Max(1, (int)Math.Round(reader.Fps));
                         DecodedSample s;
                         while ((s = reader.ReadNext()) != null)
@@ -110,20 +111,24 @@ namespace NoCap.Recording
             catch { TryDelete(temp); throw; }
         }
 
-        public static void StoreToGif(GifFrameStore store, string dest, TrimPlan plan, bool dither, IProgress<double> progress, CancellationToken ct)
+        public static void StoreToGif(GifFrameStore store, string dest, TrimPlan plan, GifOutput output, IProgress<double> progress, CancellationToken ct)
         {
             string temp = TempBeside(dest, ".gif");
             try
             {
-                var frames = plan.MapFrames(store.Times, store.EndTime);
+                var frames = ResampleFrames(plan.MapFrames(store.Times, store.EndTime), output.Fps, store.Fps);
                 if (frames.Count == 0) throw new InvalidOperationException("Nothing is left to save: every part of the recording was cut.");
+                GifSize(store.Width, store.Height, output.MaxWidth, out int gw, out int gh);
                 using (var fs = File.Create(temp))
                 {
-                    var gif = new GifEncoder(fs, store.Width, store.Height, new GifEncoderOptions { Dither = dither });
+                    var gif = new GifEncoder(fs, gw, gh, output.EncoderOptions());
                     for (int i = 0; i < frames.Count; i++)
                     {
                         ct.ThrowIfCancellationRequested();
-                        gif.AddFrame(store.ReadPixels(frames[i].Key), frames[i].Value / 10_000.0);
+                        var pixels = gw == store.Width && gh == store.Height
+                            ? store.ReadPixels(frames[i].Key)
+                            : GifFrameStore.ToPixels(Scale(store.Read(frames[i].Key), store.Width, store.Height, gw, gh));
+                        gif.AddFrame(pixels, frames[i].Value / 10_000.0);
                         progress?.Report((i + 1.0) / frames.Count);
                     }
                     gif.Finish();
@@ -131,6 +136,29 @@ namespace NoCap.Recording
                 MoveInto(temp, dest);
             }
             catch { TryDelete(temp); throw; }
+        }
+
+        /// <summary>
+        /// Frames (index, length in ticks) at no more than <paramref name="fps"/>: the frame showing at each output tick,
+        /// held until the next one. Below the recorded rate this drops frames; at or above it the frames are kept as they are.
+        /// </summary>
+        public static List<KeyValuePair<int, long>> ResampleFrames(IList<KeyValuePair<int, long>> frames, int fps, int recordedFps)
+        {
+            var result = new List<KeyValuePair<int, long>>();
+            if (fps <= 0 || (recordedFps > 0 && fps >= recordedFps)) { result.AddRange(frames); return result; }
+            long step = 10_000_000L / fps, t = 0;
+            foreach (var f in frames)
+            {
+                long t0 = t, t1 = t + f.Value;
+                t = t1;
+                long ticks = CeilDiv(t1, step) - CeilDiv(t0, step); // output ticks inside [t0, t1)
+                if (ticks <= 0) continue;
+                long length = ticks * step;
+                if (result.Count > 0 && result[result.Count - 1].Key == f.Key)
+                    result[result.Count - 1] = new KeyValuePair<int, long>(f.Key, result[result.Count - 1].Value + length);
+                else result.Add(new KeyValuePair<int, long>(f.Key, length));
+            }
+            return result;
         }
 
         private static long CeilDiv(long a, long b) => a <= 0 ? -((-a) / b) : (a + b - 1) / b;

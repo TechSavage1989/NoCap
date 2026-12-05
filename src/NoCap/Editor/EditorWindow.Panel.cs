@@ -29,7 +29,7 @@ namespace NoCap.Editor
 
         private UIElement BuildPropertiesPanel()
         {
-            var host = new Border { Width = PanelWidth, BorderThickness = new Thickness(1, 0, 0, 0) };
+            var host = _panelHost = new Border { Width = PanelWidth, BorderThickness = new Thickness(1, 0, 0, 0) };
             host.SetResourceReference(Border.BackgroundProperty, "Nc.Panel");
             host.SetResourceReference(Border.BorderBrushProperty, "Nc.Line");
             DockPanel.SetDock(host, Dock.Right);

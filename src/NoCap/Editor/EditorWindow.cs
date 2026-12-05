@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Path = System.IO.Path;
@@ -112,7 +113,9 @@ namespace NoCap.Editor
             root.Children.Add(BuildToolbar());
             root.Children.Add(BuildStatusBar());
             root.Children.Add(BuildRecentStrip());
+            root.Children.Add(_recentSplitter = MakeSplitter(horizontal: true));
             root.Children.Add(BuildPropertiesPanel());
+            root.Children.Add(_panelSplitter = MakeSplitter(horizontal: false));
 
             _surface.Children.Add(_imageView);
             _surface.Children.Add(_layer);
@@ -303,7 +306,8 @@ namespace NoCap.Editor
             label.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
             DockPanel.SetDock(label, Dock.Left);
             dock.Children.Add(label);
-            dock.Children.Add(new ScrollViewer { Content = _recentPanel, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Height = 70 });
+            _recentScroller = new ScrollViewer { Content = _recentPanel, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Height = RecentHeight };
+            dock.Children.Add(_recentScroller);
             _recentHost.Child = dock;
             return _recentHost;
         }
@@ -350,10 +354,9 @@ namespace NoCap.Editor
         // ---------- sizing ----------
 
         private double DpiScale => Dpi.For(this);
-        private const double PanelWidth = 236;
 
-        private double ChromeWidth => 16 + 24 + 4 + PanelWidth + 1;
-        private double ChromeHeight => 32 + 48 + 28 + 24 + 8 + (_settings.EditorShowRecent ? 84 : 0) + (_docs.Count > 1 ? 36 : 0);
+        private double ChromeWidth => 16 + 24 + 4 + PanelWidth + 1 + SplitterSize;
+        private double ChromeHeight => 32 + 48 + 28 + 24 + 8 + (_settings.EditorShowRecent ? RecentHeight + 14 + SplitterSize : 0) + (_docs.Count > 1 ? 36 : 0);
 
         /// <summary>His rule: open at the capture's size; if it can't fit, keep its aspect ratio and fit the work area.</summary>
         private void SizeToCapture()
@@ -475,6 +478,48 @@ namespace NoCap.Editor
             bool was = _doc.Dirty;
             _doc.Dirty = true;
             if (!was) RefreshTabs();
+            QueueAutoCopy();
+        }
+
+        // ---------- copy after every change ----------
+
+        private DispatcherTimer _autoCopyTimer;
+        /// <summary>How many times the finished image was copied by itself (the self-test checks it).</summary>
+        internal int AutoCopyCount { get; private set; }
+
+        /// <summary>
+        /// When "Copy after every change" is on, the finished image goes to the clipboard a moment after each change,
+        /// so pasting always gives the latest version. Quick runs of changes (typing, nudging) copy once.
+        /// </summary>
+        private void QueueAutoCopy()
+        {
+            if (!_settings.EditorAutoCopy || _closing) return;
+            if (_autoCopyTimer == null)
+            {
+                _autoCopyTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(350) };
+                _autoCopyTimer.Tick += (s, e) => AutoCopyNow();
+            }
+            _autoCopyTimer.Stop();
+            _autoCopyTimer.Start();
+        }
+
+        internal void AutoCopyNow()
+        {
+            _autoCopyTimer?.Stop();
+            if (!_settings.EditorAutoCopy || _closing || _doc == null) return;
+            if (_mode != DragMode.None) { QueueAutoCopy(); return; } // still dragging: copy when the change is done
+            try
+            {
+                if (ClipboardHelper.TrySetImage(RenderFinal())) { AutoCopyCount++; ShowCopiedHint(); }
+                else Flash("Clipboard busy, the latest change isn't copied yet");
+            }
+            catch (Exception ex) { Log.Warn("Copy after change failed: " + ex.Message); }
+        }
+
+        private void ShowCopiedHint()
+        {
+            Flash("Copied");
+            _statusText.ToolTip = "Every change is copied to the clipboard. You can turn this off in Settings, Editor.";
         }
 
         private void Restore(EditorDocument.State s)
@@ -789,21 +834,24 @@ namespace NoCap.Editor
         {
             bool show = _settings.EditorShowRecent;
             _recentHost.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (_recentSplitter != null) _recentSplitter.Visibility = _recentHost.Visibility;
             _recentToggle.Content = show ? "Hide recent" : "Show recent";
             if (!show || (!force && (DateTime.Now - _recentLoaded).TotalSeconds < 2)) return;
             _recentLoaded = DateTime.Now;
             int gen = ++_recentGeneration;
             string folder = _settings.EffectiveCaptureFolder;
+            int decode = ThumbDecodeHeight;
+            _recentDecoded = decode;
             Task.Run(() =>
             {
                 List<(string, BitmapSource)> found;
-                try { found = FindRecent(folder); }
+                try { found = FindRecent(folder, decode); }
                 catch (Exception ex) { Log.Warn("Recent captures failed: " + ex.Message); return; }
                 Dispatcher.BeginInvoke(new Action(() => { if (!_closing && gen == _recentGeneration) ShowRecent(found); }));
             });
         }
 
-        internal static List<(string Path, BitmapSource Thumb)> FindRecent(string folder)
+        internal static List<(string Path, BitmapSource Thumb)> FindRecent(string folder, int decodeHeight = 56)
         {
             var result = new List<(string, BitmapSource)>();
             if (!Directory.Exists(folder)) return result;
@@ -830,7 +878,7 @@ namespace NoCap.Editor
                 try
                 {
                     BitmapSource thumb;
-                    if (ProjectFile.IsProject(f.FullName)) thumb = ProjectFile.Thumbnail(f.FullName, 56);
+                    if (ProjectFile.IsProject(f.FullName)) thumb = ProjectFile.Thumbnail(f.FullName, decodeHeight);
                     else
                     {
                         var bmp = new BitmapImage();
@@ -838,7 +886,7 @@ namespace NoCap.Editor
                         {
                             bmp.BeginInit();
                             bmp.CacheOption = BitmapCacheOption.OnLoad;
-                            bmp.DecodePixelHeight = 56;
+                            bmp.DecodePixelHeight = decodeHeight;
                             bmp.StreamSource = fs;
                             bmp.EndInit();
                         }
@@ -864,7 +912,7 @@ namespace NoCap.Editor
             }
             foreach (var (path, thumb) in items)
             {
-                var img = new Image { Source = thumb, Height = 52, MaxWidth = 120, Stretch = Stretch.Uniform };
+                var img = new Image { Source = thumb, Height = ThumbHeight, MaxWidth = ThumbHeight * 2.3, Stretch = Stretch.Uniform };
                 RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
                 var b = new Button { Content = img, Padding = new Thickness(3), Margin = new Thickness(0, 0, 6, 0), MinWidth = 0, MinHeight = 0, ToolTip = Path.GetFileName(path) + "\n" + Path.GetDirectoryName(path), Template = PopupMenu.FlatTemplate() };
                 AutomationName(b, "Open " + Path.GetFileName(path));
