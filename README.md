@@ -21,14 +21,14 @@ NoCap is for anyone who takes a lot of screenshots and wants Snagit-style captur
 - **Capture what you mean:** region with a magnifier and arrow-key nudge, the last region, a window or control, full screen, a fixed-size region, a delayed capture, several regions at once, or a scrolling capture of a long page. You can also open an image file or the clipboard in the editor.
 - **Point and click:** while you pick a region, NoCap highlights the window, title bar, menu bar or control under the pointer. Click once to take it, or turn the mouse wheel to step out to the whole window or screen.
 - **Hotkeys you choose:** press a combination to record it. NoCap warns when another app already owns it, including Windows 11's Snipping Tool on PrtScn. Hold the region shortcut for a scrolling capture (or another capture you choose).
-- **Edit straight away:** the editor opens at the capture's real size, or scaled to fit your screen at the same proportions, and follows the window as you resize it. Several captures can open as tabs.
-- **Mark it up:** arrows, lines, shapes, pen, highlighter, text, callouts, step numbers, stamps, spotlight, magnifier, blur and pixelate, crop and cut out, plus borders, shadows, torn edges, rotate and resize. Every tool has presets with live previews, and you can save your own. Blur, pixelate, spotlight and highlight areas get an editor-only outline so you can see where they are.
+- **Edit straight away:** the editor opens at the capture's real size, or scaled to fit your screen at the same proportions, and follows the window as you resize it. Several captures can open as tabs, and you can drag the tool sidebar and recent captures strip to the size you like.
+- **Mark it up:** arrows, lines, shapes, pen, highlighter, text, callouts, step numbers, stamps, spotlight, magnifier, blur and pixelate, crop and cut out (joined cleanly, or with a torn, wavy or lined seam you can adjust), plus borders, shadows, torn edges, rotate and resize. Every tool has presets with live previews, and you can save your own. Blur, pixelate, spotlight and highlight areas get an editor-only outline so you can see where they are.
 - **Hide private details:** Smart redact finds email addresses, IP and MAC addresses, phone and card numbers, keys and tokens in the picture and covers them for you to check.
 - **Grab text:** copy the text out of any part of the screen (Windows 10 and newer).
-- **Record the screen:** MP4 video with microphone and system sound, or an animated GIF, then trim it and save a frame as a picture.
+- **Record the screen:** MP4 video with microphone and system sound, or an animated GIF with quality presets (Small, Balanced, Smooth, Best), then trim it, loop it to check the timing, and save a frame as a picture.
 - **Library:** every capture and recording in one searchable place, with the app, window and web address it came from.
 - **Save and share your way:** PNG, JPG, BMP, TIFF, GIF, WebP or PDF, and Send to print, Outlook, Word, PowerPoint, OneNote or any program you choose, including Microsoft Store apps, each with its own icon. Keep markup editable by saving a `.nocap` project.
-- **Saved and copied:** every capture is saved under `Pictures\NoCap\yyyy-MM` and copied to the clipboard, unless you turn that off.
+- **Saved and copied:** every capture is saved under `Pictures\NoCap\yyyy-MM` and copied to the clipboard, unless you turn that off. Edits are copied again after every change, so the clipboard always holds the finished picture.
 - **Light, dark or system theme** with a sun and moon toggle.
 - **Safe updates:** NoCap tells you when a new version is out, downloads only when you ask, checks the download's hash and signature, and keeps your settings.
 

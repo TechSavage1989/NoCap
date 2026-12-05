@@ -24,6 +24,7 @@ namespace NoCap
             TestRecTrimPlan();
             TestRecAudio();
             TestRecSettings(settings);
+            TestRecGifOutput(dir);
             TestRecMp4(dir);
             TestRecRecorder(dir);
             TestRecWindows(settings, dir);
@@ -429,7 +430,7 @@ namespace NoCap
                     t = RecReadMp4(trimmed);
                     var keep = new TrimPlan(15_000_000);
                     keep.KeepOnly(0, 10_000_000);
-                    RecordingExport.Mp4ToGif(tone, gif, keep, 10, 160, true, null, CancellationToken.None);
+                    RecordingExport.Mp4ToGif(tone, gif, keep, new GifOutput { Fps = 10, MaxWidth = 160, Dither = true }, null, CancellationToken.None);
                 }
                 catch (Exception ex) { terr = ex; }
             }), 120000);
@@ -480,7 +481,7 @@ namespace NoCap
             var times = store.Times;
             Check(times.Count > 1 && times.Zip(times.Skip(1), (a, b) => b - a).All(d => d > 0), "frame times increase");
             string gif = Path.Combine(dir, "recorded.gif");
-            RecordingExport.StoreToGif(store, gif, new TrimPlan(end), true, null, CancellationToken.None);
+            RecordingExport.StoreToGif(store, gif, new TrimPlan(end), new GifOutput { Fps = 0, MaxWidth = 0, Dither = true }, null, CancellationToken.None);
             var g = RecDecodeGif(gif);
             Check(g.Frames.Count >= 1 && g.Width == 64 && Math.Abs(g.Delays.Sum() * 100_000L - end) <= 200_000, "recorded frames encode to a GIF of the same length (" + g.Delays.Sum() + " cs)");
             store.Delete();
@@ -528,6 +529,7 @@ namespace NoCap
             var review = Render(tw);
             Check(review.PixelWidth > 500, "review window renders");
             Save(review, Path.Combine(dir, "review-gif.png"));
+            TestRecReviewLoopAndQuality(tw, settings, path);
             tw.Close(); Pump();
             var sw = Stopwatch.StartNew();
             while (Directory.Exists(store.Folder) && sw.ElapsedMilliseconds < 5000) { Pump(); Thread.Sleep(20); }

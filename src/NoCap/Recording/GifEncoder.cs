@@ -10,8 +10,10 @@ namespace NoCap.Recording
         public bool Dither = true;
         /// <summary>One palette for every frame (at most 255 colours; the last slot is the transparent one). Null: a palette per frame.</summary>
         public uint[] GlobalPalette;
-        /// <summary>0 loops forever.</summary>
+        /// <summary>0 loops forever; a negative count writes no looping block, so the GIF plays once.</summary>
         public int LoopCount;
+        /// <summary>Most colours in a frame's palette (2 to 256). Fewer colours make a smaller file.</summary>
+        public int MaxColours = 256;
     }
 
     /// <summary>
@@ -84,10 +86,13 @@ namespace NoCap.Recording
                 _out.WriteByte(0x70);
                 _out.WriteByte(0); _out.WriteByte(0);
             }
-            // NETSCAPE2.0 looping extension
-            _out.WriteByte(0x21); _out.WriteByte(0xFF); _out.WriteByte(11);
-            Write(Encoding.ASCII.GetBytes("NETSCAPE2.0"));
-            _out.WriteByte(3); _out.WriteByte(1); WriteShort(Math.Max(0, Math.Min(65535, _options.LoopCount))); _out.WriteByte(0);
+            // NETSCAPE2.0 looping extension (left out to play once: a count of 1 would play twice in most viewers)
+            if (_options.LoopCount >= 0)
+            {
+                _out.WriteByte(0x21); _out.WriteByte(0xFF); _out.WriteByte(11);
+                Write(Encoding.ASCII.GetBytes("NETSCAPE2.0"));
+                _out.WriteByte(3); _out.WriteByte(1); WriteShort(Math.Min(65535, _options.LoopCount)); _out.WriteByte(0);
+            }
         }
 
         /// <summary>Adds a frame shown for <paramref name="durationMs"/>. Pixels are Width x Height, 0xAARRGGBB with alpha ignored.</summary>
@@ -134,7 +139,7 @@ namespace NoCap.Recording
             }
             else
             {
-                int max = anyUnchanged ? 255 : 256;
+                int max = Math.Min(Math.Max(2, Math.Min(256, _options.MaxColours)), anyUnchanged ? 255 : 256);
                 var exactColours = GifQuantizer.ExactColors(rect, n, max, i => changed[i]);
                 exact = exactColours != null;
                 var palette = exactColours ?? GifQuantizer.BuildPalette(rect, n, max, i => changed[i]);

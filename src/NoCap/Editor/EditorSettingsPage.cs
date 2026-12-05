@@ -23,7 +23,8 @@ namespace NoCap.Editor
             page.Children.Add(Card("Windows and tabs",
                 Check("Open new captures as tabs in an open editor", "Otherwise every capture gets its own editor window.", s.EditorOpenInTabs, v => { s.EditorOpenInTabs = v; save?.Invoke(); }),
                 Check("Show recent captures under the image", "Thumbnails of the newest files in your captures folder. Click one to open it in a tab.", s.EditorShowRecent, v => { s.EditorShowRecent = v; save?.Invoke(); }),
-                Check("Outline blur, pixelate, spotlight and highlight areas", "A dashed line in the editor only, so you can see where they are. It's never saved or copied with the picture.", s.EditorEffectOutlines, v => { s.EditorEffectOutlines = v; save?.Invoke(); })));
+                Check("Outline blur, pixelate, spotlight and highlight areas", "A dashed line in the editor only, so you can see where they are. It's never saved or copied with the picture.", s.EditorEffectOutlines, v => { s.EditorEffectOutlines = v; save?.Invoke(); }),
+                Check("Copy the picture after every change", "The finished image goes to the clipboard a moment after each edit, so pasting always gives the latest version without pressing Copy.", s.EditorAutoCopy, v => { s.EditorAutoCopy = v; save?.Invoke(); })));
 
             var redact = new WrapPanel();
             foreach (var (value, text) in new[] { ("Pixelate", "Pixelate"), ("Blur", "Blur") })
