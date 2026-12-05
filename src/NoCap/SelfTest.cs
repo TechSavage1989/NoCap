@@ -146,7 +146,7 @@ namespace NoCap
             Check(s.AutoSave && s.JpegQuality == 90, "missing fields get defaults");
             s.JpegQuality = 80;
             s.Save();
-            string saved = File.ReadAllText(AppPaths.SettingsFile);
+            string saved = System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(AppPaths.SettingsFile), @"\s+", "");   // the file is indented
             Check(saved.Contains("FutureFeature") && saved.Contains("\"Level\":3") && saved.Contains("FutureFlag"), "unknown fields from a newer version survive a save");
             Check(saved.Contains("\"SchemaVersion\":9"), "a newer schema number is never lowered");
             Check(AppSettings.Load().JpegQuality == 80, "save then load round-trips");
@@ -398,14 +398,20 @@ namespace NoCap
             public Func<HttpRequestMessage, HttpResponseMessage> Respond;
             public int Calls;
             public readonly List<string> Seen = new List<string>();
+            public int DelayMs;     // > 0 answers asynchronously after this long, like a real network
             public FakeHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) { Respond = respond; }
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
             {
-                Calls++;
-                Seen.Add(request.RequestUri + (request.Headers.TryGetValues("If-None-Match", out var v) ? " If-None-Match=" + string.Join(",", v) : ""));
+                if (DelayMs > 0) return Task.Run(async () => { await Task.Delay(DelayMs); return Answer(request); });
+                return Task.FromResult(Answer(request));
+            }
+            private HttpResponseMessage Answer(HttpRequestMessage request)
+            {
+                Interlocked.Increment(ref Calls);
+                lock (Seen) Seen.Add(request.RequestUri + (request.Headers.TryGetValues("If-None-Match", out var v) ? " If-None-Match=" + string.Join(",", v) : ""));
                 var r = Respond(request);
                 if (r.RequestMessage == null) r.RequestMessage = request;
-                return Task.FromResult(r);
+                return r;
             }
         }
 
@@ -448,7 +454,7 @@ namespace NoCap
                 Check(handler.Calls == calls, "Retry-After is honoured: no request until it expires");
 
                 // single flight: two checks at once make one request
-                var single = new FakeHandler(req => { Thread.Sleep(200); return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(ReleaseJson("v9.1.0", "")) }; });
+                var single = new FakeHandler(req => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(ReleaseJson("v9.1.0", "")) }) { DelayMs = 300 };
                 using (var svc2 = new UpdateService(settings.Clone(), single))
                 {
                     var t1 = svc2.CheckAsync(true); var t2 = svc2.CheckAsync(false);
@@ -527,7 +533,7 @@ namespace NoCap
             {
                 Wait(svc.CheckAsync(true));
                 Wait(svc.DownloadAsync());
-                Check(svc.State.Kind == UpdateKind.Error && svc.State.Message.Contains("unexpected address"), "an asset link outside NoCap's releases is refused");
+                Check(svc.State.Kind == UpdateKind.Error && svc.State.Message.Contains("unexpected address"), "an asset link outside NoCap's releases is refused: " + svc.State.Message);
             }
 
             // 4. correct checksum: progress reported, then the version check catches a wrong build

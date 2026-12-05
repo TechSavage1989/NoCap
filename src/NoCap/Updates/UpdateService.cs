@@ -391,6 +391,8 @@ namespace NoCap.Updates
             {
                 if (!NetworkInterface.GetIsNetworkAvailable()) throw new UpdateException("You're offline. Connect to the internet and try again.");
                 if (asset.Size <= 0 || asset.Size > MaxDownloadBytes) throw new UpdateException("The release lists an unexpected download size.");
+                CheckAssetUrl(asset);       // refuse a foreign link before fetching anything
+                CheckAssetUrl(sumsAsset);
 
                 var s = _state.Copy(); s.Kind = UpdateKind.Downloading; s.DownloadedBytes = 0; s.SizeBytes = asset.Size; s.Message = null;
                 Publish(s);

@@ -487,7 +487,7 @@ namespace NoCap
             _hotkeyBoxes[action] = box;
 
             var reset = new Button { Content = "Reset", Style = (Style)Application.Current.Resources["Nc.Link"], ToolTip = "Back to " + DefaultDisplay(action) };
-            reset.Click += (s, e) => ApplyHotkey(action, AppSettings.DefaultHotkeys[action]);
+            reset.Click += (s, e) => ApplyHotkey(action, DefaultGesture(action));
             var clear = new Button { Content = "Clear", Style = (Style)Application.Current.Resources["Nc.Link"], ToolTip = "No shortcut for this" };
             clear.Click += (s, e) => ApplyHotkey(action, "");
 
@@ -501,8 +501,10 @@ namespace NoCap
             return sp;
         }
 
-        private static string DefaultDisplay(CaptureAction a) =>
-            HotkeyGesture.TryParse(AppSettings.DefaultHotkeys[a], out var g) ? g.DisplayText : AppSettings.DefaultHotkeys[a];
+        private static string DefaultGesture(CaptureAction a) => AppSettings.DefaultHotkeys.TryGetValue(a, out var g) ? g ?? "" : "";
+
+        private static string DefaultDisplay(CaptureAction a) => string.IsNullOrEmpty(DefaultGesture(a)) ? "none" :
+            HotkeyGesture.TryParse(DefaultGesture(a), out var g) ? g.DisplayText : DefaultGesture(a);
 
         private void StartRecording(TextBox box)
         {
