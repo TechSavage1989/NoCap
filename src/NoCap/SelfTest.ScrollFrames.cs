@@ -1,0 +1,169 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NoCap.Capture;
+
+namespace NoCap
+{
+    /// <summary>
+    /// Scrolling capture: the stitcher fed with synthetic windows (pure, no screen). Each window has a fixed header and
+    /// footer, a fixed sidebar with a button at its bottom, and a page scrolling beside it whose cards repeat the same
+    /// edge and blank rows, the layout that made James's capture of the Hotkeys page repeat the sidebar and rows.
+    /// </summary>
+    internal static partial class SelfTest
+    {
+        private const int SfW = 120, SfH = 100, SfHeader = 10, SfFooter = 10, SfSide = 30, SfBar = 4;
+        private const int SfView = SfH - SfHeader - SfFooter;   // 80 rows of page visible
+        private const int SfPage = 300;
+        private const int SfWhite = unchecked((int)0xFFFFFFFF), SfEdge = unchecked((int)0xFFC8D0DC), SfPanel = unchecked((int)0xFF151D29),
+            SfLine = unchecked((int)0xFF273348), SfFoot = unchecked((int)0xFF336699), SfButton = unchecked((int)0xFF1765C5);
+
+        /// <summary>Different on every row and along it: "text" that can only be in one place.</summary>
+        private static int SfUnique(int x, int y) => unchecked((int)(0xFF000000u | (((uint)(y + 7) * 2654435761u) ^ ((uint)(x + 3) * 40503u)) & 0x00FFFFFFu));
+
+        /// <summary>
+        /// A page of cards 25 rows apart: two edge rows, then blank rows with the card's side edges (identical in every
+        /// card), and 8 rows of text. With <paramref name="sameText"/> every card's text is the same, so nothing in the
+        /// page says where a view belongs.
+        /// </summary>
+        private static int SfPagePx(int x, int y, bool sameText)
+        {
+            int r = y % 25;
+            if (r < 2) return SfEdge;
+            if (x == 3 || x == 80) return SfEdge;
+            if (r >= 5 && r < 13 && x >= 10 && x < 70) return SfUnique(x, sameText ? r : y);
+            return SfWhite;
+        }
+
+        private static int SfSidePx(int x, int y)
+        {
+            if (x == SfSide - 1) return SfLine;                                         // the sidebar's edge line
+            if (y >= 4 && y < 40 && (y % 12) < 8 && x >= 4 && x < 24) return SfUnique(x + 500, y % 12 + 1000 * (y / 12));   // nav labels
+            if (y >= 60 && y < 70 && x >= 3 && x < 26) return (y == 60 || y == 69) ? SfLine : SfButton;   // "Open NoCap Editor"
+            return SfPanel;
+        }
+
+        /// <summary>The whole window with the page scrolled down by <paramref name="offset"/> rows.</summary>
+        private static int[] SfWindow(int offset, bool sameText = false, int sideHover = -1)
+        {
+            var px = new int[SfW * SfH];
+            int pageW = SfW - SfSide - SfBar;
+            int thumbTop = (int)Math.Round(offset * (SfView - 20) / (double)(SfPage - SfView));
+            for (int y = 0; y < SfH; y++)
+                for (int x = 0; x < SfW; x++)
+                {
+                    int v;
+                    if (y < SfHeader) v = SfUnique(x + 2000, y + 9000);
+                    else if (y >= SfH - SfFooter) v = SfFoot;
+                    else if (x < SfSide) v = (sideHover >= 0 && y - SfHeader >= sideHover && y - SfHeader < sideHover + 8 && x < SfSide - 1) ? SfLine : SfSidePx(x, y - SfHeader);
+                    else if (x < SfSide + pageW) v = SfPagePx(x - SfSide, y - SfHeader + offset, sameText);
+                    else v = (y - SfHeader >= thumbTop && y - SfHeader < thumbTop + 20) ? unchecked((int)0xFF808080) : unchecked((int)0xFFEEEEEE);
+                    px[y * SfW + x] = v;
+                }
+            return px;
+        }
+
+        private static StitchOptions SfOptions(bool append = false) => new StitchOptions { IgnoreRight = SfBar, AppendWithoutOverlap = append };
+
+        /// <summary>How many times rows [top, top + rows) of <paramref name="strip"/> (columns from..to) occur in the image's same columns.</summary>
+        private static int SfCount(int[] image, int width, int height, int[] strip, int stripWidth, int top, int rows, int from, int to)
+        {
+            int found = 0;
+            for (int y = 0; y + rows <= height; y++)
+            {
+                bool all = true;
+                for (int k = 0; k < rows && all; k++)
+                    for (int x = from; x < to && all; x++) all = image[(y + k) * width + x] == strip[(top + k) * stripWidth + x];
+                if (all) found++;
+            }
+            return found;
+        }
+
+        private static void TestScrollFrames()
+        {
+            // ---- fixed header, footer and sidebar; the page beside the sidebar scrolls ----
+            var offsets = new[] { 0, 30, 60, 90, 120, 150, 180, 210, 220, 220 };
+            var frames = offsets.Select(o => SfWindow(o)).ToList();
+            var s = new ScrollStitcher(SfW, SfH, SfOptions());
+            StitchStep last = null;
+            foreach (var f in frames) { last = s.Add(f); if (last.IsEnd) break; }
+            var r = s.Finish();
+            Check(r.BandLeft == SfSide && r.BandRight == SfW, "scroll frames: only the page beside the sidebar is treated as moving (columns " + r.BandLeft + " to " + r.BandRight + ")");
+            Check(r.Header == SfHeader && r.Footer == SfFooter, "scroll frames: fixed header and footer found (" + r.Header + ", " + r.Footer + ")");
+            Check(last.IsEnd && r.ReachedEnd && r.Frames == offsets.Length - 1 && r.NoOverlapCount == 0, "scroll frames: every step lined up and the unmoved last frame ended it (" + r.Frames + " frames, " + r.NoOverlapCount + " unmatched)");
+            int expectH = SfHeader + SfPage + SfFooter;
+            Check(r.Height == expectH, "scroll frames: result is exactly header + page + footer, nothing padded (" + r.Height + " rows, expected " + expectH + ")");
+            bool pageOk = r.Height == expectH;
+            for (int y = 0; pageOk && y < SfPage; y++)
+                for (int x = SfSide; x < SfW - SfBar; x++)
+                    if (r.Pixels[(SfHeader + y) * SfW + x] != SfPagePx(x - SfSide, y, false)) { pageOk = false; break; }
+            Check(pageOk, "scroll frames: every page row is in place, once");
+            Check(SfCount(r.Pixels, r.Width, r.Height, frames[0], SfW, 0, SfHeader, 0, SfW) == 1, "scroll frames: the header appears once, at the top");
+            bool footerOk = r.Height == expectH && Enumerable.Range(r.Height - SfFooter, SfFooter).All(y => Enumerable.Range(0, SfW).All(x => r.Pixels[y * SfW + x] == SfFoot));
+            Check(footerOk, "scroll frames: the footer appears once, at the bottom");
+            int buttons = SfCount(r.Pixels, r.Width, r.Height, frames[0], SfW, SfHeader + 60, 10, 0, SfSide);
+            int labels = SfCount(r.Pixels, r.Width, r.Height, frames[0], SfW, SfHeader + 4, 8, 0, SfSide);
+            Check(buttons == 1 && labels == 1, "scroll frames: the sidebar's button and labels appear once (" + buttons + ", " + labels + ")");
+            bool sideOk = SfCount(r.Pixels, r.Width, r.Height, frames[0], SfW, SfHeader, SfView, 0, SfSide) == 1;
+            for (int y = SfHeader + SfView; sideOk && y < r.Height - SfFooter; y++)
+                for (int x = 0; x < SfSide; x++)
+                    if (r.Pixels[y * SfW + x] != (x == SfSide - 1 ? SfLine : SfPanel)) { sideOk = false; break; }
+            Check(sideOk, "scroll frames: the sidebar keeps its own height; below it only its background and edge line carry on");
+
+            // ---- each card's text rows occur once: nothing repeated to fill space ----
+            var hashes = new Dictionary<string, int>();
+            for (int y = SfHeader; y < r.Height - SfFooter; y++)
+            {
+                if (!Enumerable.Range(SfSide + 10, 60).Any(x => r.Pixels[y * SfW + x] != SfWhite && r.Pixels[y * SfW + x] != SfEdge)) continue;
+                string key = string.Join(",", Enumerable.Range(SfSide, SfW - SfSide - SfBar).Select(x => r.Pixels[y * SfW + x]));
+                hashes.TryGetValue(key, out int n); hashes[key] = n + 1;
+            }
+            Check(hashes.Count > 50 && hashes.Values.All(n => n == 1), "scroll frames: every text row of the page occurs once (" + hashes.Count + " rows)");
+
+            // ---- the same pages, scrolling right (frames turned on their side) ----
+            var sideways = frames.Select(f => ScrollStitcher.Transpose(f, SfW, SfH)).ToList();
+            var rh = ScrollStitcher.Stitch(sideways, SfH, SfW, SfOptions(), horizontal: true);
+            Check(rh.Width == r.Height && rh.Height == SfW && ScrollStitcher.Transpose(rh.Pixels, rh.Width, rh.Height).SequenceEqual(r.Pixels),
+                "scroll frames: scrolling right with a fixed top bar gives the same result turned (" + rh.Width + " x " + rh.Height + ")");
+
+            // ---- a frame with no movement ----
+            var still = new ScrollStitcher(SfW, SfH, SfOptions());
+            still.Add(frames[0]);
+            var same = still.Add(SfWindow(0));
+            var rs = still.Finish();
+            Check(same.IsEnd && rs.Frames == 1 && rs.Height == SfH && rs.Pixels.SequenceEqual(frames[0]), "scroll frames: an unmoved frame ends the capture and is not appended");
+
+            // ---- the page stopped moving but the sidebar changed (a hover): still the end, nothing appended ----
+            var hover = new ScrollStitcher(SfW, SfH, SfOptions());
+            hover.Add(frames[0]); hover.Add(frames[1]);
+            int before = hover.Length;
+            var hs = hover.Add(SfWindow(30, sideHover: 20));
+            Check(hs.IsEnd && hover.Length == before && hover.Frames == 2, "scroll frames: a change only in the sidebar counts as no movement (" + hover.Length + " rows)");
+
+            // ---- repeated-looking rows: every card identical, so no view can be placed; rejected, never guessed ----
+            var rep = new ScrollStitcher(SfW, SfH, SfOptions());
+            rep.Add(SfWindow(0, sameText: true));
+            var rstep = rep.Add(SfWindow(30, sameText: true));
+            Check(rstep.Rejected && rstep.NoOverlap && rep.Frames == 1 && rep.Length == SfH, "scroll frames: a page of identical cards can't be placed and is rejected, not matched at a wrong offset");
+            var repStep2 = rep.Add(SfWindow(10, sameText: true));
+            Check(repStep2.Rejected && rep.Frames == 1, "scroll frames: a smaller step of identical cards is still rejected (so the capture stops)");
+
+            // ---- a step too far to line up is rejected; a smaller step from the last good view then fits ----
+            var jump = new ScrollStitcher(SfW, SfH, SfOptions());
+            jump.Add(SfWindow(0)); jump.Add(SfWindow(30));
+            var far = jump.Add(SfWindow(30 + SfView + 5));
+            var back = jump.Add(SfWindow(70));
+            Check(far.Rejected && !back.Rejected && back.Shift == 40 && jump.Length == SfHeader + 70 + SfView + SfFooter,
+                "scroll frames: a frame beyond the overlap is rejected and a smaller step joins cleanly (" + jump.Length + " rows)");
+
+            // ---- the live preview's picture: shrunk to fit, newest rows at the bottom ----
+            var tail = s.SampleTail(40, 30, out int tw, out int th);
+            Check(tw == 40 && th == 30 && tail.Length == tw * th, "scroll frames: preview picture fits the box (" + tw + " x " + th + ")");
+            Check(Enumerable.Range(0, tw).All(x => tail[(th - 1) * tw + x] == SfFoot), "scroll frames: the preview shows the newest part (the footer) at its bottom");
+            var small = new ScrollStitcher(SfW, SfH, SfOptions());
+            small.Add(frames[0]);
+            var one = small.SampleTail(240, 400, out int ow, out int oh);
+            Check(ow == SfW && oh == SfH && one.SequenceEqual(frames[0]), "scroll frames: a preview never enlarges; one frame shows as it is");
+        }
+    }
+}

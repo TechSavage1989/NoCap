@@ -106,6 +106,7 @@ namespace NoCap
         [DataMember(Order = 116)] public bool DimOutsideCaptureArea { get; set; }   // scrolling, video and GIF: dim the rest of the screen
         [DataMember(Order = 117)] public bool PickSmallestPart { get; set; }        // picker: highlight the control under the pointer instead of the window's content
         [DataMember(Order = 118)] public bool HoldTipShown { get; set; }            // "holding PrtScn can't work on this keyboard" was shown once
+        [DataMember(Order = 119)] public bool ShowScrollPreview { get; set; }       // scrolling capture: live preview beside the area
         // ---- end capture modes ----
         // editor (150-199)
         [DataMember(Order = 150)] public bool EditorOpenInTabs { get; set; }
@@ -217,6 +218,7 @@ namespace NoCap
             RemoteShortcutsFirst = true;
             FileNamePattern = ImageFiles.DefaultNamePattern;
             DimOutsideCaptureArea = true;
+            ShowScrollPreview = true;
             RemoteApps = new List<string>(NoCap.Capture.RemoteKeyHook.DefaultApps);
             EditorPanelWidth = 236;
             EditorRecentHeight = 70;

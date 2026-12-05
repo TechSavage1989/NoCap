@@ -67,7 +67,7 @@ Get the latest release, [NoCap v0.1.1](https://github.com/TechSavage1989/NoCap/r
 ## How to use
 
 - **Region:** drag a box, or click once to take what's highlighted: the title bar takes the whole window, inside takes its content. The mouse wheel steps out and back in. Arrow keys nudge by a pixel, Shift+arrows by ten, Esc cancels.
-- **Scrolling capture:** NoCap scrolls down, right, or both (Settings > Capture), and steps back when it can't line up the next part. With **Scrolling capture: scroll it yourself** (tray menu or a shortcut you set), scroll with the mouse and press Enter when done.
+- **Scrolling capture:** NoCap scrolls down, right, or both (Settings > Capture), and steps back when it can't line up the next part. Sidebars, headers and footers that stay put are kept once. A live preview beside the area shows the picture growing; Enter or **Stop** finishes with what's captured, Esc or **Cancel** throws it away. With **Scrolling capture: scroll it yourself** (tray menu or a shortcut you set), scroll with the mouse and press Enter when done.
 - **Hold for scrolling:** hold PrtScn instead of tapping it for a scrolling capture of the window under the pointer. Change what holding does in **Settings > Hotkeys > Hold to capture**.
 - **Editor:** pick a tool on the left, choose a preset on the right, draw on the image, then **Save** or **Copy**. Right-click a preset to rename, move or remove it. Ctrl+Z and Ctrl+Y undo and redo, Ctrl+0 fits the picture to the window. Hold Space (or the middle mouse button) and drag to pan.
 - **Tray menu:** right-click the NoCap icon for every capture type, settings, and **Exit NoCap**.

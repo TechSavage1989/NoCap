@@ -77,6 +77,7 @@ namespace NoCap
             Section("Window and content in a real Edge window", () => TestRealEdge());
             Section("Choose the app icon", () => TestAppIcons());
             Section("Guide builder", () => TestGuides(settings));
+            Section("Scrolling capture: fixed parts once, live preview", () => TestScrolling(settings));
             Section("Windows and screenshots", () => TestWindows(app, settings, updates));
 
             Line("");
