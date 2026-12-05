@@ -43,7 +43,13 @@ namespace NoCap.Editor
             {
                 var enc = new PngBitmapEncoder();
                 enc.Frames.Add(BitmapFrame.Create(image));
-                using (var s = zip.CreateEntry("base.png", CompressionLevel.NoCompression).Open()) enc.Save(s);
+                // BitmapEncoder needs a seekable stream; zip entry streams aren't, so encode in memory first
+                using (var png = new MemoryStream())
+                {
+                    enc.Save(png);
+                    png.Position = 0;
+                    using (var s = zip.CreateEntry("base.png", CompressionLevel.NoCompression).Open()) png.CopyTo(s);
+                }
                 WriteJson(zip, "items.json", new ItemsDto { Version = Version, Items = items.Select(ToDto).ToList() });
                 WriteJson(zip, "info.json", ToDto(info, title));
             }

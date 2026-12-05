@@ -202,7 +202,8 @@ namespace NoCap
         {
             var s = new AppSettings();
             Check(s.CapturePresets.Count == 2 && s.CapturePresets.All(p => p.Id.StartsWith("sample-")), "two sample presets on a first run");
-            Check(AppSettings.DefaultHotkeys.Values.Distinct().Count() == AppSettings.DefaultHotkeys.Count, "default hotkeys are all different");
+            var setHotkeys = AppSettings.DefaultHotkeys.Values.Where(v => !string.IsNullOrEmpty(v)).ToList();
+            Check(setHotkeys.Distinct(StringComparer.OrdinalIgnoreCase).Count() == setHotkeys.Count, "default hotkeys are all different (" + setHotkeys.Count + " set, the rest left for the user)");
             foreach (var a in CapturePresets.Actions.Concat(new[] { CaptureAction.OpenFile, CaptureAction.OpenClipboard }))
                 Check(HotkeyManager.Describe(a) != a.ToString(), "described for the Hotkeys page: " + HotkeyManager.Describe(a));
 

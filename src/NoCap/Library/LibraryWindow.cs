@@ -971,7 +971,7 @@ namespace NoCap.Library
             folder.Click += (s, e) => ShowInFolder();
             var copy = new Button { Content = Icons.WithText(Icons.Copy, "Copy"), Margin = new Thickness(0, 0, 6, 6), ToolTip = "Copy the file to paste into Explorer, chats or email (Ctrl+C)" };
             copy.Click += (s, e) => CopySelected();
-            var delete = new Button { Content = "Delete", Style = (Style)Application.Current.Resources["Nc.Danger"], Margin = new Thickness(0, 0, 6, 6), ToolTip = "Move to the Recycle Bin (Delete)" };
+            var delete = new Button { Content = "Delete", Style = (Style)Application.Current.Resources["Nc.DangerButton"], Margin = new Thickness(0, 0, 6, 6), ToolTip = "Move to the Recycle Bin (Delete)" };
             delete.Click += (s, e) => DeleteSelected();
             actions.Children.Add(open);
             actions.Children.Add(folder);

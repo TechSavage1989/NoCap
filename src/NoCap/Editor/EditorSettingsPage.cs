@@ -35,7 +35,7 @@ namespace NoCap.Editor
 
             int count = s.EditorStyles?.Count ?? 0;
             var stylesText = Muted(count == 0 ? "No saved styles yet. Use \"Save current style\" in the editor's panel." : count == 1 ? "1 saved style." : count + " saved styles.", new Thickness(0, 0, 0, 8));
-            var clear = new Button { Content = "Remove saved styles", Style = (Style)Application.Current.Resources["Nc.Danger"], HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = count > 0 };
+            var clear = new Button { Content = "Remove saved styles", Style = (Style)Application.Current.Resources["Nc.DangerButton"], HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = count > 0 };
             clear.Click += (o, e) =>
             {
                 if (NcDialog.Ask(Window.GetWindow(clear), "Remove your saved styles?", "The built-in styles stay.", null, "Remove", "Keep", true, DialogKind.Confirm) != true) return;

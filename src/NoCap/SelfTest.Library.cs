@@ -424,7 +424,7 @@ namespace NoCap
                 ThemeManager.Apply(theme);
                 var w = new LibraryWindow(s, null, index, thumbs, () => root, false)
                 {
-                    WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Width = 1200, Height = 760, ShowActivated = false,
+                    WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Width = 1320, Height = 780, ShowActivated = false,
                 };
                 w.Show(); w.Left = -20000;
                 Wait(w.Ready);
