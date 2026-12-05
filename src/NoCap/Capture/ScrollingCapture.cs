@@ -249,6 +249,7 @@ namespace NoCap.Capture
         /// in a row, the capture stops there rather than guess.
         /// </summary>
         private const int SettleMs = 1500;
+        private const int MaxSpots = 6;
 
         private static async Task<StitchResult> AutoPassAsync(Pass p, int maxLength, Outcome outcome)
         {
@@ -341,7 +342,7 @@ namespace NoCap.Capture
         /// <summary>
         /// After a scroll that moved nothing: picks another spot for the wheel (and drops the element's own scrolling if
         /// that was used), since the wheel may have landed on a box that keeps it. Spots in the moving part come first:
-        /// its margin, its middle, its scrollbar edge. False once three spots moved nothing, so the page really ended.
+        /// its margin, its middle, its scrollbar edge. False once six spots moved nothing, so the page really ended.
         /// </summary>
         private static bool TryAnotherSpot(Pass p, ScrollStitcher stitcher, bool byPattern)
         {
@@ -352,13 +353,18 @@ namespace NoCap.Capture
                 Note("nothing moved with the wheel at " + p.Center + " (on " + Native.ClassName(under) + " \"" + Native.WindowText(under) + "\")");
             }
             catch { }
-            if (p.Tried.Count > 3) return false;   // three places moved nothing: the page has ended
+            if (p.Tried.Count > MaxSpots) return false;   // that many places moved nothing: the page has ended
             var options = new List<Point>();
             if (stitcher.BandRight - stitcher.BandLeft < stitcher.Width || stitcher.Header > 0 || stitcher.Footer > 0)
             {
-                int along = stitcher.Header + stitcher.BodyHeight / 2;
-                foreach (int across in new[] { stitcher.BandLeft + 6, (stitcher.BandLeft + stitcher.BandRight) / 2, stitcher.BandRight - 6 })
-                    options.Add(p.Horizontal ? new Point(p.Area.X + along, p.Area.Y + across) : new Point(p.Area.X + across, p.Area.Y + along));
+                // across the moving part at its middle, then a quarter and three quarters along: text boxes and lists that
+                // keep the wheel for themselves rarely sit under all of them at once
+                foreach (int quarter in new[] { 2, 1, 3 })
+                {
+                    int along = stitcher.Header + stitcher.BodyHeight * quarter / 4;
+                    foreach (int across in new[] { stitcher.BandLeft + 6, (stitcher.BandLeft + stitcher.BandRight) / 2, stitcher.BandRight - 6 })
+                        options.Add(p.Horizontal ? new Point(p.Area.X + along, p.Area.Y + across) : new Point(p.Area.X + across, p.Area.Y + along));
+                }
             }
             options.AddRange(p.OtherSpots);
             foreach (var spot in options)
