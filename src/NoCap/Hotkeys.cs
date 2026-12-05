@@ -208,6 +208,21 @@ namespace NoCap
             }
         }
 
+        /// <summary>Turns off Windows' "Use the Print screen key to open screen capture" for this user (on the user's yes). True if the value was written.</summary>
+        public static bool ReleasePrintScreenFromSnippingTool()
+        {
+            try
+            {
+                using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Control Panel\Keyboard"))
+                {
+                    key.SetValue("PrintScreenKeyForSnippingEnabled", 0, Microsoft.Win32.RegistryValueKind.DWord);
+                    Log.Info("Turned off PrintScreenKeyForSnippingEnabled at the user's request");
+                    return true;
+                }
+            }
+            catch (Exception ex) { Log.Warn("Couldn't change PrintScreenKeyForSnippingEnabled: " + ex.Message); return false; }
+        }
+
         /// <summary>Windows 11 (and 10 with the setting on) sends PrtScn to Snipping Tool, which blocks a PrtScn hotkey.</summary>
         public static bool SnippingToolOwnsPrintScreen()
         {

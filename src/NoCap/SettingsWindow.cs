@@ -457,7 +457,32 @@ namespace NoCap
                 _app.SaveSettingsSoon();
                 Navigate("hotkeys");
             };
-            return Page("Hotkeys", "Keyboard shortcuts work anywhere in Windows while NoCap is running.", _snippingWarning, card, tip, resetAll);
+            return Page("Hotkeys", "Keyboard shortcuts work anywhere in Windows while NoCap is running.", _snippingWarning, card, tip, resetAll, BuildHoldCard());
+        }
+
+        /// <summary>Tap the region shortcut for a region; hold it for another capture (scrolling by default).</summary>
+        private FrameworkElement BuildHoldCard()
+        {
+            HotkeyGesture.TryParse(S.GetHotkey(CaptureAction.Region), out var region);
+            string keys = region.IsEmpty ? "the region shortcut" : region.DisplayText;
+            var action = new ComboBox { Width = 250 };
+            AutomationProperties.SetName(action, "What holding the shortcut does");
+            foreach (var a in AppSettings.HoldChoices)
+                if (HotkeyManager.Describe(a) != a.ToString()) action.Items.Add(new ComboBoxItem { Content = HotkeyManager.Describe(a), Tag = a });
+            action.SelectedItem = action.Items.Cast<ComboBoxItem>().FirstOrDefault(i => i.Tag.ToString() == S.HoldAction) ?? action.Items[0];
+            var time = new ComboBox { Width = 250 };
+            AutomationProperties.SetName(time, "How long to hold");
+            foreach (var (ms, text) in new[] { (300, "Short (0.3 seconds)"), (450, "Normal (0.45 seconds)"), (600, "Long (0.6 seconds)"), (800, "Longer (0.8 seconds)"), (1000, "1 second") })
+                time.Items.Add(new ComboBoxItem { Content = text, Tag = ms });
+            time.SelectedItem = time.Items.Cast<ComboBoxItem>().OrderBy(i => Math.Abs((int)i.Tag - S.HoldMs)).First();
+            var actionRow = Row("Holding it does", "Tap " + keys + " for a region as usual.", action);
+            var timeRow = Row("Hold for", "How long the keys stay down before it counts as a hold.", time);
+            void Sync() { actionRow.IsEnabled = timeRow.IsEnabled = S.HoldEnabled; }
+            var on = Check("Hold " + keys + " for another capture", "On by default: hold it for a scrolling capture of the window under the pointer.", S.HoldEnabled, v => { S.HoldEnabled = v; _app.SaveSettingsSoon(); Sync(); });
+            action.SelectionChanged += (s, e) => { if (action.SelectedItem is ComboBoxItem i) { S.HoldAction = i.Tag.ToString(); _app.SaveSettingsSoon(); } };
+            time.SelectionChanged += (s, e) => { if (time.SelectedItem is ComboBoxItem i) { S.HoldMs = (int)i.Tag; _app.SaveSettingsSoon(); } };
+            Sync();
+            return Card("Hold to capture", on, actionRow, timeRow);
         }
 
         private Border BuildSnippingWarning()

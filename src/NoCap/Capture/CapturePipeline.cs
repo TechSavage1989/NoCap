@@ -33,7 +33,13 @@ namespace NoCap
 
         public async void Run(CaptureAction action, int delaySeconds = 0, CapturePreset preset = null)
         {
-            if (_busy) return;          // a second hotkey press while the picker is open does nothing
+            if (_busy)
+            {
+                // a second press while a capture is open brings it to the front (it may have opened behind another window)
+                Log.Info("Capture already in progress; " + action + " press brings it forward");
+                RegionSelector.BringOpenToFront();
+                return;
+            }
             _busy = true;
             _effective = preset?.ApplyTo(_app.Settings);   // a preset changes these settings for this capture only
             try

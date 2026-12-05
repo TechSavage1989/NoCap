@@ -54,6 +54,7 @@ namespace NoCap
 
             Section("Settings", () => TestSettings());
             Section("Hotkeys", () => TestHotkeys());
+            Section("Hold to capture", () => TestHold());
             Section("Image files", () => TestImageFiles(settings));
             Section("Editor", () => TestEditor(settings));
             Section("Theme contrast", () => TestContrast());

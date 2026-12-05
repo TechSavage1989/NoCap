@@ -129,9 +129,26 @@ namespace NoCap
             base.WndProc(ref m);
         }
 
+        private static RegionSelector _open;
+
+        /// <summary>Brings an open picker to the front, if there is one.</summary>
+        public static void BringOpenToFront()
+        {
+            var p = _open;
+            if (p == null || p.IsDisposed || !p.Visible) return;
+            try { p.TopMost = true; p.Activate(); Native.SetForegroundWindow(p.Handle); } catch (Exception ex) { Log.Warn("Couldn't bring the picker forward: " + ex.Message); }
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (_open == this) _open = null;
+            base.OnFormClosed(e);
+        }
+
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            _open = this;
             Bounds = _virtual;
             Activate();
             Native.SetForegroundWindow(Handle);
