@@ -134,7 +134,7 @@ namespace NoCap.Capture
             plain = PlainRows(frame, bandL, bandR);
             int body = _h - header - footer;
 
-            var match = FindShift(prevHash, prevPlain, hash, plain, header, body);
+            var match = FindShift(prevHash, prevPlain, hash, plain, header, body, firstMove ? _first : _prev, frame, bandL, bandR);
             bool noOverlap = match.Shift <= 0;
             if (noOverlap)
             {
@@ -448,7 +448,8 @@ namespace NoCap.Capture
         /// The best-scoring shift wins; when another shift well apart from it has about as much proof, the match is
         /// ambiguous and no shift is returned.
         /// </summary>
-        internal Match FindShift(ulong[] prev, bool[] prevPlain, ulong[] cur, bool[] curPlain, int header, int body)
+        internal Match FindShift(ulong[] prev, bool[] prevPlain, ulong[] cur, bool[] curPlain, int header, int body,
+            int[] prevPx = null, int[] curPx = null, int left = 0, int right = 0)
         {
             var best = new Match();
             int bestScore = int.MinValue;
@@ -477,7 +478,11 @@ namespace NoCap.Capture
                     plain[i] = same[i] && prevPlain[header + d + i] && curPlain[header + i];
                 }
                 int trail = Band(same, plain, overlap, fromEnd: true);
+                // a floating bar stays where it is on screen while the content moves under it; rows that merely differ
+                // (a hover fading, a caret) aren't one
+                if (trail > 0 && !Stays(prevPx, curPx, left, right, header + body - trail, header + body, -d)) trail = 0;
                 int lead = Band(same, plain, overlap - trail, fromEnd: false);
+                if (lead > 0 && !Stays(prevPx, curPx, left, right, header, header + lead, d)) lead = 0;
                 if (lead + trail > body / 2) continue;
                 int n = 0, m = 0, u = 0, runs = 0, firstBad = -1, lastBad = -1;
                 bool inRun = false;
@@ -495,9 +500,9 @@ namespace NoCap.Capture
                     else { inRun = false; if (once[d + i]) u++; }
                 }
                 if (u > nearU || (u == nearU && m < nearM)) { nearU = u; nearD = d; nearN = n; nearM = m; nearLead = lead; nearTrail = trail; nearRuns = runs; nearBad = firstBad < 0 ? "" : ", differing rows " + firstBad + "-" + lastBad; }
-                // a few rows that changed in one or two spots (a blinking caret, a spinner, a hover outline) don't spoil a
-                // match that many rows found only once pin down; scattered differences, or more than small spots, still do
-                bool spot = runs <= 2 && m <= Math.Max(24, body / 8) && u >= 2 * m * runs;
+                // a few rows that changed in a few spots (a blinking caret, a spinner, a hover fading) don't spoil a match
+                // that many rows found only once pin down; widespread differences, or a lot of changed rows, still do
+                bool spot = runs <= 4 && m <= Math.Max(24, body / 8) && u >= 2 * m * runs;
                 if (n < minEvidence || (m > n * (1 - _o.MinMatch) && !spot) || u < minProof) continue;
                 int score = n - 10 * m - 2 * (lead + trail) + 2 * u;
                 var cand = new Match { Shift = d, Lead = lead, Trail = trail, Evidence = n, Proof = u };
@@ -544,6 +549,32 @@ namespace NoCap.Capture
             }
             if (first < 0 || mismatched < 3) return 0;
             return last + 1;
+        }
+
+        /// <summary>
+        /// Whether rows [from, to) look more like they stayed put than like they moved with the content: more of their
+        /// pixels (in the compared columns) equal the other frame at the same place than at the moved place. For the
+        /// bottom rows <paramref name="moved"/> is -d (the previous frame's row y is the new frame's row y - d); for the
+        /// top rows it is d. Without the frames it can't tell and says yes.
+        /// </summary>
+        private bool Stays(int[] prevPx, int[] curPx, int left, int right, int from, int to, int moved)
+        {
+            if (prevPx == null || curPx == null) return true;
+            CompareRange(left, right, out int x0, out int x1);
+            long still = 0, along = 0;
+            for (int y = from; y < to; y++)
+            {
+                int ys = moved < 0 ? y : y + moved;          // row in the previous frame
+                int yc = moved < 0 ? y + moved : y;          // its moved place in the new frame
+                if (ys < 0 || ys >= _h || yc < 0 || yc >= _h) continue;
+                int rowP = y * _w, rowC = y * _w, rowS = ys * _w, rowM = yc * _w;
+                for (int x = x0; x < x1; x++)
+                {
+                    if (prevPx[rowP + x] == curPx[rowC + x]) still++;
+                    if (prevPx[rowS + x] == curPx[rowM + x]) along++;
+                }
+            }
+            return still > along;
         }
 
         private bool Closer(int d, int than) => than <= 0 || (_hint > 0 ? Math.Abs(d - _hint) < Math.Abs(than - _hint) : d < than);

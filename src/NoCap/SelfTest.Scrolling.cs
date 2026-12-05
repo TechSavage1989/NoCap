@@ -78,7 +78,8 @@ namespace NoCap
 
         /// <summary>
         /// Makes sure the preview's buttons can be clicked: when another program's window sits on top of them (the CI
-        /// machine sometimes leaves a Windows Snipping overlay up), the panel is moved to a clear spot on the screen first.
+        /// machine sometimes leaves a Windows Snipping overlay up), that window is clicked away, or else the panel is
+        /// moved to a clear spot on the screen first.
         /// </summary>
         private static void ScClear(ScrollPreview p)
         {
@@ -87,6 +88,13 @@ namespace NoCap
                 && CaptureNative.WindowFromPoint(ToPoint(ScCentre(p.CancelButtonOnScreen))) == p.Handle;
             if (Clear()) return;
             string under = ScWindowAt(ScCentre(p.StopButtonOnScreen));
+            // a snipping overlay goes away on a click: click the panel's title (which does nothing) through it
+            for (int i = 0; i < 2 && !Clear(); i++)
+            {
+                ScClick(new System.Drawing.Point(p.Left + 20, p.Top + 14));
+                ScPumpFor(300);
+            }
+            if (Clear()) { Line("    note: " + under + " covered the preview; one click closed it"); return; }
             var wa = System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
             foreach (var at in new[] { new System.Drawing.Point(wa.Left + 8, wa.Top + 8), new System.Drawing.Point(wa.Right - p.Width - 8, wa.Top + 8),
                 new System.Drawing.Point(wa.Left + 8, wa.Bottom - p.Height - 8), new System.Drawing.Point(wa.Right - p.Width - 8, wa.Bottom - p.Height - 8) })

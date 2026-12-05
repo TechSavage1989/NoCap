@@ -156,6 +156,21 @@ namespace NoCap
             Check(rbk.Height == expectH && rbk.NoOverlapCount == 0 && blinkSteps.All(b => !b.Rejected) && (caretSeen == 0 || caretSeen == 6),
                 "scroll frames: a blinking caret doesn't stop the capture or repeat anything (" + rbk.Height + " rows, " + rbk.NoOverlapCount + " unmatched, caret rows " + caretSeen + ")");
 
+            // ---- a hover outline left on one frame near the bottom of the view: not a floating bar, not a reason to stop ----
+            var hovered = new ScrollStitcher(SfW, SfH, SfOptions());
+            var hoverSteps = new List<StitchStep>();
+            for (int k = 0; k < offsets.Length; k++)
+            {
+                var f = SfWindow(offsets[k]);
+                if (k == 3)
+                    for (int py = 165; py < 169; py++)
+                        for (int x = SfSide + 10; x < SfSide + 70; x++) f[(py - offsets[k] + SfHeader) * SfW + x] = SfButton;
+                var st = hovered.Add(f); hoverSteps.Add(st); if (st.IsEnd) break;
+            }
+            var rhv = hovered.Finish();
+            Check(rhv.Height == expectH && rhv.Footer == SfFooter && rhv.Header == SfHeader && hoverSteps.All(b => !b.Rejected),
+                "scroll frames: a hover outline on one frame isn't taken for a floating bar and doesn't stop the capture (" + rhv.Height + " rows, header " + rhv.Header + ", footer " + rhv.Footer + ")");
+
             // ---- a frame with no movement ----
             var still = new ScrollStitcher(SfW, SfH, SfOptions());
             still.Add(frames[0]);
