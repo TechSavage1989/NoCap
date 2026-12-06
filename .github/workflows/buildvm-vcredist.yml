@@ -1,0 +1,41 @@
+name: Install VC++ runtime on BUILDVM01
+
+# One-off: installs the Microsoft Visual C++ x64 runtime that the signing tool
+# needs on BUILDVM01 (runners carry the buildvm label). Runs only from this branch.
+on:
+  push:
+    branches: ['claude/project-thread-iy5e8g']
+    paths: ['.github/workflows/buildvm-vcredist.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: [self-hosted, buildvm]
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Install and verify
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dll = Join-Path $env:WINDIR 'System32\vcruntime140_1.dll'
+          $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $admin = (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          Write-Host "Runner $env:RUNNER_NAME on $env:COMPUTERNAME as $($id.Name), admin=$admin"
+          if (Test-Path $dll) { Write-Host "Already installed: $((Get-Item $dll).VersionInfo.FileVersion)"; exit 0 }
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $exe = Join-Path $env:RUNNER_TEMP 'vc_redist.x64.exe'
+          Invoke-WebRequest 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $exe -UseBasicParsing
+          $sig = Get-AuthenticodeSignature $exe
+          Write-Host "Signed by: $($sig.SignerCertificate.Subject) ($($sig.Status))"
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "Download isn't signed by Microsoft" }
+          $log = Join-Path $env:RUNNER_TEMP 'vcredist.log'
+          $p = Start-Process $exe -ArgumentList '/install', '/quiet', '/norestart', '/log', "`"$log`"" -Wait -PassThru
+          Write-Host "Installer exit code: $($p.ExitCode)"
+          if (Test-Path $log) { Get-Content $log -Tail 40 | Out-Host }
+          if (Test-Path $dll) { Write-Host "Installed: $((Get-Item $dll).VersionInfo.FileVersion)" }
+          else { throw "Not installed (exit $($p.ExitCode), admin=$admin)" }
