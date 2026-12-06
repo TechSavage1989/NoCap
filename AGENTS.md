@@ -14,6 +14,7 @@ NoCap is a free Windows screenshot and screen-recording tool in the spirit of Sn
 
 ## Rules
 - Never re-run checks that already passed on unchanged code. Record what was verified, at which commit, in DEVELOPMENT_HANDOFF.md.
+- Pull requests are gated on the quick self-test set: `SelfTest.QuickSections` (launch, settings, hotkeys, captures, editor and basic tools, update path) plus the sections for the areas the PR changes, picked by `scripts/ci/selftest-sections.ps1` from `scripts/ci/selftest-areas.txt`. A changed file under `src/` that no rule matches runs the full suite, so add a rule when you add an area. The full suite runs on pushes to main and nightly (checks.yml `schedule`); a nightly failure is fixed in the next release. Locally: `NoCap.exe --self-test <dir> --quick --sections "Section name;Other section"`.
 - No plain `MessageBox`: use `Ui/NcDialog`. Every window uses `Themes/Controls.xaml` styles and the `Nc.*` brushes so light and dark both work; `SelfTest` checks contrast for both.
 - Never auto-download or auto-restart for an update. The update card and the install dialog are the only way in. No background services or scheduled tasks.
 - Settings live in `%APPDATA%\NoCap\settings.json`; logs, update cache and downloads in `%LOCALAPPDATA%\NoCap`. Unknown settings fields are preserved (IExtensibleDataObject) so an older version never wipes a newer one's settings.

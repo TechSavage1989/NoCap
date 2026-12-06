@@ -129,7 +129,8 @@ namespace NoCap
         private static void EditorMagnifierStays(EditorWindow editor)
         {
             int before = editor.Items.Count;
-            var (shown, added) = editor.TestDragMagnifier(new Point(100, 120), new Point(180, 180));
+            // Alt drags corner to corner (every magnifier drag before v0.1.11); without Alt the drag starts at the centre (TestFocusTools)
+            var (shown, added) = editor.TestDragMagnifier(new Point(100, 120), new Point(180, 180), System.Windows.Input.ModifierKeys.Alt);
             var src = added.SourceRect;
             Check(Math.Abs(src.X - 100) < 1 && Math.Abs(src.Y - 120) < 1 && Math.Abs(src.Right - 180) < 1 && Math.Abs(src.Bottom - 180) < 1,
                 "the magnified area is the area dragged over (" + src + ")");

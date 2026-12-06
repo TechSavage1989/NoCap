@@ -66,7 +66,7 @@ namespace NoCap.Editor
             {
                 Kind = kind, A = p, B = p, Colour = _colour, Stroke = _stroke, Font = _font, FontPx = _fontPx,
                 Fill = ToolPresets.UsesFill(kind) ? _fill : Colors.Transparent, Amount = ToolPresets.UsesAmount(kind) ? _amount : 0,
-                Shape = kind == Tool.Callout ? _calloutShape : _focusShape, Zoom = _magnifyZoom,
+                Shape = kind == Tool.Callout ? _calloutShape : _focusShape, Zoom = _magnifyZoom, Mode = kind == Tool.Magnify ? _magnifyMode : MagnifyMode.Callout,
                 StampId = _stampId, StampData = _stampData, Tail = p, Source = p,
             };
             a.Shadow = _shadow && a.SupportsShadow;
@@ -99,6 +99,7 @@ namespace NoCap.Editor
                     if (_selection.Count == 1 && HitHandle(_selection[0], p, out _handle))
                     {
                         _handleStartBox = _selection[0].HandleBox;
+                        _handleStartSource = _selection[0].SourceRect;
                         StartDrag(DragMode.Handle);
                         break;
                     }
@@ -182,16 +183,7 @@ namespace NoCap.Editor
                     break;
                 case DragMode.Draw:
                     if (_draft == null) return;
-                    if (_draft.Kind == Tool.Pen)
-                    {
-                        if ((p - _draft.Points[_draft.Points.Count - 1]).Length >= 1.5) _draft.Points.Add(p);
-                        _draft.B = p;
-                    }
-                    else
-                    {
-                        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0 && _draft.Kind != Tool.CutOut) p = Constrain(_dragStart, p, _draft.Kind);
-                        _draft.B = p;
-                    }
+                    DragDraft(p, Keyboard.Modifiers);
                     Redraw();
                     break;
             }
@@ -205,7 +197,7 @@ namespace NoCap.Editor
             MarkDirty();
         }
 
-        private static Point Constrain(Point a, Point b, Tool kind)
+        internal static Point Constrain(Point a, Point b, Tool kind)
         {
             var v = b - a;
             if (kind == Tool.Arrow || kind == Tool.Line)
@@ -238,7 +230,13 @@ namespace NoCap.Editor
             }
             var d = _draft; _draft = null;
             if (d == null) { Redraw(); return; }
-            var p = ImagePoint(e);
+            FinishDraft(d);
+        }
+
+        /// <summary>A drawing drag ends: the item is placed (or the crop or cut out is made).</summary>
+        private void FinishDraft(Annotation d)
+        {
+            if (IsLasso(d)) EndLasso(d);
             bool tiny = (d.B - d.A).Length < 3;
             switch (d.Kind)
             {
@@ -307,11 +305,13 @@ namespace NoCap.Editor
         }
 
         /// <summary>Test hook: a magnifier drag from a to b, as the mouse does it. Returns what the drag showed just before release and the item that was added.</summary>
-        internal (Annotation Shown, Annotation Added) TestDragMagnifier(Point a, Point b)
+        internal (Annotation Shown, Annotation Added) TestDragMagnifier(Point a, Point b, ModifierKeys mods = ModifierKeys.None)
         {
             SelectTool(Tool.Magnify);
             var d = NewItem(Tool.Magnify, a);
-            d.B = b;
+            _dragStart = a;
+            var box = DragBox(Tool.Magnify, a, b, mods);
+            d.A = box.A; d.B = box.B;
             var shown = DraftPreview(d).Clone();
             PlaceMagnifier(d, (d.B - d.A).Length < 3);
             AddAnnotation(d);
@@ -323,9 +323,28 @@ namespace NoCap.Editor
         internal void PlaceMagnifier(Annotation d, bool tiny)
         {
             var img = ImageRect;
-            var src = tiny ? new Rect(d.A.X - 40, d.A.Y - 40, 80, 80) : d.Box;
+            var src = tiny ? new Rect(d.A.X + (d.B.X - d.A.X) / 2 - 40, d.A.Y + (d.B.Y - d.A.Y) / 2 - 40, 80, 80) : d.Box;
             src = ClampInside(src, img);
+            PlaceMagnifierFor(d, src);
+        }
+
+        /// <summary>Puts a magnifier's loupe for the area src: beside it (callout) or over it, enlarged from its centre (in place).</summary>
+        internal void PlaceMagnifierFor(Annotation d, Rect src)
+        {
+            var img = ImageRect;
             double z = Math.Max(1.25, d.Zoom);
+            if (d.Mode == MagnifyMode.InPlace)
+            {
+                // enlarged where it sits: the loupe is the area grown from its own centre (at most the picture's size), so nothing joins them
+                double zi = Math.Min(z, Math.Min(img.Width / Math.Max(1, src.Width), img.Height / Math.Max(1, src.Height)));
+                zi = Math.Max(1, zi);
+                var c = Annotation.Centre(src);
+                d.A = new Point(c.X - src.Width * zi / 2, c.Y - src.Height * zi / 2);
+                d.B = new Point(c.X + src.Width * zi / 2, c.Y + src.Height * zi / 2);
+                d.Zoom = zi;
+                d.Source = c;
+                return;
+            }
             double w = src.Width * z, h = src.Height * z;
             double cap = Math.Min(1, Math.Min(img.Width * 0.45 / w, img.Height * 0.45 / h));
             w *= cap; h *= cap;
@@ -355,7 +374,13 @@ namespace NoCap.Editor
                 yield return ("nw", r.TopLeft); yield return ("ne", r.TopRight); yield return ("sw", r.BottomLeft); yield return ("se", r.BottomRight);
             }
             if (a.Kind == Tool.Callout) yield return ("tail", a.Tail);
-            if (a.Kind == Tool.Magnify) yield return ("source", a.Source);
+            if (a.Kind == Tool.Magnify && a.Mode == MagnifyMode.Callout)
+            {
+                // the magnified area moves by its round handle and resizes by its own corners, apart from the loupe
+                yield return ("source", a.Source);
+                var s = a.SourceRect;
+                yield return ("snw", s.TopLeft); yield return ("sne", s.TopRight); yield return ("ssw", s.BottomLeft); yield return ("sse", s.BottomRight);
+            }
         }
 
         private bool HitHandle(Annotation a, Point p, out string id)
@@ -375,6 +400,7 @@ namespace NoCap.Editor
                 case "b": a.B = p; return;
                 case "tail": a.Tail = p; return;
                 case "source": a.Source = p; return;
+                case "snw": case "sne": case "ssw": case "sse": DragSourceCorner(a, handle, p); return;
             }
             var s = _handleStartBox;
             var fixedCorner = handle == "nw" ? s.BottomRight : handle == "ne" ? s.BottomLeft : handle == "sw" ? s.TopRight : s.TopLeft;
@@ -385,6 +411,9 @@ namespace NoCap.Editor
                 v = new Vector(Math.Sign(v.X == 0 ? 1 : v.X) * s.Width * k, Math.Sign(v.Y == 0 ? 1 : v.Y) * s.Height * k);
             }
             a.SetBox(new Rect(fixedCorner, fixedCorner + v));
+            // a callout magnifier's loupe resizes on its own: the area it enlarges keeps its width (the zoom follows)
+            if (a.Kind == Tool.Magnify && a.Mode == MagnifyMode.Callout && _handleStartSource.Width > 0)
+                a.Zoom = Math.Max(1, a.Box.Width / _handleStartSource.Width);
         }
 
         // ---------- overlay ----------
@@ -453,7 +482,7 @@ namespace NoCap.Editor
 
         private void AddEffectOutline(Annotation a, double u, bool strong)
         {
-            var geo = a.Kind == Tool.Spotlight ? Annotation.ShapeGeometry(a.Box, a.Shape) : new RectangleGeometry(a.Box);
+            var geo = a.Kind == Tool.Spotlight ? a.ShapeIn(a.Box) : new RectangleGeometry(a.Box);
             if (!strong)
             {
                 // a light line under a dark dashed line shows on any picture

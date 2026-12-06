@@ -94,9 +94,9 @@ namespace NoCap.Editor
             _props.Children.Add(h);
             if (_tool == Tool.Select && _selection.Count == 0) Hint("Click an item to select it, Ctrl or Shift+click to add more, or drag around several. Double-click text to edit it.");
             else if (_tool == Tool.Eyedropper) Hint("Click the image to use that colour, or pick from anywhere on the screen.");
-            else if (_tool == Tool.Magnify && _selection.Count == 0) Hint("Drag over the area to enlarge. Move the loupe, and drag its round handle to look somewhere else.");
+            else if (_tool == Tool.Magnify && _selection.Count == 0) Hint("Drag out from the middle of the area to enlarge (Alt: corner to corner, Shift: round). Move the loupe, and drag its round handle or corners to change the area.");
             else if (_tool == Tool.Callout && _selection.Count == 0) Hint("Drag the bubble, type, then select it to drag the tail.");
-            else if (_tool == Tool.Spotlight && _selection.Count == 0) Hint("Drag around what matters; everything else is dimmed.");
+            else if (_tool == Tool.Spotlight && _selection.Count == 0) Hint("Drag out from the middle of what matters (Alt: corner to corner, Shift: round); everything else is dimmed.");
 
             bool selectOnly = _tool == Tool.Select && _selection.Count == 0;
             var presetKind = PresetKind;
@@ -108,7 +108,7 @@ namespace NoCap.Editor
             if (kinds.Any(HasShadow)) ShadowSection(first);
             if (kinds.Contains(Tool.Callout)) ShapeSection(first, Tool.Callout);
             else if (kinds.Contains(Tool.Spotlight) || kinds.Contains(Tool.Magnify)) ShapeSection(first, kinds.Contains(Tool.Magnify) ? Tool.Magnify : Tool.Spotlight);
-            if (kinds.Contains(Tool.Magnify)) ZoomSection(first);
+            if (kinds.Contains(Tool.Magnify)) { ModeSection(first); ZoomSection(first); }
             if (presetKind != null) AmountSection(first, presetKind.Value);
             if (kinds.Contains(Tool.Stamp)) StampSection(first);
             if (_tool == Tool.CutOut) CutOutSection();
@@ -347,20 +347,12 @@ namespace NoCap.Editor
         {
             var current = first != null && (first.Kind == Tool.Callout || first.Kind == Tool.Spotlight || first.Kind == Tool.Magnify) ? first.Shape : kind == Tool.Callout ? _calloutShape : _focusShape;
             var p = Section("Shape");
-            var options = kind == Tool.Callout ? new[] { ShapeKind.Rounded, ShapeKind.Rectangle, ShapeKind.Ellipse } : new[] { ShapeKind.Rectangle, ShapeKind.Ellipse };
-            foreach (var o in options)
+            foreach (var o in ShapesFor(kind))
             {
-                var icon = o == ShapeKind.Ellipse ? Icons.Ellipse : o == ShapeKind.Rounded ? EditorIcons.Callout : Icons.Rectangle;
-                var b = new ToggleButton { Style = (Style)Application.Current.Resources["Nc.Tool"], Content = Icons.WithText(icon, o == ShapeKind.Rounded ? "Bubble" : o.ToString()), IsChecked = o == current, Margin = new Thickness(0, 0, 4, 4) };
+                var b = new ToggleButton { Style = (Style)Application.Current.Resources["Nc.Tool"], Content = Icons.WithText(ShapeIcon(o, kind), ShapeLabel(o, kind)), IsChecked = o == current, Margin = new Thickness(0, 0, 4, 4) };
                 AutomationName(b, o + " shape");
                 var shape = o;
-                b.Click += (s, e) =>
-                {
-                    if (kind == Tool.Callout) _calloutShape = shape; else _focusShape = shape;
-                    SaveToolStyle();
-                    ApplyToSelection(a => a.Kind == Tool.Callout || a.Kind == Tool.Spotlight || a.Kind == Tool.Magnify, a => a.Shape = shape);
-                    RefreshProperties();
-                };
+                b.Click += (s, e) => SetShape(kind, shape);
                 p.Children.Add(b);
             }
         }
@@ -374,7 +366,7 @@ namespace NoCap.Editor
                 var b = new ToggleButton { Style = (Style)Application.Current.Resources["Nc.Tool"], Content = z.ToString(CultureInfo.CurrentCulture) + "×", IsChecked = Math.Abs(z - current) < 0.05, Margin = new Thickness(0, 0, 4, 4) };
                 AutomationName(b, "Zoom " + z);
                 var zoom = z;
-                b.Click += (s, e) => { _magnifyZoom = zoom; SaveToolStyle(); ApplyToSelection(a => a.Kind == Tool.Magnify, a => a.Zoom = zoom); RefreshProperties(); };
+                b.Click += (s, e) => SetMagnifyZoom(zoom);
                 p.Children.Add(b);
             }
         }

@@ -4,8 +4,14 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: '0 9 * * *'   # nightly full self-test on main (overnight in the US)
   workflow_dispatch:
     inputs:
+      full:
+        description: 'Run the full self-test (otherwise the quick core set plus the areas this branch changed)'
+        type: boolean
+        default: true
       print_screenshots:
         description: 'Print the README screenshots into the log (base64 zip) so they can be copied into docs/images'
         type: boolean
@@ -13,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read   # the self-test job lists a pull request's changed files to pick its sections
 
 concurrency:
   group: checks-${{ github.ref }}
@@ -97,12 +104,38 @@ jobs:
           dotnet build src/NoCap/NoCap.csproj -c Release -nologo -warnaserror "-p:SparsePackage=$env:RUNNER_TEMP\sparse\NoCap.ExplorerMenu.msix"
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
-      - name: Self-test (settings, hotkeys, editor, updater, portable swap and rollback, screenshots)
+      # Pull requests run the quick core set (SelfTest.QuickSections) plus the sections for the areas they change
+      # (scripts/ci/selftest-areas.txt); pushes to main, the nightly run and manual runs run everything.
+      - name: Pick the self-test sections
+        id: pick
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          $sel = @()
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            $files = gh api "repos/$env:GITHUB_REPOSITORY/pulls/$env:PR/files?per_page=100" --jq '.[].filename'
+            if ($LASTEXITCODE -ne 0) { throw "couldn't list the pull request's files" }
+            if (@($files).Count -ge 100) { Write-Host 'more than 100 changed files: full suite' }
+            else { $sel = & scripts/ci/selftest-sections.ps1 -Files $files }
+          }
+          elseif ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and '${{ inputs.full }}' -eq 'false') { $sel = @('--quick') }
+          $json = ConvertTo-Json -Compress -InputObject @($sel)
+          Write-Host "self-test arguments: $json"
+          "args=$json" >> $env:GITHUB_OUTPUT
+
+      - name: Self-test
+        shell: pwsh
+        env:
+          SELFTEST_ARGS: ${{ steps.pick.outputs.args }}
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'nocap-selftest'
           New-Item -ItemType Directory -Force $out | Out-Null
-          $p = Start-Process src/NoCap/bin/Release/net48/NoCap.exe -ArgumentList '--self-test', "`"$out`"" -Wait -PassThru
+          $argv = @('--self-test', "`"$out`"")
+          foreach ($a in @(ConvertFrom-Json $env:SELFTEST_ARGS)) { if ($a) { $argv += "`"$a`"" } }
+          Write-Host ("NoCap.exe " + ($argv -join ' '))
+          $p = Start-Process src/NoCap/bin/Release/net48/NoCap.exe -ArgumentList $argv -Wait -PassThru
           Get-Content (Join-Path $out 'self-test.txt')
           if ($p.ExitCode -ne 0) { throw "self-test failed with exit code $($p.ExitCode)" }
 

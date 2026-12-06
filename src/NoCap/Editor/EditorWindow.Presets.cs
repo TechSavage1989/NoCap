@@ -31,7 +31,7 @@ namespace NoCap.Editor
             if (ToolPresets.UsesFont(t)) { _font = string.IsNullOrWhiteSpace(a.Font) ? "Segoe UI" : a.Font; _fontPx = a.FontPx; }
             if (a.SupportsShadow) _shadow = a.Shadow;
             if (t == Tool.Callout) _calloutShape = a.Shape; else if (ToolPresets.UsesShape(t)) _focusShape = a.Shape;
-            if (t == Tool.Magnify) _magnifyZoom = a.Zoom;
+            if (t == Tool.Magnify) { _magnifyZoom = a.Zoom; _magnifyMode = a.Mode; }
             _amount = ToolPresets.UsesAmount(t) ? a.Amount : 0;
         }
 
@@ -41,7 +41,7 @@ namespace NoCap.Editor
             var a = new Annotation
             {
                 Kind = t, Colour = _colour, Stroke = _stroke, Fill = ToolPresets.UsesFill(t) ? _fill : Colors.Transparent, Font = _font, FontPx = _fontPx,
-                Shape = t == Tool.Callout ? _calloutShape : _focusShape, Zoom = _magnifyZoom, Amount = ToolPresets.UsesAmount(t) ? _amount : 0,
+                Shape = t == Tool.Callout ? _calloutShape : _focusShape, Zoom = _magnifyZoom, Mode = t == Tool.Magnify ? _magnifyMode : MagnifyMode.Callout, Amount = ToolPresets.UsesAmount(t) ? _amount : 0,
             };
             a.Shadow = _shadow && a.SupportsShadow;
             return a;
@@ -82,7 +82,12 @@ namespace NoCap.Editor
         {
             if (p == null) return;
             var kind = p.Kind;
-            ApplyToSelection(a => a.Kind == kind, a => p.ApplyTo(a));
+            ApplyToSelection(a => a.Kind == kind, a =>
+            {
+                var src = a.SourceRect; var mode = a.Mode;
+                p.ApplyTo(a);
+                if (a.Kind == Tool.Magnify && a.Mode != mode) PlaceMagnifierFor(a, src); // a new zoom style keeps the area it enlarges
+            });
             ToolPresets.SetCurrent(_settings, kind, p);
             if (_tool == kind) LoadToolStyle(kind);
             _saveSettings?.Invoke();
