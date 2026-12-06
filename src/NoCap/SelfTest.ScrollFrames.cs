@@ -436,12 +436,12 @@ namespace NoCap
         private static void TestScrollFloatingParts()
         {
             var offsets = new[] { 0, 130, 260, 300, 340, 470 };   // big steps, and steps smaller than the arrow is tall
-            StitchResult Run(bool cover)
+            StitchResult Run(bool cover, int pointer = -1, int[] steps = null)
             {
                 var s = new ScrollStitcher(HvW, HvH, new StitchOptions { IgnoreRight = 24, AppendWithoutOverlap = false, CoverFloatingParts = cover });
-                foreach (int off in offsets)
+                foreach (int off in steps ?? offsets)
                 {
-                    var step = s.Add(FpFrame(off));
+                    var step = s.Add(FpFrame(off), pointer);
                     if (step.Rejected) Check(false, "scroll floating: the view at " + off + " was refused: " + step.Detail);
                 }
                 return s.Finish();
@@ -481,6 +481,16 @@ namespace NoCap
                     if (r.Pixels[y * HvW + x] != view[(y - vo) * HvW + x]) { bad = y; break; }
             }
             Check(bad < 0, "scroll floating: above that, every row is the page itself, with no arrow, chip or shadow left behind" + (bad >= 0 ? " (row " + bad + " differs)" : ""));
+            // v0.1.25: scrolling yourself with the pointer resting near the arrow, the rows round the pointer were left out
+            // of the search, so some joins missed the arrow (and every join missed the chip) and those copies stayed
+            var wheel = Enumerable.Range(0, 9).Select(k => k * 60).ToArray();
+            var rw = Run(true, HvH - FpFooter - 40, wheel);
+            Check(Copies(rw) == 1 && rw.FloatingRowsLeft == 0 && rw.Height == HvH + 480,
+                "scroll floating: scrolling yourself with the pointer next to the arrow, it still shows once (" + Copies(rw) + " copies, " + rw.FloatingRowsLeft + " rows left covered, " + rw.Height + " rows)");
+            bool chipOnce = true; int chipRows = 0;
+            for (int y = 0; y < rw.Height; y++) if (rw.Pixels[y * HvW + 252] == unchecked((int)0xFF404858)) chipRows++;
+            chipOnce = chipRows == 24;
+            Check(chipOnce, "scroll floating: and so does the chip (" + chipRows + " rows of it, expected 24)");
             // nothing floating: nothing is taken for a floating part
             var plain = new ScrollStitcher(HvW, HvH, new StitchOptions { IgnoreRight = 24, AppendWithoutOverlap = false });
             foreach (int off in offsets) plain.Add(FpFrame(off, false));

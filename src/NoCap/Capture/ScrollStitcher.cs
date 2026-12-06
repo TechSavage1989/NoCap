@@ -896,6 +896,16 @@ namespace NoCap.Capture
         {
             _floatPrev = _float;
             _float = FindFloating(a, b, d, top, bottom, pointerA, pointerB);
+            // a part found before is still there if its place looks the same in both views: this join may not show
+            // enough of its edges against the page moving under it (a plain stretch of page, a hover), and a copy
+            // left uncounted would repeat
+            foreach (var old in _floatPrev)
+            {
+                if (old.Y0 < top || old.Y1 > bottom || !StillThere(a, b, old)) continue;
+                bool known = false;
+                foreach (var f in _float) if (old.X0 < f.X1 && f.X0 < old.X1 && old.Y0 < f.Y1 && f.Y0 < old.Y1) known = true;
+                if (!known) _float.Add(old);
+            }
             if (_float.Count > _r.FloatingParts) _r.FloatingParts = _float.Count;
             foreach (var box in _float)
             {
@@ -925,7 +935,6 @@ namespace NoCap.Capture
             var minX = new int[cw * ch]; var maxX = new int[cw * ch]; var minY = new int[cw * ch]; var maxY = new int[cw * ch];
             for (int y = top; y < bottom; y++)
             {
-                if (NearPointer(y, pointerA) || NearPointer(y, pointerB)) continue;
                 int row = y * _w;
                 bool down = y + d < bottom, up = y - d >= top;
                 if (!down && !up) continue;
@@ -992,6 +1001,15 @@ namespace NoCap.Capture
             return keep;
         }
 
+        /// <summary>True when at least 9 in 10 pixels of the place are the same in both views.</summary>
+        private bool StillThere(int[] a, int[] b, Box box)
+        {
+            long same = 0, all = 0;
+            for (int y = box.Y0; y < box.Y1; y++)
+                for (int x = box.X0, i = y * _w + box.X0; x < box.X1; x++, i++) { all++; if (a[i] == b[i]) same++; }
+            return all > 0 && same * 10 >= all * 9;
+        }
+
         private static double Density(Box b) => b.Pixels / (double)Math.Max(1, (b.X1 - b.X0) * (b.Y1 - b.Y0));
 
         /// <summary>
@@ -1052,7 +1070,7 @@ namespace NoCap.Capture
             foreach (var kv in _covered)
             {
                 int r = kv.Key, y = r - pos;
-                if (y < top || y >= bottom || SourcePos(r) == pos || NearPointer(y, pointer)) continue;
+                if (y < top || y >= bottom || SourcePos(r) == pos) continue;
                 int xa = kv.Value.X0, xb = kv.Value.X1;
                 bool clear = true;
                 foreach (var list in new[] { _float, _floatPrev })
