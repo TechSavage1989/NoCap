@@ -82,3 +82,104 @@ function Invoke-Sign([string]$file) {
     }
     finally { Remove-Item $tokenFile -ErrorAction SilentlyContinue }
 }
+
+# NoCap's version from the project file (<Version> in src/NoCap/NoCap.csproj).
+function Get-ProjectVersion {
+    $proj = [xml](Get-Content src/NoCap/NoCap.csproj -Raw)
+    return ($proj.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ }) | Select-Object -First 1
+}
+
+# makeappx.exe from the Windows SDK. Uses an installed SDK, else the Microsoft.Windows.SDK.BuildTools
+# NuGet package unpacked into the runner's tool cache (no admin), after checking makeappx.exe is signed
+# by Microsoft.
+$script:SdkBuildToolsVersion = '10.0.26100.4654'
+function Get-MakeAppx {
+    $exe = $null
+    foreach ($kit in @("${env:ProgramFiles(x86)}\Windows Kits\10\bin", "$env:ProgramFiles\Windows Kits\10\bin")) {
+        if (-not (Test-Path $kit)) { continue }
+        $exe = Get-ChildItem $kit -Directory | Where-Object { $_.Name -match '^10\.\d+\.\d+\.\d+$' } |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Join-Path $_.FullName 'x64\makeappx.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if ($exe) { break }
+    }
+    if (-not $exe) {
+        $cache = Join-Path $env:RUNNER_TOOL_CACHE "sdk-buildtools\$script:SdkBuildToolsVersion"
+        $exe = Get-ChildItem $cache -Recurse -Filter makeappx.exe -ErrorAction SilentlyContinue | Where-Object { $_.DirectoryName -match '\\x64$' } | Select-Object -First 1 -ExpandProperty FullName
+        if (-not $exe) {
+            $zip = Join-Path $env:RUNNER_TEMP 'sdk-buildtools.zip'
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $u = "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.buildtools/$script:SdkBuildToolsVersion/microsoft.windows.sdk.buildtools.$script:SdkBuildToolsVersion.nupkg"
+            Write-Host "Downloading the Windows SDK build tools from $u"
+            Invoke-WebRequest $u -OutFile $zip -UseBasicParsing
+            Expand-Archive $zip -DestinationPath $cache -Force
+            Remove-Item $zip -ErrorAction SilentlyContinue
+            $exe = Get-ChildItem $cache -Recurse -Filter makeappx.exe | Where-Object { $_.DirectoryName -match '\\x64$' } | Select-Object -First 1 -ExpandProperty FullName
+        }
+        if (-not $exe) { throw "makeappx.exe not found in the Windows SDK build tools" }
+    }
+    $sig = Get-AuthenticodeSignature $exe
+    Write-Host "makeappx: $exe (signed by $($sig.SignerCertificate.Subject), $($sig.Status))"
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "makeappx.exe isn't signed by Microsoft: $($sig.Status) $($sig.SignerCertificate.Subject)" }
+    return $exe
+}
+
+# The identity installer\sparse\AppxManifest.xml gives the File Explorer package, after checking that
+# NoCap.exe's own manifest (src\NoCap\app.manifest, msix element) names the same package exactly.
+function Get-SparseIdentity {
+    $m = [xml][IO.File]::ReadAllText((Resolve-Path installer\sparse\AppxManifest.xml))
+    $a = [xml][IO.File]::ReadAllText((Resolve-Path src\NoCap\app.manifest))
+    $msix = $a.assembly.ChildNodes | Where-Object { $_.LocalName -eq 'msix' } | Select-Object -First 1
+    if (-not $msix) { throw "src/NoCap/app.manifest has no msix element" }
+    $id = $m.Package.Identity
+    $app = $m.Package.Applications.Application
+    if ($msix.publisher -cne $id.Publisher -or $msix.packageName -cne $id.Name -or $msix.applicationId -cne $app.Id) {
+        throw "src/NoCap/app.manifest's msix element ($($msix.packageName), $($msix.applicationId), $($msix.publisher)) doesn't match installer/sparse/AppxManifest.xml ($($id.Name), $($app.Id), $($id.Publisher))"
+    }
+    return [pscustomobject]@{ Name = $id.Name; Publisher = $id.Publisher }
+}
+
+# Packs installer\sparse\AppxManifest.xml with NoCap's version and the logo into an .msix (unsigned; the
+# release signs it with Invoke-Sign). The package holds no program files: NoCap.exe is its external location.
+function New-SparsePackage([string]$version, [string]$out) {
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must look like 1.2.3, got '$version'" }
+    $identity = Get-SparseIdentity
+    $stage = Join-Path $env:RUNNER_TEMP 'sparse-package-stage'
+    Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force (Join-Path $stage 'Assets') | Out-Null
+    $m = [xml][IO.File]::ReadAllText((Resolve-Path installer\sparse\AppxManifest.xml))
+    $m.Package.Identity.SetAttribute('Version', "$version.0")
+    $m.Save((Join-Path $stage 'AppxManifest.xml'))
+    Copy-Item assets\NoCapEditor.png (Join-Path $stage 'Assets\NoCapEditor.png')
+    New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
+    $makeappx = Get-MakeAppx
+    # /nv: NoCap.exe, which the manifest names, is in the external location, not in the package
+    & $makeappx pack /o /nv /d $stage /p $out | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "makeappx failed ($LASTEXITCODE)" }
+    Write-Host "Packed $out ($((Get-Item $out).Length) bytes): $($identity.Name) $version.0, publisher $($identity.Publisher)"
+    return $identity
+}
+
+# Stops the release when a signed file's signer isn't exactly the File Explorer package's publisher:
+# Windows only gives NoCap.exe the package's identity when they are identical.
+function Assert-Signer([string]$file, [string]$publisher) {
+    $sig = Get-AuthenticodeSignature $file
+    Write-Host "$file signature: $($sig.Status) - $($sig.SignerCertificate.Subject)"
+    if ($sig.Status -ne 'Valid') { throw "$file is not validly signed: $($sig.StatusMessage)" }
+    if ($sig.SignerCertificate.Subject -cne $publisher) {
+        Write-Host "::error::The signing certificate's subject is '$($sig.SignerCertificate.Subject)' but installer/sparse/AppxManifest.xml (Publisher) and src/NoCap/app.manifest (msix publisher) say '$publisher'. Put the certificate's subject in both, exactly."
+        throw "signer of $file doesn't match the File Explorer package's publisher"
+    }
+}
+
+# The AppxManifest.xml inside a built .msix must still name the expected publisher after signing.
+function Assert-PackagePublisher([string]$msix, [string]$publisher) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $msix))
+    try {
+        $entry = $zip.GetEntry('AppxManifest.xml')
+        $reader = New-Object IO.StreamReader($entry.Open())
+        try { $inner = [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
+        if (-not $zip.GetEntry('AppxSignature.p7x')) { throw "$msix has no signature" }
+    } finally { $zip.Dispose() }
+    if ($inner.Package.Identity.Publisher -cne $publisher) { throw "$msix names publisher '$($inner.Package.Identity.Publisher)', expected '$publisher'" }
+}

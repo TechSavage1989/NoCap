@@ -81,6 +81,7 @@ namespace NoCap
             Section("Picker: single items and the right-click menu", () => TestPickerItems(settings));
             Section("Scrolling capture: fixed parts once, live preview", () => TestScrolling(settings));
             Section("Shortcuts ahead of every app, hotkey notes, tray order, shortcut icons", () => TestShortcutFixes(settings));
+            Section("Windows 11 File Explorer menu", () => TestExplorerMenu(settings));
             Section("Windows and screenshots", () => TestWindows(app, settings, updates));
 
             Line("");

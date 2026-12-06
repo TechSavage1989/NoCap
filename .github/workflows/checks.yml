@@ -52,9 +52,16 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      # The Windows 11 File Explorer menu's sparse package, unsigned here; proves makeappx runs on this runner
+      # (the release builds the same package and signs it).
+      - name: Pack the File Explorer package
+        run: |
+          . scripts/ci/tools.ps1
+          New-SparsePackage (Get-ProjectVersion) "$env:RUNNER_TEMP\sparse\NoCap.ExplorerMenu.msix" | Out-Null
+
       - name: Build
         run: |
-          dotnet build src/NoCap/NoCap.csproj -c Release -nologo -warnaserror
+          dotnet build src/NoCap/NoCap.csproj -c Release -nologo -warnaserror "-p:SparsePackage=$env:RUNNER_TEMP\sparse\NoCap.ExplorerMenu.msix"
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
       - name: Build the installer
@@ -78,10 +85,16 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Pack the File Explorer package (unsigned; the self-test checks what's inside)
+        shell: pwsh
+        run: |
+          . scripts/ci/tools.ps1
+          New-SparsePackage (Get-ProjectVersion) "$env:RUNNER_TEMP\sparse\NoCap.ExplorerMenu.msix" | Out-Null
+
       - name: Build
         shell: pwsh
         run: |
-          dotnet build src/NoCap/NoCap.csproj -c Release -nologo -warnaserror
+          dotnet build src/NoCap/NoCap.csproj -c Release -nologo -warnaserror "-p:SparsePackage=$env:RUNNER_TEMP\sparse\NoCap.ExplorerMenu.msix"
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
       - name: Self-test (settings, hotkeys, editor, updater, portable swap and rollback, screenshots)
