@@ -204,6 +204,14 @@ namespace NoCap
                         if (second != null)
                         {
                             library.Select(first, false, false);
+                            Pump();
+                            var secondTile = library.TileFor(second);
+                            if (secondTile != null)
+                            {
+                                RealCtrlClick(ScreenCentre(secondTile)); // a real Ctrl+click, as a hand would
+                                Check(library.IsSelected(first) && library.IsSelected(second), "a real Ctrl+click on a library tile adds it to the selection");
+                            }
+                            library.Select(first, false, false);
                             library.Select(second, true, false);
                             Pump();
                             drops = target.Drops.Count;

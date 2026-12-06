@@ -338,6 +338,25 @@ namespace NoCap.Library
             return report.Result;
         }
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vk);
+
+        /// <summary>
+        /// Ctrl and Shift as they are on the keyboard right now. WPF's Keyboard.Modifiers only follows keys its own
+        /// focused window saw, so a Ctrl+click on a window that isn't active yet (the library or the editor, from
+        /// Explorer) read as a plain click.
+        /// </summary>
+        internal static ModifierKeys HeldModifiers()
+        {
+            var m = Keyboard.Modifiers;
+            try
+            {
+                if ((GetAsyncKeyState(0x11) & 0x8000) != 0) m |= ModifierKeys.Control;
+                if ((GetAsyncKeyState(0x10) & 0x8000) != 0) m |= ModifierKeys.Shift;
+            }
+            catch (Exception) { }
+            return m;
+        }
+
         /// <summary>The first picture shown inside the dragged element (a library tile's or a recent capture's thumbnail).</summary>
         internal static ImageSource FindThumb(DependencyObject root)
         {

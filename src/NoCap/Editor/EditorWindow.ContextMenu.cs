@@ -327,7 +327,7 @@ namespace NoCap.Editor
             b.PreviewMouseLeftButtonDown += (s, e) =>
             {
                 pressAt = e.GetPosition(b); _recentPressed = true;
-                var mods = Keyboard.Modifiers;
+                var mods = CaptureFiles.HeldModifiers();
                 if ((mods & (ModifierKeys.Control | ModifierKeys.Shift)) == 0) return;
                 // Ctrl+click adds or takes one off, Shift+click picks a run from the last one clicked; neither opens it
                 SelectRecent(path, (mods & ModifierKeys.Control) != 0, (mods & ModifierKeys.Shift) != 0);
