@@ -438,12 +438,46 @@ $f.Add_Shown({
 
         private static void PkChoose(System.Windows.Controls.MenuItem mi) => mi.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent, mi));
 
+        [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+
         private static void TestPickerMenu(AppSettings settings)
         {
             var started = new List<(CaptureAction, int)>();
             PickerMenu.TestFollowUp = (a, d) => started.Add((a, d));
             try
             {
+                // the build machine's own PrtScn opens Windows' Screen Snipping over everything; close it so real clicks reach the overlay
+                if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+                    foreach (var p in Process.GetProcessesByName("ScreenClippingHost")) { try { p.Kill(); Line("  info closed Windows' Screen Snipping, which the build machine's PrtScn opened"); } catch (Exception ex) { Line("  info Screen Snipping not closed: " + ex.Message); } }
+
+                // 0.1.10: a right-click flashed the menu and it vanished: WinForms released the mouse after the click, taking it from the menu
+                {
+                    var pr = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                    var at0 = new Point(pr.X + pr.Width / 3, pr.Y + pr.Height / 3);
+                    using (var frozen = ScreenCapture.CaptureVirtualScreen(out var vb))
+                    using (var picker = new RegionSelector(frozen, vb, false))
+                    {
+                        picker.Show();
+                        PkPump(300);
+                        // how the old code failed: open the menu, then let the mouse capture go
+                        picker.TestRightClick(new Point(at0.X - vb.X, at0.Y - vb.Y));
+                        PkPump(200);
+                        ReleaseCapture();
+                        PkPump(300);
+                        Line("  info a menu opened inside the click " + (picker.MenuOpen ? "survives" : "closes") + " when the mouse is let go (the 0.1.10 flash)");
+                        if (picker.MenuOpen) { picker.TestMenu.IsOpen = false; PkPump(200); }
+                        picker.TestRightClickMessages(new Point(at0.X - vb.X, at0.Y - vb.Y));
+                        PkPump(600);
+                        bool open1 = picker.MenuOpen;
+                        PkPump(1200);
+                        Check(open1 && picker.MenuOpen && !picker.IsDisposed && picker.Visible, "a right-click (button down and up on the overlay) opens the menu and it stays open");
+                        var cancel = picker.MenuOpen ? PkItems(picker.TestMenu).LastOrDefault() : null;
+                        Check(cancel != null && PkHeader(cancel) == "Cancel capture" && cancel.InputGestureText == "Esc", "the menu ends with Cancel capture (Esc)");
+                        if (cancel != null) { PkChoose(cancel); PkPump(300); }
+                        Check(picker.IsDisposed || !picker.Visible, "Cancel capture ends the capture");
+                    }
+                }
+
                 var vs = ScreenCapture.VirtualScreen;
                 var primary = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
                 var at = new Point(primary.X + primary.Width / 3, primary.Y + primary.Height / 3);
@@ -480,7 +514,7 @@ $f.Add_Shown({
                     var want = new List<string> { "Capture full screen", "Capture this window", "Capture region (continue selecting)", "Scrolling capture", "Fixed size...", "Last region", "Delay" };
                     bool ocr = (System.Windows.Application.Current as NoCapApp)?.ActionHandlers.ContainsKey(CaptureAction.GrabText) ?? false;
                     if (ocr) want.Add("Grab text");
-                    want.Add("Cancel");
+                    want.Add("Cancel capture");
                     Check(headers.SequenceEqual(want), "the menu lists: " + string.Join(", ", headers));
                     if (!ocr) Skip("Grab text isn't in the menu here: text recognition isn't available on this machine (it shows where it is)");
                     var delay = items.FirstOrDefault(i => PkHeader(i) == "Delay");

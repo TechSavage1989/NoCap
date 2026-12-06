@@ -29,7 +29,7 @@ namespace NoCap.Capture
 
         public const string FullScreenText = "Capture _full screen", ThisWindowText = "Capture this _window", RegionText = "Capture _region (continue selecting)",
             ScrollingText = "_Scrolling capture", FixedText = "Fi_xed size...", LastRegionText = "_Last region", DelayText = "_Delay",
-            GrabTextText = "_Grab text", CancelText = "_Cancel";
+            GrabTextText = "_Grab text", CancelText = "_Cancel capture";
 
         private static ResourceDictionary _styles;
 

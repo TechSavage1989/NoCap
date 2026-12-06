@@ -86,6 +86,7 @@ namespace NoCap.Editor
             var area = SelectionArea;
             NcMenu.Item(m, "paste", "_Paste", () => { if (HasCopiedShapes) PasteShapes(p); else PasteAsTab(); }, "Ctrl+V", EditorIcons.FromClipboard, CanPaste);
             NcMenu.Item(m, "copyimage", "_Copy image", CopyToClipboard, "Ctrl+C", Icons.Copy);
+            NcMenu.Item(m, "openclipboard", "_Open image from clipboard", () => PasteAsTab(), null, EditorIcons.FromClipboard, CaptureModes.ClipboardHasImage());
             NcMenu.Separator(m);
             NcMenu.Item(m, "crop", "C_rop to selection", () => Crop(area), null, Icons.Crop, !area.IsEmpty && area.Width >= 4 && area.Height >= 4);
             NcMenu.Item(m, "selectall", "Select _all", SelectAll, "Ctrl+A", Icons.Select, _doc.Items.Count > 0);
@@ -120,6 +121,8 @@ namespace NoCap.Editor
             NcMenu.Item(m, "style", "Edit _style…", EditStyle, null, EditorIcons.Styles, any);
             bool presetable = any && !_selection.All(a => a.Kind == Tool.Crop || a.Kind == Tool.CutOut);
             NcMenu.Item(m, "preset", "Save as pr_eset…", SaveSelectionAsPreset, null, null, presetable);
+            NcMenu.Separator(m);
+            NcMenu.Item(m, "openclipboard", "_Open image from clipboard", () => PasteAsTab(), null, EditorIcons.FromClipboard, CaptureModes.ClipboardHasImage());
             return m;
         }
 

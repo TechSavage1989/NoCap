@@ -211,7 +211,16 @@ namespace NoCap
         {
             if (_menuDismissedBy == e.Button && e.Button != MouseButtons.Right) { _menuDismissedBy = MouseButtons.None; return; }   // the release of a click that closed the menu
             _menuDismissedBy = MouseButtons.None;
-            if (e.Button == MouseButtons.Right) { if (!_dragging) { UpdateCursor(e.Location, force: true); ShowMenu(e.Location); } return; }
+            if (e.Button == MouseButtons.Right)
+            {
+                if (_dragging) return;
+                UpdateCursor(e.Location, force: true);
+                // opened once this mouse-up is fully handled: WinForms releases the mouse capture after OnMouseUp, and
+                // that release took the capture from the just-opened WPF menu, which closed it at once (0.1.10)
+                var at = e.Location;
+                BeginInvoke((Action)(() => { if (!IsDisposed && Visible && !_dragging && !MenuOpen) ShowMenu(at); }));
+                return;
+            }
             if (e.Button != MouseButtons.Left || !_dragging) return;
             EndDrag(e.Location);
         }
@@ -373,6 +382,7 @@ namespace NoCap
         private void ShowMenu(Point client)
         {
             CloseMenu();
+            if (Capture) Capture = false;   // the menu takes the mouse from here
             _menuPoint = ToScreen(client);
             var app = System.Windows.Application.Current as NoCapApp;
             var s = app?.Settings;
@@ -1015,6 +1025,16 @@ namespace NoCap
         internal System.Windows.Controls.ContextMenu TestMenu => _menu;
         /// <summary>The same as a right-button release at the point (client coordinates).</summary>
         internal void TestRightClick(Point client) { UpdateCursor(client); ShowMenu(client); }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")] private static extern IntPtr RsSendMessage(IntPtr hWnd, int msg, IntPtr wp, IntPtr lp);
+
+        /// <summary>For the self-test: a right-click as Windows delivers it to this window (down, then up), without real input.</summary>
+        internal void TestRightClickMessages(Point client)
+        {
+            var lp = (IntPtr)((client.Y << 16) | (client.X & 0xFFFF));
+            RsSendMessage(Handle, 0x0204 /* WM_RBUTTONDOWN */, (IntPtr)0x0002, lp);
+            RsSendMessage(Handle, 0x0205 /* WM_RBUTTONUP */, IntPtr.Zero, lp);
+        }
 
         protected override void Dispose(bool disposing)
         {
