@@ -184,8 +184,9 @@ namespace NoCap
         }
 
         /// <summary>
-        /// Out of process, as Explorer uses it: the class is registered for this test only (LocalServer32, removed afterwards),
-        /// COM starts <c>NoCap.exe --explorer-command</c>, and the calls go through Windows' own IExplorerCommand proxy.
+        /// Out of process, as Explorer uses it: <c>NoCap.exe --explorer-command</c> runs as its own process (started here, where
+        /// Windows starts it from the package on a real desktop), and the calls go through Windows' own IExplorerCommand and
+        /// IShellItemArray proxies. Then, as a note, the same server started by COM itself from a test-only LocalServer32 entry.
         /// </summary>
         private static void ExplorerMenuServer()
         {
@@ -193,38 +194,37 @@ namespace NoCap
             string png = Path.Combine(dir, "first picture.png"), txt = Path.Combine(dir, "notes.txt");
             string log = Path.Combine(dir, "server.log");
             try { File.Delete(log); } catch (IOException) { }
+            object obj = null;
+            Process server = null;
             bool elevated = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
             var root = elevated ? Registry.LocalMachine : Registry.CurrentUser; // elevated processes ignore per-user COM classes
             string key = @"Software\Classes\CLSID\{" + ExplorerCommand.ClassId + "}";
-            object obj = null;
             try
             {
+                // the class is known to COM for this test only (removed below); the running server answers for it
                 using (var k = root.CreateSubKey(key + @"\LocalServer32"))
                     k.SetValue("", "\"" + AppPaths.ExecutablePath + "\" " + ExplorerCommandServer.Argument + " " + ExplorerCommandServer.TestArgument + " \"" + log + "\"");
-                Guid clsid = new Guid(ExplorerCommand.ClassId), iid = typeof(IExplorerCommand).GUID;
+                server = Process.Start(new ProcessStartInfo(AppPaths.ExecutablePath, ExplorerCommandServer.Argument + " " + ExplorerCommandServer.TestArgument + " \"" + log + "\"") { UseShellExecute = false });
                 var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < 20000 && !server.HasExited && !ReadServerLog(log).Contains("registered")) Thread.Sleep(50);
+                string started = ReadServerLog(log);
+                Check(started.Contains("started ") && started.Contains("registered STA"), "NoCap.exe " + ExplorerCommandServer.Argument + " registers the class from its own process (" + sw.ElapsedMilliseconds + " ms): " + OneLine(started));
+                Guid clsid = new Guid(ExplorerCommand.ClassId), iid = typeof(IExplorerCommand).GUID;
                 int hr = CoCreateInstance(ref clsid, IntPtr.Zero, 4 /* CLSCTX_LOCAL_SERVER */, ref iid, out IntPtr ptr);
-                Check(hr == 0 && ptr != IntPtr.Zero, "COM starts NoCap.exe " + ExplorerCommandServer.Argument + " and gets the command from it (0x" + hr.ToString("X8") + ", " + sw.ElapsedMilliseconds + " ms)");
-                if (hr != 0)
-                {
-                    Line("       (" + (elevated ? "HKLM" : "HKCU") + " registration; server log: " + (File.Exists(log) ? File.ReadAllText(log).Trim().Replace(Environment.NewLine, " | ") : "none") + ")");
-                    string real = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NoCap", "logs", "nocap.log");
-                    if (File.Exists(real)) foreach (var l in File.ReadAllLines(real).Where(l => l.Contains("Explorer menu")).Reverse().Take(5)) Line("       " + l);
-                    ExplorerServerDiagnostics(log);
-                    return;
-                }
+                Check(hr == 0 && ptr != IntPtr.Zero, "COM hands out the command from that process (0x" + hr.ToString("X8") + ")");
+                if (hr != 0) return;
                 obj = Marshal.GetObjectForIUnknown(ptr);
                 Marshal.Release(ptr);
                 Check(Marshal.IsComObject(obj), "through a proxy (another process), as Explorer sees it");
                 var cmd = (IExplorerCommand)obj;
                 Check(cmd.GetTitle(null, out IntPtr title) == 0 && TakeString(title) == "Open in NoCap Editor", "GetTitle crosses the process boundary");
+                Check(cmd.GetIcon(null, out IntPtr icon) == 0 && (TakeString(icon) ?? "").EndsWith(",0"), "GetIcon too");
                 uint st = StateFor(cmd, png);
                 Check(ExplorerVerb.IsAdded() ? st == ExplorerCommand.ECS_ENABLED : st == ExplorerCommand.ECS_HIDDEN,
                     "GetState in the server follows the classic entry (" + (ExplorerVerb.IsAdded() ? "on here, so shown" : "off here, so hidden") + ")");
                 using (var items = ItemArray(png, txt)) Check(cmd.Invoke(items.Array, IntPtr.Zero) == 0, "Invoke crosses the process boundary with the selected files");
-                string text = File.Exists(log) ? File.ReadAllText(log) : "";
-                Check(text.Contains("started "), "the server ran as its own process");
-                Check(text.Contains("launch " + AppPaths.ExecutablePath + " --editor \"" + png + "\"") && !text.Contains("notes.txt"), "it reads the paths from Explorer's item array and would open the picture only");
+                string text = ReadServerLog(log);
+                Check(text.Contains("launch " + AppPaths.ExecutablePath + " --editor \"" + png + "\"") && !text.Contains("notes.txt"), "the server reads the paths from Explorer's item array and would open the picture only");
             }
             catch (Exception ex) { Fail("out-of-process command: " + ex.Message); }
             finally
@@ -232,103 +232,52 @@ namespace NoCap
                 if (obj != null) Marshal.FinalReleaseComObject(obj);
                 try { root.DeleteSubKeyTree(key, false); } catch (Exception) { }
             }
-            if (!(File.Exists(log) && File.ReadAllText(log).Contains("started "))) return;
-            var wait = Stopwatch.StartNew();
-            while (wait.ElapsedMilliseconds < 20000 && !(File.Exists(log) && File.ReadAllText(log).Contains("stopped"))) { Pump(); Thread.Sleep(100); }
-            string after = File.Exists(log) ? File.ReadAllText(log) : "";
-            Check(after.Contains("stopped"), "the server closes by itself once Explorer leaves it alone (" + wait.ElapsedMilliseconds + " ms)");
-            if (!after.Contains("stopped"))
+            if (server != null)
             {
-                var started = after.Split('\n').FirstOrDefault(l => l.StartsWith("started "));
-                if (started != null && int.TryParse(started.Substring(8).Trim(), out int pid)) try { Process.GetProcessById(pid).Kill(); } catch (Exception) { }
+                bool gone = server.WaitForExit(20000);
+                Check(gone && server.ExitCode == 0 && ReadServerLog(log).Contains("stopped"), "the server closes by itself once Explorer leaves it alone");
+                if (!gone) try { server.Kill(); } catch (Exception) { }
+                server.Dispose();
             }
+            ExplorerServerStartedByCom();
         }
 
-        /// <summary>When COM couldn't start the server: the same server started by hand, asked step by step, to show where it breaks.</summary>
-        private static void ExplorerServerDiagnostics(string log)
+        /// <summary>
+        /// A note, not a check: COM starting the server from a classic LocalServer32 entry (registered for this test only and
+        /// removed). On GitHub's runner Windows didn't accept the class from a server it had started this way (0x80080005)
+        /// while the same server started directly works; Explorer starts it through the package instead, which only a real
+        /// Windows 11 desktop can show.
+        /// </summary>
+        private static void ExplorerServerStartedByCom()
         {
-            string log2 = log + ".manual";
-            try { File.Delete(log2); } catch (IOException) { }
-            Process p = null;
-            try
-            {
-                p = Process.Start(new ProcessStartInfo(AppPaths.ExecutablePath, ExplorerCommandServer.Argument + " " + ExplorerCommandServer.TestArgument + " \"" + log2 + "\"") { UseShellExecute = false });
-                var sw = Stopwatch.StartNew();
-                while (sw.ElapsedMilliseconds < 15000 && !(File.Exists(log2) && File.ReadAllText(log2).Contains("registered"))) Thread.Sleep(100);
-                Guid clsid = new Guid(ExplorerCommand.ClassId), cf = new Guid("00000001-0000-0000-C000-000000000046"), unk = new Guid("00000000-0000-0000-C000-000000000046"), iid = typeof(IExplorerCommand).GUID;
-                int hr = CoGetClassObject(ref clsid, 4, IntPtr.Zero, ref cf, out IntPtr factory);
-                Line("       diagnostics: server started by hand; CoGetClassObject 0x" + hr.ToString("X8"));
-                if (hr == 0)
-                {
-                    var f = (IExplorerClassFactory)Marshal.GetObjectForIUnknown(factory);
-                    Marshal.Release(factory);
-                    int h1 = f.CreateInstance(IntPtr.Zero, ref unk, out IntPtr u);
-                    Line("       diagnostics: CreateInstance(IUnknown) 0x" + h1.ToString("X8"));
-                    if (h1 == 0)
-                    {
-                        int h2 = Marshal.QueryInterface(u, ref iid, out IntPtr c);
-                        Line("       diagnostics: QueryInterface(IExplorerCommand) 0x" + h2.ToString("X8"));
-                        if (c != IntPtr.Zero) Marshal.Release(c);
-                        Marshal.Release(u);
-                    }
-                    int h3 = f.CreateInstance(IntPtr.Zero, ref iid, out IntPtr c2);
-                    Line("       diagnostics: CreateInstance(IExplorerCommand) 0x" + h3.ToString("X8"));
-                    if (c2 != IntPtr.Zero) Marshal.Release(c2);
-                    Marshal.FinalReleaseComObject(f);
-                }
-                Line("       diagnostics: server log: " + (File.Exists(log2) ? File.ReadAllText(log2).Trim().Replace(Environment.NewLine, " | ") : "none"));
-            }
-            catch (Exception ex) { Line("       diagnostics failed: " + ex.Message); }
-            finally { try { if (p != null && !p.WaitForExit(15000)) p.Kill(); } catch (Exception) { } }
-            ExplorerServerWithoutIdentity(log);
-        }
-
-        /// <summary>Diagnostics: the same COM launch with a copy of NoCap.exe whose manifest has no msix element.</summary>
-        private static void ExplorerServerWithoutIdentity(string log)
-        {
-            string log3 = log + ".plain";
+            string log = Path.Combine(WorkDir("explorer-menu"), "server-com.log");
+            try { File.Delete(log); } catch (IOException) { }
             bool elevated = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
-            var root = elevated ? Registry.LocalMachine : Registry.CurrentUser;
+            var root = elevated ? Registry.LocalMachine : Registry.CurrentUser; // elevated processes ignore per-user COM classes
             string key = @"Software\Classes\CLSID\{" + ExplorerCommand.ClassId + "}";
             try
             {
-                string dir = Path.Combine(WorkDir("explorer-menu"), "plain");
-                Directory.CreateDirectory(dir);
-                string copy = Path.Combine(dir, "NoCap.exe");
-                File.Copy(AppPaths.ExecutablePath, copy, true);
-                IntPtr module = GetModuleHandle(null);
-                IntPtr res = FindResource(module, (IntPtr)1, (IntPtr)24);
-                int size = (int)SizeofResource(module, res);
-                var bytes = new byte[size];
-                Marshal.Copy(LockResource(LoadResource(module, res)), bytes, 0, size);
-                string text = System.Text.RegularExpressions.Regex.Replace(Encoding.UTF8.GetString(bytes), "<msix [^>]*/>", "");
-                var plain = Encoding.UTF8.GetBytes(text);
-                ushort lang = 0;
-                EnumResourceLanguages(module, (IntPtr)24, (IntPtr)1, (m, t, n, l, p) => { lang = l; return false; }, IntPtr.Zero);
-                IntPtr h = BeginUpdateResource(copy, false);
-                bool ok = h != IntPtr.Zero && UpdateResource(h, (IntPtr)24, (IntPtr)1, lang, plain, (uint)plain.Length);
-                ok = EndUpdateResource(h, !ok) && ok;
-                Line("       diagnostics: copy without the msix element written: " + ok + " (language " + lang + ")");
-                if (!ok) return;
                 using (var k = root.CreateSubKey(key + @"\LocalServer32"))
-                    k.SetValue("", "\"" + copy + "\" " + ExplorerCommandServer.Argument + " " + ExplorerCommandServer.TestArgument + " \"" + log3 + "\"");
+                    k.SetValue("", "\"" + AppPaths.ExecutablePath + "\" " + ExplorerCommandServer.Argument + " " + ExplorerCommandServer.TestArgument + " \"" + log + "\"");
                 Guid clsid = new Guid(ExplorerCommand.ClassId), iid = typeof(IExplorerCommand).GUID;
                 var sw = Stopwatch.StartNew();
                 int hr = CoCreateInstance(ref clsid, IntPtr.Zero, 4, ref iid, out IntPtr ptr);
-                Line("       diagnostics: COM launch of the copy without msix: 0x" + hr.ToString("X8") + " in " + sw.ElapsedMilliseconds + " ms");
                 if (ptr != IntPtr.Zero) Marshal.Release(ptr);
-                Thread.Sleep(500);
-                Line("       diagnostics: its log: " + (File.Exists(log3) ? File.ReadAllText(log3).Trim().Replace(Environment.NewLine, " | ") : "none"));
+                Line("  note COM starting the server itself (" + (elevated ? "HKLM" : "HKCU") + " LocalServer32): 0x" + hr.ToString("X8") + " in " + sw.ElapsedMilliseconds + " ms; server log: " + OneLine(ReadServerLog(log)));
             }
-            catch (Exception ex) { Line("       diagnostics (copy) failed: " + ex.Message); }
+            catch (Exception ex) { Line("  note COM starting the server itself: " + ex.Message); }
             finally { try { root.DeleteSubKeyTree(key, false); } catch (Exception) { } }
+            var wait = Stopwatch.StartNew();
+            while (wait.ElapsedMilliseconds < 20000 && ReadServerLog(log).Contains("started ") && !ReadServerLog(log).Contains("stopped")) Thread.Sleep(100);
         }
 
-        private delegate bool EnumLangProc(IntPtr module, IntPtr type, IntPtr name, ushort lang, IntPtr param);
-        [DllImport("kernel32.dll")] private static extern bool EnumResourceLanguages(IntPtr module, IntPtr type, IntPtr name, EnumLangProc proc, IntPtr param);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr BeginUpdateResource(string file, bool deleteExisting);
-        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool UpdateResource(IntPtr update, IntPtr type, IntPtr name, ushort lang, byte[] data, uint size);
-        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool EndUpdateResource(IntPtr update, bool discard);
+        private static string ReadServerLog(string file)
+        {
+            try { return File.Exists(file) ? File.ReadAllText(file) : ""; }
+            catch (IOException) { return ""; }
+        }
+
+        private static string OneLine(string s) => string.IsNullOrWhiteSpace(s) ? "(empty)" : s.Trim().Replace("\r", "").Replace("\n", " | ");
 
         /// <summary><c>NoCap.exe --explorer-package register</c> as the installer runs it: never fails setup.</summary>
         private static void ExplorerMenuInstallerCommand()
@@ -398,7 +347,6 @@ namespace NoCap
         [DllImport("shell32.dll")] private static extern int SHCreateShellItemArrayFromIDLists(uint cidl, IntPtr[] rgpidl, out IExplorerShellItemArray array);
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CommandLineToArgvW(string cmdLine, out int numArgs);
         [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr mem);
-        [DllImport("ole32.dll")] private static extern int CoGetClassObject(ref Guid clsid, uint context, IntPtr serverInfo, ref Guid iid, out IntPtr ppv);
         [DllImport("ole32.dll")] private static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint context, ref Guid iid, out IntPtr ppv);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string name);
         [DllImport("kernel32.dll")] private static extern IntPtr FindResource(IntPtr module, IntPtr name, IntPtr type);

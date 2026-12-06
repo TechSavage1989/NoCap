@@ -229,7 +229,7 @@ namespace NoCap.Editor
     internal static class ExplorerCommandServer
     {
         public const string Argument = "--explorer-command";
-        private const uint CLSCTX_LOCAL_SERVER = 4, REGCLS_MULTIPLEUSE = 1;
+        private const uint CLSCTX_LOCAL_SERVER = 4, REGCLS_MULTIPLEUSE = 1, REGCLS_SUSPENDED = 4;
 
         /// <summary>Self-test only: <c>--explorer-test &lt;file&gt;</c> records each launch in that file instead of starting NoCap, and closes after 4 s of quiet.</summary>
         public const string TestArgument = "--explorer-test";
@@ -243,8 +243,9 @@ namespace NoCap.Editor
         internal static uint Register(object factory)
         {
             var clsid = new Guid(ExplorerCommand.ClassId);
-            int hr = CoRegisterClassObject(ref clsid, factory, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, out uint cookie);
-            if (hr != 0) { LastRegisterError = hr; Log.Warn("Explorer menu: CoRegisterClassObject failed 0x" + hr.ToString("X8")); return 0; }
+            int hr = CoRegisterClassObject(ref clsid, factory, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE | REGCLS_SUSPENDED, out uint cookie);
+            if (hr == 0) hr = CoResumeClassObjects(); // registered, then offered to Windows in one step
+            if (hr != 0) { LastRegisterError = hr; Log.Warn("Explorer menu: registering the class failed 0x" + hr.ToString("X8")); if (cookie != 0) CoRevokeClassObject(cookie); return 0; }
             return cookie;
         }
 
@@ -293,5 +294,6 @@ namespace NoCap.Editor
 
         [DllImport("ole32.dll")] private static extern int CoRegisterClassObject(ref Guid rclsid, [MarshalAs(UnmanagedType.IUnknown)] object pUnk, uint dwClsContext, uint flags, out uint lpdwRegister);
         [DllImport("ole32.dll")] private static extern int CoRevokeClassObject(uint dwRegister);
+        [DllImport("ole32.dll")] private static extern int CoResumeClassObjects();
     }
 }
