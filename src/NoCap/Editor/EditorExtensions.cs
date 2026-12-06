@@ -42,5 +42,33 @@ namespace NoCap.Editor
 
         /// <summary>Called after the editor saves a file (path, info) so the library can index it.</summary>
         public static Action<string, CaptureInfo> Saved { get; set; }
+
+        /// <summary>The guide builder, for the toolbar's Guide button (set by NoCapApp). Null hides the button.</summary>
+        public static EditorGuides Guides { get; set; }
+    }
+
+    /// <summary>The guide the editor's picture would go to: the collecting guide, else the last one opened.</summary>
+    internal sealed class EditorGuideTarget
+    {
+        public string Title { get; set; }
+        public int Steps { get; set; }
+        public bool Collecting { get; set; }
+    }
+
+    /// <summary>What the editor's Guide button can do with the guide builder (Guides/GuideHost fills these in).</summary>
+    internal sealed class EditorGuides
+    {
+        /// <summary>The open guide a picture would be added to, or null when no guide is open.</summary>
+        public Func<EditorGuideTarget> Target { get; set; }
+        /// <summary>Adds the picture as the next step of the open guide; returns the new step's number (0 = nothing added).</summary>
+        public Func<EditorContext, int> AddStep { get; set; }
+        /// <summary>Starts a new guide whose first step is the picture, and shows it.</summary>
+        public Action<EditorContext> NewGuideWith { get; set; }
+        /// <summary>Brings the open guide's window forward.</summary>
+        public Action ShowTarget { get; set; }
+        /// <summary>Turns "new captures become steps of the open guide" on or off.</summary>
+        public Action<bool> SetCollecting { get; set; }
+        /// <summary>Opens the list of every guide and template.</summary>
+        public Action ShowAll { get; set; }
     }
 }

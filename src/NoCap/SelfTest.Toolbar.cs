@@ -150,7 +150,7 @@ namespace NoCap
             Check(l.SequenceEqual(ToolbarLayout.DefaultLeft) && r.SequenceEqual(ToolbarLayout.DefaultRight) && ToolbarLayout.IsDefault(l, r), "no saved layout gives NoCap's own toolbar");
             Check(ToolbarLayout.DefaultLeft.Concat(ToolbarLayout.DefaultRight).Where(x => x != ToolbarLayout.Divider).OrderBy(x => x)
                 .SequenceEqual(ToolbarLayout.Catalog.Select(c => c.Id).OrderBy(x => x)), "the built-in toolbar shows every button once");
-            Check(ToolbarLayout.DefaultRight.SequenceEqual(new[] { "theme", "open", "clipboard", "library", "capture", "send", "copy", "saveas", "save" }), "Open from clipboard sits next to Open, then Library");
+            Check(ToolbarLayout.DefaultRight.SequenceEqual(new[] { "theme", "open", "clipboard", "library", "capture", "send", "guide", "copy", "saveas", "save" }), "Open from clipboard sits next to Open, then Library; Guide follows Send to");
             Check(ToolbarLayout.Groups(ToolbarLayout.DefaultLeft).Count == 7, "the left side keeps its 7 groups");
 
             (l, r) = ToolbarLayout.Normalize(new[] { "|", "Arrow", "bogus", "arrow", "|", "|", "text", "|" }, new[] { "copy" });
@@ -164,9 +164,9 @@ namespace NoCap
                 EditorToolbarLeft = new System.Collections.Generic.List<string> { "select", "|", "arrow", "rectangle", "|", "text", "crop" },
                 EditorToolbarRight = new System.Collections.Generic.List<string> { "theme", "open", "clipboard", "capture", "send", "copy", "saveas", "save" },
             };
-            Check(ToolbarLayout.AddNewButtons(old) && old.EditorToolbarRight.SequenceEqual(new[] { "theme", "open", "clipboard", "library", "capture", "send", "copy", "saveas", "save" })
+            Check(ToolbarLayout.AddNewButtons(old) && old.EditorToolbarRight.SequenceEqual(new[] { "theme", "open", "clipboard", "library", "capture", "send", "guide", "copy", "saveas", "save" })
                 && old.EditorToolbarLeft.Take(3).SequenceEqual(new[] { "select", "area", "|" }),
-                "a toolbar customised before Library and Select area existed gets both, in their usual places (" + string.Join(",", old.EditorToolbarLeft.Take(3)) + " / " + string.Join(",", old.EditorToolbarRight) + ")");
+                "a toolbar customised before Library, Select area and Guide existed gets them all, in their usual places (" + string.Join(",", old.EditorToolbarLeft.Take(3)) + " / " + string.Join(",", old.EditorToolbarRight) + ")");
             Check(!old.EditorToolbarLeft.Contains("blur") && !ToolbarLayout.AddNewButtons(old), "buttons the user took off stay off, and it only happens once");
             old.EditorToolbarRight.Remove("library");
             Check(!ToolbarLayout.AddNewButtons(old) && !old.EditorToolbarRight.Contains("library"), "once the layout knows Library, taking it off sticks");
