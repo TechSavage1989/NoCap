@@ -18,6 +18,12 @@ namespace NoCap.Capture
         /// the result as it was (false: a live capture scrolls back and tries a smaller step, so nothing is repeated).
         /// </summary>
         public bool AppendWithoutOverlap = true;
+        /// <summary>
+        /// Rows either side of the mouse pointer left out of the comparison when a frame comes with the pointer's row
+        /// (you scroll yourself, so the pointer stays over the page and the row under it is highlighted on hover in
+        /// both views, in the same place on screen while the content moves). Other rows still have to line up.
+        /// </summary>
+        public int PointerRadius = 48;
     }
 
     internal sealed class StitchStep
@@ -67,6 +73,7 @@ namespace NoCap.Capture
         private readonly int _w, _h;
         private readonly StitchOptions _o;
         private int[] _first, _prev;
+        private int _firstPointer = -1, _prevPointer = -1;   // the pointer's row in those frames, or -1 (off the area or not known)
         private ulong[] _prevHash;
         private bool[] _prevPlain;
         private readonly List<int[]> _chunks = new List<int[]>();   // each chunk is whole rows, width _w
@@ -97,14 +104,21 @@ namespace NoCap.Capture
         public int Header => _r.Header;
         public int Footer => _r.Footer;
 
-        public StitchStep Add(int[] frame)
+        public StitchStep Add(int[] frame) => Add(frame, -1);
+
+        /// <summary>
+        /// Adds a frame. <paramref name="pointerRow"/> is the mouse pointer's row in it (along the scroll direction), or -1
+        /// when the pointer is off the area: rows near it, in this frame and where it was in the previous one, prove nothing
+        /// either way (a hover highlight under a still pointer stays put while the page moves).
+        /// </summary>
+        public StitchStep Add(int[] frame, int pointerRow)
         {
             if (frame == null || frame.Length != _w * _h) throw new ArgumentException("Every frame must be " + _w + " x " + _h + ".");
             var step = new StitchStep();
             if (Finished) { step.IsEnd = _r.ReachedEnd; step.Truncated = _r.Truncated; return step; }
             if (_first == null)
             {
-                _first = frame; _prev = frame;
+                _first = frame; _prev = frame; _firstPointer = _prevPointer = pointerRow;
                 _prevHash = RowHashes(frame, _bandL, _bandR); _prevPlain = PlainRows(frame, _bandL, _bandR);
                 _r.Frames = 1;
                 if (_h > _o.MaxLength) { _r.Truncated = true; step.Truncated = true; }
@@ -134,7 +148,8 @@ namespace NoCap.Capture
             plain = PlainRows(frame, bandL, bandR);
             int body = _h - header - footer;
 
-            var match = FindShift(prevHash, prevPlain, hash, plain, header, body, firstMove ? _first : _prev, frame, bandL, bandR);
+            var match = FindShift(prevHash, prevPlain, hash, plain, header, body, firstMove ? _first : _prev, frame, bandL, bandR,
+                firstMove ? _firstPointer : _prevPointer, pointerRow);
             bool noOverlap = match.Shift <= 0;
             if (noOverlap)
             {
@@ -160,11 +175,31 @@ namespace NoCap.Capture
             step.Shift = shift;
             if (!noOverlap) step.Detail = "shift " + shift + ", rows " + match.Evidence + ", pinned " + match.Proof + (match.Lead + match.Trail > 0 ? ", bars " + match.Lead + "/" + match.Trail : "");
             if (!noOverlap) _hint = shift;
-            _prev = frame; _prevHash = hash; _prevPlain = plain;
+            _prev = frame; _prevHash = hash; _prevPlain = plain; _prevPointer = pointerRow;
             return step;
         }
 
         /// <summary>True when this frame would end the capture (nothing moved since the last frame added). Changes nothing.</summary>
+        /// <summary>
+        /// True when the frame differs from the last one added only in rows near the pointer (now or then): a hover
+        /// highlight or a tooltip, not a scroll. Changes nothing.
+        /// </summary>
+        public bool ChangedOnlyNearPointer(int[] frame, int pointerRow)
+        {
+            if (_prevHash == null || frame == null || frame.Length != _w * _h || (pointerRow < 0 && _prevPointer < 0)) return false;
+            var hash = RowHashes(frame, _bandL, _bandR);
+            bool any = false;
+            for (int y = 0; y < _h; y++)
+            {
+                if (hash[y] == _prevHash[y]) continue;
+                if (!NearPointer(y, pointerRow) && !NearPointer(y, _prevPointer)) return false;
+                any = true;
+            }
+            return any;
+        }
+
+        private bool NearPointer(int row, int pointer) => pointer >= 0 && Math.Abs(row - pointer) <= _o.PointerRadius;
+
         public bool IsUnmoved(int[] frame) => _prevHash != null && frame != null && frame.Length == _w * _h && Unmoved(RowHashes(frame, _bandL, _bandR));
 
         public StitchResult Finish()
@@ -449,7 +484,7 @@ namespace NoCap.Capture
         /// ambiguous and no shift is returned.
         /// </summary>
         internal Match FindShift(ulong[] prev, bool[] prevPlain, ulong[] cur, bool[] curPlain, int header, int body,
-            int[] prevPx = null, int[] curPx = null, int left = 0, int right = 0)
+            int[] prevPx = null, int[] curPx = null, int left = 0, int right = 0, int prevPointer = -1, int curPointer = -1)
         {
             var best = new Match();
             int bestScore = int.MinValue;
@@ -476,6 +511,8 @@ namespace NoCap.Capture
                 {
                     same[i] = prev[header + d + i] == cur[header + i];
                     plain[i] = same[i] && prevPlain[header + d + i] && curPlain[header + i];
+                    // under the pointer (where it is now, or where it was): a hover highlight, neither for nor against
+                    if (NearPointer(header + i, curPointer) || NearPointer(header + d + i, prevPointer)) same[i] = plain[i] = true;
                 }
                 int trail = Band(same, plain, overlap, fromEnd: true);
                 // a floating bar stays where it is on screen while the content moves under it; rows that merely differ

@@ -43,6 +43,7 @@ namespace NoCap
                 EditorMagnifierStays(editor);
                 EditorCutOutSeams(editor, settings);
                 EditorSelectArea(editor, settings);
+                EditorEffectOptions(editor, settings);
             }
             finally { editor.DiscardAndClose(); }
             EditorArgs(dir);

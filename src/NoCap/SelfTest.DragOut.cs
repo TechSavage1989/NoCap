@@ -147,7 +147,7 @@ namespace NoCap
                     Check(!ReferenceEquals(before[0], editor.RecentButtons.FirstOrDefault()), "the reload that came in during the press was shown once the drag ended");
                 }
 
-                // 1b. v0.1.18: Ctrl+click two recent captures (a real mouse), drag one of them: both go
+                // 1b. v0.1.19: Ctrl+click two recent captures (a real mouse), drag one of them: both go
                 if (editor.RecentButtons.Count >= 3 && !DragCovered(ScreenCentre(editor.RecentButtons[1]), editor, "the recent strip"))
                 {
                     int tabsBefore = editor.TabCount;
