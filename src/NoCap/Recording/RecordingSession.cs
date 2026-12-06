@@ -261,7 +261,7 @@ namespace NoCap.Recording
         {
             Rectangle region; string title;
             using (var frozen = ScreenCapture.CaptureVirtualScreen(out var vb, false))
-            using (var picker = new RegionSelector(frozen, vb, s.ShowMagnifier))
+            using (var picker = new RegionSelector(frozen, vb, s.ShowMagnifier) { AllowMulti = false })   // one area to record
             {
                 if (picker.ShowDialog() != System.Windows.Forms.DialogResult.OK) return Rectangle.Empty;
                 region = picker.SelectedRegion;
