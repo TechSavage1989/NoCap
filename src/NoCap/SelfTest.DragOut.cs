@@ -341,22 +341,38 @@ namespace NoCap
                 var sw = Stopwatch.StartNew();
                 while (win == IntPtr.Zero && sw.ElapsedMilliseconds < 15000) { Pump(); Thread.Sleep(200); win = FindExplorerWindow(name, folder); }
                 if (win == IntPtr.Zero) { Skip(where + " -> File Explorer: no Explorer window opened on the folder on this machine (no shell?); the drop onto a WPF window above is the check here"); return; }
-                var r = new DoRect();
-                // over the right part of the source window, leaving the capture we drag from uncovered
+                // over the right part of the source window, leaving the capture we drag from uncovered. Explorer
+                // restores its own saved size and place just after it opens, so place it until it stays there.
                 var srcTopLeft = source.PointToScreen(new Point(0, 0));
                 int x = (int)srcTopLeft.X + 470, y = (int)srcTopLeft.Y + 90;
-                SetWindowPos(win, DoTopmost, x, y, 520, 420, 0x0040); // SWP_SHOWWINDOW
-                DoSetForeground(win);
-                for (int i = 0; i < 15; i++) { Pump(); Thread.Sleep(40); }
-                var view = FindChild(win, "SHELLDLL_DefView");
-                GetWindowRect(view != IntPtr.Zero ? view : win, out r);
-                var drop = new Point((r.Left + r.Right) / 2, view != IntPtr.Zero ? (r.Top + r.Bottom) / 2 : r.Top + (r.Bottom - r.Top) * 2 / 3);
+                Point drop = default;
+                bool hittable = false;
+                string under = "";
+                for (int attempt = 0; attempt < 8 && !hittable; attempt++)
+                {
+                    for (int i = 0; i < 12; i++) { Pump(); Thread.Sleep(40); }
+                    SetWindowPos(win, DoTopmost, x, y, 520, 420, 0x0040); // SWP_SHOWWINDOW
+                    DoSetForeground(win);
+                    for (int i = 0; i < 8; i++) { Pump(); Thread.Sleep(40); }
+                    var view = FindChild(win, "SHELLDLL_DefView");
+                    GetWindowRect(view != IntPtr.Zero ? view : win, out var r);
+                    drop = new Point((r.Left + r.Right) / 2, view != IntPtr.Zero ? (r.Top + r.Bottom) / 2 : r.Top + (r.Bottom - r.Top) * 2 / 3);
+                    var hit = WindowFromPoint(new DoPoint { X = (int)drop.X, Y = (int)drop.Y });
+                    hittable = GetAncestor(hit, 2) == win;
+                    var cls = new StringBuilder(64); GetClassName(hit, cls, 64);
+                    var top = new StringBuilder(64); GetClassName(GetAncestor(hit, 2), top, 64);
+                    under = cls + " in " + top + (view == IntPtr.Zero ? " (no file list found)" : "") + " at " + (int)drop.X + "," + (int)drop.Y + ", Explorer at " + r.Left + "," + r.Top + "-" + r.Right + "," + r.Bottom;
+                }
+                Line("  info Explorer window for the " + where + " drop: " + under);
+                if (!hittable) { Skip(where + " -> File Explorer: its window wouldn't stay on top at the drop point on this machine (" + under + "); the drop onto a WPF window above is the check here"); return; }
                 var e = element();
                 if (e == null) { Fail(where + " -> File Explorer: nothing to drag"); return; }
                 string path = pathOf(e);
                 var from = ScreenCentre(e);
                 if (DragCovered(from, source, where + " (with Explorer open)")) return;
+                int tabsBefore = (source as EditorWindow)?.TabCount ?? 0;
                 RealDrag(from, drop, null);
+                if (source is EditorWindow ed && ed.TabCount != tabsBefore) Line("  info the drop opened the capture in the editor instead (it landed on the editor, not Explorer)");
                 string copied = Path.Combine(folder, Path.GetFileName(path ?? ""));
                 sw.Restart();
                 while (!File.Exists(copied) && sw.ElapsedMilliseconds < 10000) { Pump(); Thread.Sleep(100); }
