@@ -129,10 +129,11 @@ namespace NoCap.Capture
         }
 
         /// <summary>
-        /// Opens the menu at the pointer, above the picker. The menu takes the keyboard only when its own window could be
-        /// brought in front. Otherwise the picker keeps the keyboard and passes keys on through <see cref="HandleKey"/>:
-        /// moving WPF focus into a popup whose window isn't active (the WinForms overlay is) ends menu mode, and the
-        /// ContextMenu closed itself at once (the 0.1.11 "flashes and closes" bug, trace "not in front" then "closed").
+        /// Opens the menu at the pointer, above the picker. The picker stays the active window and keeps the keyboard,
+        /// passing keys on through <see cref="HandleKey"/>; the menu has the mouse. Never activate the menu's own
+        /// window or move WPF focus into it: either takes the mouse capture away from the open ContextMenu, which
+        /// closes itself when it loses capture (CI trace on 0.1.11: SetForegroundWindow on the popup failed and the
+        /// menu had already closed when the call returned, StaysOpen or not).
         /// </summary>
         public static void Open(ContextMenu menu)
         {
@@ -140,21 +141,9 @@ namespace NoCap.Capture
             Note("opening");
             menu.Opened += (s, e) => Note("opened");
             menu.Closed += (s, e) => Note("closed");
+            menu.LostMouseCapture += (s, e) => Note("lost the mouse capture to " + (System.Windows.Input.Mouse.Captured?.GetType().Name ?? "nothing"));
             menu.IsOpen = true;
-            Note("IsOpen after opening: " + menu.IsOpen);
-            try
-            {
-                bool front = false;
-                if (PresentationSource.FromVisual(menu) is HwndSource src && src.Handle != IntPtr.Zero)
-                {
-                    front = Native.SetForegroundWindow(src.Handle) && Native.GetForegroundWindow() == src.Handle;
-                    Note("window " + src.Handle + (front ? " in front" : " not in front, the picker keeps the keyboard"));
-                }
-                else Note("no window yet");
-                if (front) menu.Focus();
-            }
-            catch (Exception ex) { Log.Warn("Picker menu focus: " + ex.Message); Note("focus: " + ex.Message); }
-            Note("IsOpen after focus: " + menu.IsOpen);
+            Note("IsOpen after opening: " + menu.IsOpen + ", window " + WindowOf(menu));
         }
 
         /// <summary>True when the menu itself has the keyboard (then keys never reach the picker).</summary>
