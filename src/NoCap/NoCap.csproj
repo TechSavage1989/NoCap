@@ -61,10 +61,4 @@
     <EmbeddedResource Include="..\..\installer\sparse\AppxManifest.xml" LogicalName="NoCap.Explorer.AppxManifest.xml" />
     <EmbeddedResource Include="$(SparsePackage)" LogicalName="NoCap.Explorer.msix" Condition="'$(SparsePackage)' != ''" />
   </ItemGroup>
-  <!-- Windows 11 File Explorer menu (Editor/ExplorerPackage.cs): the sparse package's manifest always, and the packed .msix when
-       the build is given one (-p:SparsePackage=path; the release passes the signed one, CI an unsigned one for the self-test). -->
-  <ItemGroup>
-    <EmbeddedResource Include="..\..\installer\sparse\AppxManifest.xml" LogicalName="NoCap.Explorer.AppxManifest.xml" />
-    <EmbeddedResource Include="$(SparsePackage)" LogicalName="NoCap.Explorer.msix" Condition="'$(SparsePackage)' != ''" />
-  </ItemGroup>
 </Project>
