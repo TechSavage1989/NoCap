@@ -267,6 +267,7 @@ namespace NoCap.Editor
             AutomationName(send, "Send to");
             _menuIcons[send] = EditorIcons.Send;
             items["send"] = send;
+            items["guide"] = MakeGuideButton();
             var copy = new Button { Content = Icons.WithText(Icons.Copy, "Copy"), ToolTip = "Copy the finished image (Ctrl+C)", Margin = new Thickness(0, 0, 6, 0) };
             copy.Click += (s, e) => CopyToClipboard();
             AutomationName(copy, "Copy");

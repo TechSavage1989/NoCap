@@ -245,6 +245,48 @@ namespace NoCap
             store.Delete(fresh);
         }
 
+        private static void TestEditorGuideButton(GuideWindow w, GuideStore store, AppSettings settings)
+        {
+            var oldHook = EditorExtensions.Guides;
+            EditorExtensions.Guides = GuideHost.ForEditor();
+            var info = ToolbarLayout.Find("guide");
+            Check(info != null && ToolbarLayout.DefaultRight.Contains("guide"), "the editor toolbar has a Guide button in the built-in layout");
+            var editor = new EditorWindow(SampleImage(320, 210), null, "Guide button", settings, null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Width = 1900, Height = 600, ShowActivated = false };
+            GuideWindow started = null;
+            try
+            {
+                editor.Show();
+                for (int i = 0; i < 6; i++) Pump();
+                Check(editor.GuideButtonShown && editor.ToolbarItem("guide") is System.Windows.Controls.Button, "the Guide button shows on the editor's toolbar");
+                var entries = editor.GuideMenuEntries();
+                string labels = string.Join(" | ", entries.Select(e => e.Label ?? "-"));
+                Check(entries.Count > 0 && entries[0].Header && entries[0].Label.StartsWith(w.Guide.DisplayTitle.Substring(0, Math.Min(20, w.Guide.DisplayTitle.Length)), StringComparison.Ordinal)
+                      && entries.Any(e => e.Label == "Add as step 7") && entries.Any(e => e.Label == "Stop adding new captures as steps")
+                      && entries.Any(e => e.Label == "Start a new guide with this picture") && entries.Any(e => e.Label == "All guides and templates..."),
+                      "its menu names the open guide and offers step 7, collecting, a new guide and the guides list (" + labels + ")");
+                int n = editor.AddToOpenGuide();
+                Pump();
+                Check(n == 7 && w.Guide.Steps.Count == 7 && w.Guide.Steps[6].Source == "Guide button" && w.PictureSize.Width == 320, "Add as step 7 adds the editor's picture to the open guide (" + n + ")");
+                Check(editor.GuideMenuEntries().Any(e => e.Label == "Add as step 8"), "the menu then offers the next step");
+
+                int before = store.List(templates: false).Count;
+                started = GuideHost.NewGuideFromEditor(editor.BuildContext());
+                Pump();
+                Check(started != null && started != w && started.Guide.Steps.Count == 1 && !started.Collecting && GuideSession.Collector == w
+                      && store.List(templates: false).Count == before + 1, "Start a new guide with this picture makes a one-step guide that doesn't take later captures");
+            }
+            finally
+            {
+                if (started != null) { var gone = started.Guide; started.Close(); Pump(); try { store.Delete(gone); } catch { } }
+                EditorExtensions.Guides = oldHook;
+                editor.DiscardAndClose(); Pump();
+            }
+            EditorExtensions.Guides = null;
+            var bare = new EditorWindow(SampleImage(120, 80), null, "No guides", settings, null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, ShowActivated = false };
+            try { bare.Show(); Pump(); Check(!bare.GuideButtonShown && bare.GuideMenuEntries().Count == 0, "without the guide builder (editor on its own) the Guide button stays hidden"); }
+            finally { EditorExtensions.Guides = oldHook; bare.DiscardAndClose(); Pump(); }
+        }
+
         private static void TestGuideWindows(GuideStore store, AppSettings settings)
         {
             string images = Path.Combine(_dir, "images");
@@ -304,6 +346,9 @@ namespace NoCap
                     GuideHost.AddFromEditor(new EditorContext { Image = SampleImage(300, 200), Title = "Edited capture" });
                     Check(w.Guide.Steps.Count == 6 && w.Guide.Steps[5].Source == "Edited capture", "editor Send to > Add as a guide step adds the editor's picture");
 
+                    // v0.1.27: the editor toolbar's Guide button
+                    TestEditorGuideButton(w, store, settings);
+
                     // export from the window
                     string out1 = Path.Combine(WorkDir("guides"), "from-window.docx");
                     w.Export(GuideWindow.ExportFormat.Word, GuideVariant.ClientFacing, out1);
@@ -317,7 +362,7 @@ namespace NoCap
                 Check(!GuideSession.Windows.Contains(w), theme + " closing the builder forgets the window");
             }
             ThemeManager.Apply(ThemeManager.Dark);
-            Check(GuideStore.Load(store.FolderFor(g)).Steps.Count == 6, "closing the builder keeps every change");
+            Check(GuideStore.Load(store.FolderFor(g)).Steps.Count == 7, "closing the builder keeps every change");
 
             var home = new GuidesHomeWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, ShowActivated = false };
             home.Show(); Pump();

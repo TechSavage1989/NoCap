@@ -60,9 +60,53 @@ namespace NoCap.Guides
             if (ctx?.Image == null) return;
             var w = GuideSession.Target ?? NewGuide();
             if (w == null) return;
-            w.AddCapture(ctx.Image, null, ctx.Info != null ? (!string.IsNullOrWhiteSpace(ctx.Info.Source) ? ctx.Info.Source : ctx.Info.WindowTitle) : ctx.Title);
+            w.AddCapture(ctx.Image, null, SourceOf(ctx));
+            Bring(w);
+        }
+
+        private static string SourceOf(EditorContext ctx) =>
+            ctx.Info != null ? (!string.IsNullOrWhiteSpace(ctx.Info.Source) ? ctx.Info.Source : ctx.Info.WindowTitle) : ctx.Title;
+
+        private static void Bring(Window w)
+        {
             if (w.WindowState == WindowState.Minimized) w.WindowState = WindowState.Normal;
             w.Activate();
+        }
+
+        /// <summary>The editor toolbar's Guide button: what it can do with the guide builder.</summary>
+        public static EditorGuides ForEditor() => new EditorGuides
+        {
+            Target = () =>
+            {
+                var w = GuideSession.Target;
+                return w == null ? null : new EditorGuideTarget { Title = w.Guide.DisplayTitle, Steps = w.Guide.Steps.Count, Collecting = w.Collecting };
+            },
+            AddStep = AddStepFromEditor,
+            NewGuideWith = ctx => NewGuideFromEditor(ctx),
+            ShowTarget = () => { var w = GuideSession.Target; if (w != null) Bring(w); else ShowHome(); },
+            SetCollecting = on => { var w = GuideSession.Target; if (w != null) GuideSession.SetCollector(w, on); },
+            ShowAll = ShowHome,
+        };
+
+        /// <summary>Adds the editor's picture as the open guide's next step without taking the editor's place; the step's number, or 0.</summary>
+        public static int AddStepFromEditor(EditorContext ctx)
+        {
+            var w = GuideSession.Target;
+            if (ctx?.Image == null || w == null) return 0;
+            w.AddCapture(ctx.Image, null, SourceOf(ctx));
+            return w.Guide.Steps.Count;
+        }
+
+        /// <summary>A new guide whose first step is the editor's picture. It doesn't collect: later captures still go the usual way.</summary>
+        public static GuideWindow NewGuideFromEditor(EditorContext ctx)
+        {
+            if (ctx?.Image == null) return null;
+            GuideWindow w;
+            try { w = Open(Store.Create(), collect: false); }
+            catch (Exception ex) { Log.Error("New guide failed", ex); NcDialog.Error(null, "Couldn't start a guide", "NoCap couldn't create the guide's folder.", ex); return null; }
+            w.AddCapture(ctx.Image, null, SourceOf(ctx));
+            Bring(w);
+            return w;
         }
     }
 
