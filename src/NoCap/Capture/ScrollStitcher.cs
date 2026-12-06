@@ -131,7 +131,7 @@ namespace NoCap.Capture
                 if (_h > _o.MaxLength) { _r.Truncated = true; step.Truncated = true; }
                 return step;
             }
-            if (Unmoved(RowHashes(frame, _bandL, _bandR))) { _r.ReachedEnd = true; step.IsEnd = true; return step; }
+            if (Unmoved(RowHashes(frame, _bandL, _bandR), frame)) { _r.ReachedEnd = true; step.IsEnd = true; return step; }
 
             bool firstMove = !_layoutKnown;
             if (firstMove && !settled) { step.Rejected = true; step.Detail = "waiting for the page to stop before the first join"; return step; }
@@ -210,7 +210,7 @@ namespace NoCap.Capture
 
         private bool NearPointer(int row, int pointer) => pointer >= 0 && Math.Abs(row - pointer) <= _o.PointerRadius;
 
-        public bool IsUnmoved(int[] frame) => _prevHash != null && frame != null && frame.Length == _w * _h && Unmoved(RowHashes(frame, _bandL, _bandR));
+        public bool IsUnmoved(int[] frame) => _prevHash != null && frame != null && frame.Length == _w * _h && Unmoved(RowHashes(frame, _bandL, _bandR), frame);
 
         public StitchResult Finish()
         {
@@ -794,7 +794,7 @@ namespace NoCap.Capture
         /// True when nothing scrolled: the frame equals the previous one (over the moving band, once that is known), or
         /// nearly does (a blinking caret, a ticking clock) and no exact shift explains the difference.
         /// </summary>
-        private bool Unmoved(ulong[] cur)
+        private bool Unmoved(ulong[] cur, int[] frame)
         {
             int same = 0;
             for (int i = 0; i < _h; i++) if (cur[i] == _prevHash[i]) same++;
@@ -812,21 +812,31 @@ namespace NoCap.Capture
                 return true;
             }
             // a lot changed, but maybe only something on the page that changes by itself (a spinner, a video, a clock):
-            // it stayed put if most rows with something on them are where they were and nothing votes for a shift
+            // it stayed put if most rows with something on them are where they were and nothing votes for a shift.
+            // Before the first join the rows span the whole width, fixed sidebar and all, so a page that moved beside
+            // a sidebar would have no row that matches anywhere: compare only the columns that changed (v0.1.21 called
+            // a real first scroll "nothing moved" that way)
+            ulong[] prevHash = _prevHash; bool[] prevPlain = _prevPlain;
+            if (!_layoutKnown && frame != null && _first != null)
+            {
+                DetectBand(_first, frame, out int l, out int r);
+                prevHash = RowHashes(_first, l, r); prevPlain = PlainRows(_first, l, r);
+                cur = RowHashes(frame, l, r);
+            }
             int content = 0, stay = 0;
             for (int i = header; i < header + body; i++)
             {
-                if (_prevPlain[i]) continue;
+                if (prevPlain[i]) continue;
                 content++;
-                if (cur[i] == _prevHash[i]) stay++;
+                if (cur[i] == prevHash[i]) stay++;
             }
             if (content == 0 || stay * 2 < content) return false;
             var seen = new Dictionary<ulong, int>();
-            for (int i = 0; i < body; i++) if (!_prevPlain[header + i]) { seen.TryGetValue(_prevHash[header + i], out int c); seen[_prevHash[header + i]] = c + 1; }
+            for (int i = 0; i < body; i++) if (!prevPlain[header + i]) { seen.TryGetValue(prevHash[header + i], out int c); seen[prevHash[header + i]] = c + 1; }
             var once = new bool[body];
-            for (int i = 0; i < body; i++) once[i] = !_prevPlain[header + i] && seen[_prevHash[header + i]] == 1;
+            for (int i = 0; i < body; i++) once[i] = !prevPlain[header + i] && seen[prevHash[header + i]] == 1;
             var plain = new bool[_h];   // the new frame's plain rows aren't known here; any row may vote
-            var votes = ShiftVotes(_prevHash, cur, plain, once, header, body, -1, -1);
+            var votes = ShiftVotes(prevHash, cur, plain, once, header, body, -1, -1);
             int best = 0;
             for (int d = 1; d < votes.Length; d++) best = Math.Max(best, votes[d]);
             return best < Math.Max(_o.MinOverlap, Math.Min(10, body / 10)) && best * 2 < stay;

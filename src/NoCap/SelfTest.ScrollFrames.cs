@@ -356,6 +356,28 @@ namespace NoCap
             var good = t.Add(HvFrame(150, -1), -1, false);
             Check(!good.Rejected && good.Shift == 100 && t.Footer == footer, "scroll live: the same view, fully drawn while still moving, joins (shift " + good.Shift + ", footer " + footer + " then " + t.Footer + ")");
 
+            // v0.1.22: before the first join the rows span the whole width; a page that scrolled beside a fixed sidebar
+            // (NoCap's own Settings) was taken for "nothing moved", so the capture ended with one frame
+            int[] Busy(int d)   // a sidebar with something different on every row (a list of settings pages, icons)
+            {
+                var f = SfWindow(d);
+                for (int y = 0; y < SfH; y++) for (int x = 2; x < SfSide - 2; x++) f[y * SfW + x] = SfUnique(x + 900, y + 900);
+                return f;
+            }
+            foreach (int d in new[] { 8, 20, 30 })
+            {
+                var side = new ScrollStitcher(SfW, SfH, SfOptions());
+                side.Add(Busy(0));
+                Check(!side.IsUnmoved(Busy(d)), "scroll live: a first scroll of " + d + " rows beside a fixed sidebar is a scroll");
+                var first = side.Add(Busy(d));
+                Check(!first.IsEnd && !first.Rejected && first.Shift == d, "scroll live: and it joins (" + (first.IsEnd ? "taken for the end" : first.Rejected ? "rejected" : "shift " + first.Shift) + ")");
+            }
+            var still = new ScrollStitcher(SfW, SfH, SfOptions());
+            still.Add(Busy(0));
+            var hover = Busy(0);
+            for (int y = 20; y < 28; y++) for (int x = 2; x < SfSide - 2; x++) hover[y * SfW + x] = SfLine;
+            Check(still.IsUnmoved(hover), "scroll live: before the first scroll, a hover in the sidebar alone is not a scroll");
+
             // speed: a window-sized view joins in a few milliseconds (it used to take about half a second)
             const int W = 1100, H = 760;
             int[] Big(int off)
