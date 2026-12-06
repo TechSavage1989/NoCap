@@ -324,18 +324,25 @@ namespace NoCap.Editor
         private void WireRecentItem(Button b, string path)
         {
             Point? pressAt = null;
+            bool pickPress = false; // this press was a Ctrl/Shift pick: its release must not also click (open) the capture
             b.PreviewMouseLeftButtonDown += (s, e) =>
             {
-                pressAt = e.GetPosition(b); _recentPressed = true;
+                pressAt = e.GetPosition(b); _recentPressed = true; pickPress = false;
                 var mods = CaptureFiles.HeldModifiers();
                 if ((mods & (ModifierKeys.Control | ModifierKeys.Shift)) == 0) return;
                 // Ctrl+click adds or takes one off, Shift+click picks a run from the last one clicked; neither opens it
                 SelectRecent(path, (mods & ModifierKeys.Control) != 0, (mods & ModifierKeys.Shift) != 0);
+                pickPress = true;
                 b.Focus();
-                b.CaptureMouse();
+                b.CaptureMouse(); // keeps the moves coming for a drag; a captured button turns "pressed" as the mouse moves
                 e.Handled = true;
             };
-            b.PreviewMouseLeftButtonUp += (s, e) => { pressAt = null; if (b.IsMouseCaptured && !b.IsPressed) b.ReleaseMouseCapture(); RecentReleased(); };
+            b.PreviewMouseLeftButtonUp += (s, e) =>
+            {
+                pressAt = null;
+                if (pickPress) { pickPress = false; e.Handled = true; if (b.IsMouseCaptured) b.ReleaseMouseCapture(); } // no Click for a pick
+                RecentReleased();
+            };
             b.LostMouseCapture += (s, e) => { if (!CaptureFiles.IsDragging) { pressAt = null; RecentReleased(); } };
             b.MouseLeave += (s, e) => { if (e.LeftButton != MouseButtonState.Pressed) { pressAt = null; RecentReleased(); } };
             b.PreviewMouseMove += (s, e) =>
