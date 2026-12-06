@@ -111,6 +111,7 @@ bash scripts/check-root.sh --self-test && bash scripts/check-root.sh
 ```powershell
 src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Windows only; exit code 0 = pass
 ```
+README screenshots: run Checks by hand (`workflow_dispatch`, full on, print_screenshots on) on the branch and take `images__*.png` out of the base64 zip between `NOCAP-SCREENSHOTS-BEGIN` and `-END` in the windows-self-test job log (the artifact download host is blocked from the cloud container; the job log is not). Lines are 4,000 characters with a timestamp in front, and one line in the middle can start with a byte-order mark, so strip both before decoding.
 
 ## Paths
 - Settings: `%APPDATA%\NoCap\settings.json` (unknown fields kept; an unreadable file is kept as `settings.json.unreadable`).
@@ -132,6 +133,7 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 | PR #29 (drag card on its own thread, recent multi-select, toolbar migration): full self-test, all 1,674 checks | 9942dab | pass |
 | v0.1.18, v0.1.21, v0.1.22 and v0.1.23 releases: both EXEs signed, SHA256SUMS matches (v0.1.17 never published; it ships inside v0.1.18) | 0b3faf1, 1751a63, 3418122, 91e698a | pass |
 | Scrolling capture floating parts (v0.1.24): stitcher self-test sections run on Linux (net8.0 harness, 58 checks) and Chromium chat recordings with and without a fixed arrow and chip | branch claude/project-thread-j5nc38 | pass |
+| README screenshots refreshed from a full self-test run on unchanged v0.1.24 code (PR #35). That run failed 4 of 1,700 checks that passed on main at a167ea0 30 minutes earlier: library two-tile drag ("no drop", and the card named one file) and the scrolling live preview taking focus (twice). All are focus/drag checks on windows-latest; watch for them nightly | 12d0ac9 (branch) | 1,696 of 1,700 |
 | Win11 File Explorer menu (PR #18): Windows build and installer on SERVER2025, self-test (all 1422 checks), root check | 5fab577 | pass |
 
 ## v0.1.18 notes (effect options)

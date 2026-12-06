@@ -71,8 +71,8 @@ NoCap is for anyone who takes a lot of screenshots and wants Snagit-style captur
     <td width="50%" align="center"><b>Settings</b><br><img src="docs/images/settings-general.png" alt="NoCap settings, General page, light theme"></td>
   </tr>
   <tr>
+    <td align="center"><b>Guides: captures become numbered steps</b><br><img src="docs/images/guide-builder.png" alt="NoCap guide builder, dark theme, a four-step domain join guide"></td>
     <td align="center"><b>Hotkeys you can record</b><br><img src="docs/images/settings-hotkeys.png" alt="NoCap settings, Hotkeys page, dark theme"></td>
-    <td align="center"><b>Update notice</b><br><img src="docs/images/update-notice.png" width="420" alt="NoCap update notice showing version 0.1.0 to 0.2.0"></td>
   </tr>
 </table>
 
@@ -167,6 +167,8 @@ Drag over part of the picture with the **Select area** tool, next to Select on t
 ## Updates and settings
 
 NoCap checks GitHub for a new version a few seconds after it starts and every five minutes while it runs. It never downloads or restarts without you clicking **Download update** and then **Install and restart**, and it checks the download's hash and signature before installing. Your settings are kept. Turn checks off, or check now, in **Settings > App updates**.
+
+<p align="center"><img src="docs/images/update-notice.png" width="380" alt="NoCap update notice showing version 0.1.0 to 0.2.0"></p>
 
 | What | Where |
 | --- | --- |
