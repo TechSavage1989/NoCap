@@ -110,6 +110,7 @@ namespace NoCap.Editor
             else if (kinds.Contains(Tool.Spotlight) || kinds.Contains(Tool.Magnify)) ShapeSection(first, kinds.Contains(Tool.Magnify) ? Tool.Magnify : Tool.Spotlight);
             if (kinds.Contains(Tool.Magnify)) { ModeSection(first); ZoomSection(first); }
             if (presetKind != null) AmountSection(first, presetKind.Value);
+            if (kinds.Any(IsEffectArea)) BorderSection();
             if (kinds.Contains(Tool.Stamp)) StampSection(first);
             if (_tool == Tool.CutOut) CutOutSection();
             if (_tool == Tool.Crop) CropSection();
@@ -323,6 +324,26 @@ namespace NoCap.Editor
             SaveToolStyle();
             RefreshPresetHighlight();
             ApplyToSelection(a => HasFont(a.Kind), a => { if (family != null) a.Font = family; if (size != null) a.FontPx = size.Value; });
+        }
+
+        /// <summary>The editor-only dashed border round effect areas (one setting for all of them, off by default).</summary>
+        private void BorderSection()
+        {
+            var c = new CheckBox { Content = "Show border in the editor", IsChecked = _settings.EditorEffectOutlines, Margin = new Thickness(0, 12, 0, 0),
+                ToolTip = "A dashed line round blur, pixelate, spotlight and highlight areas so you can see them. Never saved or copied." };
+            AutomationName(c, "Show border in the editor");
+            c.Click += (s, e) => SetEffectBorders(c.IsChecked == true);
+            _props.Children.Add(c);
+        }
+
+        /// <summary>True when the tool panel shows a check box with this text (for tests).</summary>
+        internal bool HasPanelCheck(string text) => _props != null && _props.Children.OfType<CheckBox>().Any(c => c.Content as string == text);
+
+        public void SetEffectBorders(bool on)
+        {
+            _settings.EditorEffectOutlines = on;
+            _saveSettings?.Invoke();
+            DrawSelection();
         }
 
         private void ShadowSection(Annotation first)

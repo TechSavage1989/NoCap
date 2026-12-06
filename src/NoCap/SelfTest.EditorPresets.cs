@@ -132,6 +132,19 @@ namespace NoCap
 
         private static void EditorOutlines(EditorWindow editor, AppSettings settings)
         {
+            Check(!new AppSettings().EditorEffectOutlines, "effect area borders are off by default");
+            Check(!AppSettings.FromJson("{\"EditorEffectOutlines\":true}").EditorEffectOutlines, "settings saved with the old always-on border start with it off");
+            Check(AppSettings.FromJson("{\"EditorEffectBorders\":true}").EditorEffectOutlines, "a border turned on is kept");
+            settings.EditorEffectOutlines = false;
+            foreach (var k in new[] { Tool.Pixelate, Tool.Blur, Tool.Spotlight, Tool.Highlight })
+            {
+                editor.SelectTool(k); Pump();
+                Check(editor.HasPanelCheck("Show border in the editor"), k + " settings have a border on/off");
+            }
+            editor.SelectTool(Tool.Arrow); Pump();
+            Check(!editor.HasPanelCheck("Show border in the editor"), "arrow settings have no border on/off");
+            editor.SetEffectBorders(true);
+            Check(settings.EditorEffectOutlines, "the tool panel turns the border on");
             settings.EditorEffectOutlines = true;
             var items = new[]
             {
