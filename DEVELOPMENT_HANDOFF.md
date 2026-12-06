@@ -22,6 +22,30 @@ Everything planned for phase 1 (the owner moved all of phase 2 in on Dec 5 2026)
 
 The installer registers `.nocap` for the current user; the library opens projects in the editor and indexes recordings.
 
+## Hand-over, Dec 6 2026 ~02:20 UTC (NoCap moves to its own Claude project)
+
+State of every open item. Nothing below is merged or released; main is v0.1.10 (35a5f9a).
+
+| Item | Branch / PR | State |
+|---|---|---|
+| Windows 11 "Open in NoCap Editor" on the short menu (sparse package, out-of-process IExplorerCommand) | `feat/win11-explorer`, PR #18 (merged into `feat/v0.1.11`) | CI green on its own. Never run on a real Windows 11 PC. Under CI, COM starting the server failed after 34 s (CO_E_SERVER_EXEC_FAILURE); Explorer starts it through the package instead, so this may be runner-only, but it's the main risk. Publisher subject is in `installer/sparse/AppxManifest.xml` and `src/NoCap/app.manifest`; release.yml refuses to publish if it differs from the signing certificate. |
+| Editor right-click "Open image from clipboard" (picture and shape menus) | `feat/v0.1.11`, PR #19 | Passes in CI. |
+| Capture overlay right-click menu flashes and closes (James) + "Cancel capture" item | `feat/v0.1.11`, PR #19 | NOT FIXED. The 5 failing checks on #19, #20 and #21 are all this. See below. |
+| Drag out of the recent strip and library into Explorer/fields, Library button, tray "Open library", `--library`, "NoCap Library" Start menu shortcut, library icon | `feat/v0111-drag`, PR #20 (base `feat/v0.1.11`) | Green apart from the 5 picker checks. Real drags into Explorer tested on CI. Desktop drop, browser upload fields, Outlook/Teams/Word untested. |
+| Circle tools from the centre (Alt corner-to-corner, Shift square), shapes for spotlight/magnifier (ellipse, rectangle, rounded, freeform), magnifier modes Callout (old look, default) and In place | `feat/v0111-tools`, PR #21 (base `feat/v0.1.11`) | Green apart from the 5 picker checks. Planned for v0.1.12. |
+
+**Overlay menu bug, what is known.** With Windows' Screen Snipping closed on the runner (it used to cover the overlay, so the old test never clicked the real overlay), the failure reproduces every time: trace `opened` → `IsOpen after opening: True` → `window ... not in front` → `IsOpen after focus: False` → `closed`. So `PickerMenu.Open` closes the menu itself: `SetForegroundWindow` on the menu's popup fails, then `menu.Focus()` makes WPF move keyboard focus while the WinForms overlay is the active window, and the ContextMenu leaves menu mode. The 0.1.11 change (opening the menu after WinForms releases the mouse in OnMouseUp, `RegionSelector.OnMouseUp` BeginInvoke) was a real second cause (the self-test's info line shows a menu opened inside the click "closes when the mouse is let go"), but not the only one. Next step: don't call `menu.Focus()` when the popup isn't in front (or activate it with AttachThreadInput / give the overlay `WS_EX_NOACTIVATE` while the menu is up, or host the menu in a WinForms ContextMenuStrip instead), keep keys flowing through the overlay's OnKeyDown (it already maps Esc to closing the menu), then re-run "Picker: single items and the right-click menu". The new check "a right-click (button down and up on the overlay) opens the menu and it stays open" sends real WM_RBUTTONDOWN/UP to the overlay and is the gate.
+
+**Speed plan James asked for (Dec 6).**
+- Ship small releases as each batch lands, not one big build: v0.1.11 = Windows 11 entry + both right-click fixes (+ drag/library from #20 since it's ready), then v0.1.12 = centre-drawn tools, shapes, zoom modes (#21), minutes apart. Don't hold a release for the slowest branch.
+- Merge order: fix the overlay menu on `feat/v0.1.11`, merge #20 into it, mark #19 ready, squash-merge, dispatch release.yml with version 0.1.11; then rebase/merge #21 onto main as v0.1.12 (bump `<Version>` to 0.1.12 there).
+- **Quick check set per release (James: "Quick set per release"):** the gate for each release from v0.1.11 is a fast core set (launch, region/window capture, hotkeys, editor open/save, basic tools) plus the sections for the area that release changed. Not built yet: add a self-test argument (e.g. `--self-test --quick` or a section filter) and have checks.yml run it on PRs. The full suite (about 1,500 checks now) runs nightly/after hours on the self-hosted runners; a failure there is fixed in the next release.
+- While working, run only the self-test sections for the area you changed.
+- Runners: windows-build already runs on `[self-hosted, server2025]` for same-repo PRs; windows-self-test still runs on GitHub's `windows-latest`. James wants CI spread over all 8 self-hosted runners (4 on SERVER2025, 4 on the build VM). The self-test needs an interactive desktop, which the SERVER2025 runners have (they run as logon tasks). This session couldn't list the org's runners (the proxy refuses that API), so check the build VM's labels before routing to it. Cancel queued runs that newer ones replace.
+- What slowed v0.1.10/0.1.11: one big batch that kept growing while it built, every fix re-running the whole 1,363+ check suite on GitHub-hosted runners (~15 min a run), and two fix-and-rerun rounds.
+
+**Still untested on a real desktop:** physical PrtScn hold; PrtScn with RDP, ScreenConnect and Claude in front (elevated windows can't be hooked, UIPI); the shortcut icon refresh on the desktop and Start menu; real menus/chat scrolling; Windows 11 short-menu entry; drag out to the desktop, browser upload fields, Outlook, Teams, Word; Alt-drag and the lasso with a real mouse; the new shape/mode icons in both themes.
+
 ## Guide builder (v0.1.10)
 Process and tutorial documents (James: "process and tutorial building features ... I build a lot of those"). Branch `feat/guide-builder`, merged into `feat/v0.1.10`.
 
