@@ -326,12 +326,14 @@ namespace NoCap.Capture
                 if (frame + 1 >= MaxFrames) { outcome.StopReason = "took " + MaxFrames + " steps"; break; }
                 if (c.Poll()) { outcome.StopReason = c.Reason; break; }
 
-                // aim for each step to move about half the visible body, so consecutive frames overlap well
+                // aim for each step to move about two thirds of the visible body, so consecutive frames overlap well
                 if (step != null && step.Shift > 0)
                 {
                     int body = stitcher.BodyHeight;
-                    if (step.Shift < body * 0.3) p.Notches = Math.Min(20, p.Notches + 1);
-                    else if (step.Shift > body * 0.75 && p.Notches > 1) p.Notches--;
+                    // straight to the number of notches that moves about two thirds of it (one notch's size is now known),
+                    // rather than one notch more or less per step: fewer, bigger steps on long pages
+                    if (step.Shift < body * 0.45 || step.Shift > body * 0.8)
+                        p.Notches = Math.Max(1, Math.Min(20, (int)Math.Floor(body * 0.65 * lastNotches / step.Shift)));
                 }
                 lastByPattern = await ScrollAsync(p, p.Notches, null, () => !stitcher.IsUnmoved(Grab(p.Area, p.Horizontal)));
                 lastNotches = p.Notches;
@@ -402,7 +404,11 @@ namespace NoCap.Capture
             return false;
         }
 
-        /// <summary>The user scrolls; each new view is joined on as soon as it stops moving. Enter (or Stop) finishes, Esc (or Cancel) cancels.</summary>
+        /// <summary>
+        /// The user scrolls; each new view is joined on as soon as it's on screen, without waiting for the page to stop
+        /// (a view part way through a smooth scroll lines up like any other). Enter (or Stop) finishes, Esc (or Cancel) cancels.
+        /// "Jumped too far" shows only when views have kept failing to line up for a moment after a real scroll.
+        /// </summary>
         private static async Task<StitchResult> ManualAsync(Rectangle area, bool horizontal, int maxLength, RunControl c, Outcome outcome)
         {
             var stitcher = NewStitcher(area, horizontal, Options(area, horizontal, maxLength));
@@ -410,30 +416,43 @@ namespace NoCap.Capture
             string hint = (horizontal ? "Scroll right yourself" : "Scroll down yourself") + " · Enter finishes · Esc cancels";
             c.Show(stitcher, horizontal, "Scrolling capture", hint);
             var started = DateTime.UtcNow;
-            int[] last = null;
+            bool warned = false;
+            DateTime? failingSince = null;
+            int rows = horizontal ? area.Width : area.Height;
+            int[] prevGrab = null, lastTried = null;
             while (true)
             {
                 if (c.Poll()) { outcome.StopReason = c.Cancel ? c.Reason : "finished"; break; }
                 if ((DateTime.UtcNow - started).TotalMinutes > 10) { outcome.StopReason = "ran for 10 minutes"; break; }
-                await Task.Delay(60);
+                await Task.Delay(35);
                 var px = Grab(area, horizontal);
-                if (last != null && px.SequenceEqual(last)) continue;   // nothing new on screen
-                last = px;
-                if (stitcher.IsUnmoved(px)) continue;
-                px = await GrabSettledAsync(area, horizontal);
-                last = px;
-                if (stitcher.IsUnmoved(px)) continue;
-                // the pointer is over the page while you scroll: a hover highlight or tooltip under it isn't a scroll
-                int pointer = PointerRow(area, horizontal);
-                if (stitcher.ChangedOnlyNearPointer(px, pointer)) continue;
-                var step = stitcher.Add(px, pointer);
-                if (step.Truncated) { c.Show(stitcher, horizontal, "Scrolling capture", null); outcome.StopReason = "reached the " + maxLength + " pixel limit"; break; }
-                if (step.Rejected)
+                bool settled = prevGrab != null && NearlySame(prevGrab, px, rows);   // the page held still since the last look
+                prevGrab = px;
+                if (failingSince != null && !warned && (DateTime.UtcNow - failingSince.Value).TotalMilliseconds > 400)
                 {
-                    Log.Info("Scrolling capture (manual): frame not joined, " + step.Detail);
+                    // a still view still doesn't line up with what's joined: the scroll went past the end of the last view
+                    warned = true;
                     c.Show(null, horizontal, "Scrolling capture", "That jumped too far: scroll back a little");
                 }
-                else c.Show(stitcher, horizontal, "Scrolling capture", hint);
+                if (lastTried != null && px.SequenceEqual(lastTried)) continue;     // looked at this one already
+                if (stitcher.IsUnmoved(px)) { lastTried = px; continue; }           // nothing scrolled (an animation, a caret)
+                // the pointer is over the page while you scroll: a hover highlight or tooltip under it isn't a scroll
+                int pointer = PointerRow(area, horizontal);
+                if (stitcher.ChangedOnlyNearPointer(px, pointer)) { lastTried = px; continue; }
+                var step = stitcher.Add(px, pointer, settled);
+                if (step.Truncated) { c.Show(stitcher, horizontal, "Scrolling capture", null); outcome.StopReason = "reached the " + maxLength + " pixel limit"; break; }
+                if (!step.Rejected)
+                {
+                    lastTried = px;
+                    c.Show(stitcher, horizontal, "Scrolling capture", hint);
+                    warned = false; failingSince = null;
+                    continue;
+                }
+                if (!settled) continue;   // caught mid-scroll or mid-draw: the next look, once it holds still, gets another try
+                lastTried = px;
+                // a still view that doesn't line up: often one drawn a moment before the page's last touch-up; if no view
+                // joins for a while, the scroll went past the end of the last view (shown at the top of the loop)
+                if (failingSince == null) { failingSince = DateTime.UtcNow; Log.Info("Scrolling capture (manual): frame not joined, " + step.Detail); }
             }
             var r = stitcher.Finish();
             if (horizontal) TurnBack(r);
@@ -560,15 +579,32 @@ namespace NoCap.Capture
         /// </summary>
         private static async Task<int[]> GrabSettledAsync(Rectangle area, bool horizontal)
         {
+            int rows = horizontal ? area.Width : area.Height;
             var prev = Grab(area, horizontal);
             for (int i = 0; i < 10; i++)
             {
-                await Task.Delay(70);
+                await Task.Delay(50);
                 var now = Grab(area, horizontal);
-                if (now.SequenceEqual(prev)) return now;
+                // still, apart from something small that changes by itself (a spinner, a clock): waiting for that to
+                // stop is what made every step take most of a second
+                if (NearlySame(prev, now, rows)) return now;
                 prev = now;
             }
             return prev;
+        }
+
+        /// <summary>True when two grabs differ in no more than a twentieth of their rows (at least 2): nothing scrolled.</summary>
+        internal static bool NearlySame(int[] a, int[] b, int rows)
+        {
+            if (a == null || b == null || a.Length != b.Length || rows <= 0) return false;
+            int w = a.Length / rows, allowed = Math.Max(2, rows / 20), differ = 0;
+            for (int y = 0; y < rows; y++)
+            {
+                int o = y * w;
+                for (int x = 0; x < w; x++)
+                    if (a[o + x] != b[o + x]) { if (++differ > allowed) return false; break; }
+            }
+            return true;
         }
 
         private static int[] Grab(Rectangle area, bool horizontal)

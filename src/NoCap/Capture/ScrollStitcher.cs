@@ -111,7 +111,14 @@ namespace NoCap.Capture
         /// when the pointer is off the area: rows near it, in this frame and where it was in the previous one, prove nothing
         /// either way (a hover highlight under a still pointer stays put while the page moves).
         /// </summary>
-        public StitchStep Add(int[] frame, int pointerRow)
+        public StitchStep Add(int[] frame, int pointerRow) => Add(frame, pointerRow, true);
+
+        /// <summary>
+        /// Adds a frame; <paramref name="settled"/> false says the page may still have been moving or drawing when it was
+        /// taken (scrolling yourself, NoCap doesn't wait). Such a frame must line up nearly everywhere, can't set the layout
+        /// (the first move) and can't show a floating bar: part of a view drawn late looks just like one.
+        /// </summary>
+        public StitchStep Add(int[] frame, int pointerRow, bool settled)
         {
             if (frame == null || frame.Length != _w * _h) throw new ArgumentException("Every frame must be " + _w + " x " + _h + ".");
             var step = new StitchStep();
@@ -127,6 +134,7 @@ namespace NoCap.Capture
             if (Unmoved(RowHashes(frame, _bandL, _bandR))) { _r.ReachedEnd = true; step.IsEnd = true; return step; }
 
             bool firstMove = !_layoutKnown;
+            if (firstMove && !settled) { step.Rejected = true; step.Detail = "waiting for the page to stop before the first join"; return step; }
             int header = _r.Header, footer = _r.Footer, bandL = _bandL, bandR = _bandR;
             ulong[] prevHash = _prevHash, hash;
             bool[] prevPlain = _prevPlain, plain;
@@ -149,7 +157,9 @@ namespace NoCap.Capture
             int body = _h - header - footer;
 
             var match = FindShift(prevHash, prevPlain, hash, plain, header, body, firstMove ? _first : _prev, frame, bandL, bandR,
-                firstMove ? _firstPointer : _prevPointer, pointerRow);
+                firstMove ? _firstPointer : _prevPointer, pointerRow, settled);
+            if (!settled && match.Shift > 0 && match.Lead + match.Trail > 0)
+                match = new Match { Note = "moving view with bars " + match.Lead + "/" + match.Trail + " at shift " + match.Shift + ": waiting for it to settle" };
             bool noOverlap = match.Shift <= 0;
             if (noOverlap)
             {
@@ -484,7 +494,7 @@ namespace NoCap.Capture
         /// ambiguous and no shift is returned.
         /// </summary>
         internal Match FindShift(ulong[] prev, bool[] prevPlain, ulong[] cur, bool[] curPlain, int header, int body,
-            int[] prevPx = null, int[] curPx = null, int left = 0, int right = 0, int prevPointer = -1, int curPointer = -1)
+            int[] prevPx = null, int[] curPx = null, int left = 0, int right = 0, int prevPointer = -1, int curPointer = -1, bool allowLive = true)
         {
             var best = new Match();
             int bestScore = int.MinValue;
@@ -499,12 +509,17 @@ namespace NoCap.Capture
             }
             var once = new bool[body];
             for (int i = 0; i < body; i++) once[i] = !prevPlain[header + i] && seen[prev[header + i]] == 1;
+            // Each row of the new view that occurs once in the last view votes for the shift that puts it there. Only the
+            // shifts with the most votes are looked at closely: fast (no scan of every shift), and a part of the page that
+            // changes by itself (an animation, a video, a ticking clock) costs votes instead of spoiling every shift.
+            var votes = ShiftVotes(prev, cur, curPlain, once, header, body, prevPointer, curPointer);
+            var shifts = TopShifts(votes, 6);
             var candidates = new List<Match>();
             int nearD = 0, nearN = 0, nearM = 0, nearU = -1, nearLead = 0, nearTrail = 0, nearRuns = 0;
             string nearBad = "";
             var same = new bool[body];
             var plain = new bool[body];
-            for (int d = 1; d <= body - _o.MinOverlap; d++)
+            foreach (int d in shifts)
             {
                 int overlap = body - d;
                 for (int i = 0; i < overlap; i++)
@@ -559,7 +574,11 @@ namespace NoCap.Capture
                 // a few rows that changed in a few spots (a blinking caret, a spinner, a hover fading) don't spoil a match
                 // that many rows found only once pin down; widespread differences, or a lot of changed rows, still do
                 bool spot = runs <= 4 && m <= Math.Max(24, body / 8) && u >= 2 * m * runs;
-                if (n < minEvidence || (m > n * (1 - _o.MinMatch) && !spot) || u < minProof) continue;
+                // most rows agree (a caret, a hover, a few changed spots aside), or: a lot of rows found only once agree and
+                // at least ~half the rows with something on them do; the rest is part of the page changing by itself
+                bool strict = m <= n * (1 - _o.MinMatch) || spot;
+                bool live = allowLive && m * 10 <= n * 6 && u >= 2 * minProof && u >= votes[d] * 3 / 4;
+                if (n < minEvidence || u < minProof || (!strict && !live)) continue;
                 int score = n - 10 * m - 2 * (lead + trail) + 2 * u;
                 var cand = new Match { Shift = d, Lead = lead, Trail = trail, Evidence = n, Proof = u };
                 candidates.Add(cand);
@@ -570,14 +589,49 @@ namespace NoCap.Capture
                 }
             }
             if (best.Shift > 0)
+                for (int d = 1; d < votes.Length; d++)
+                    if (Math.Abs(d - best.Shift) > 2 && votes[d] * 2 >= votes[best.Shift] && votes[d] >= minProof)
+                        return new Match { Ambiguous = true, Note = "shifts " + best.Shift + " and " + d + " both fit (" + votes[best.Shift] + " and " + votes[d] + " rows found once)" };
+            if (best.Shift > 0)
                 foreach (var c in candidates)
                     if (Math.Abs(c.Shift - best.Shift) > 2 && c.Proof * 2 >= best.Proof)
                         return new Match { Ambiguous = true, Note = "shifts " + best.Shift + " and " + c.Shift + " both fit (" + best.Proof + " and " + c.Proof + " pinned rows)" };
             string note = "shift " + nearD + ", " + nearN + " rows with content, " + nearM + " differ, " + Math.Max(0, nearU) + " pinned (need " + minEvidence + ", at most "
                 + (int)(nearN * (1 - _o.MinMatch)) + " differing, " + minProof + " pinned), " + nearRuns + " differing spot(s)" + nearBad + ", bars " + nearLead + "/" + nearTrail
-                + ", header " + header + ", body " + body;
+                + ", header " + header + ", body " + body + (shifts.Count == 0 ? ", no row found once in the last view turns up" : ", most votes " + votes[shifts[0]] + " at shift " + shifts[0]);
             if (best.Shift <= 0) best.Note = note + PixelNote(prev, prevPlain, cur, curPlain, prevPx, curPx, left, right, header, body, nearD);
             return best;
+        }
+
+        /// <summary>
+        /// For each shift d, how many rows of the new view equal a row found only once in the last view d rows further
+        /// down (rows near the pointer, now or then, don't vote: a hover highlight stays put on screen).
+        /// </summary>
+        private int[] ShiftVotes(ulong[] prev, ulong[] cur, bool[] curPlain, bool[] once, int header, int body, int prevPointer, int curPointer)
+        {
+            var at = new Dictionary<ulong, int>();
+            for (int i = 0; i < body; i++)
+                if (once[i] && !NearPointer(header + i, prevPointer)) at[prev[header + i]] = i;
+            var votes = new int[Math.Max(1, body - _o.MinOverlap + 1)];
+            for (int i = 0; i < body; i++)
+            {
+                if (curPlain[header + i] || NearPointer(header + i, curPointer)) continue;
+                if (!at.TryGetValue(cur[header + i], out int p)) continue;
+                int d = p - i;
+                if (d >= 1 && d < votes.Length) votes[d]++;
+            }
+            return votes;
+        }
+
+        /// <summary>The shifts with the most votes (at least 2), best first; the last step's shift is looked at too when it has any.</summary>
+        private List<int> TopShifts(int[] votes, int count)
+        {
+            var list = new List<int>();
+            for (int d = 1; d < votes.Length; d++) if (votes[d] >= 2) list.Add(d);
+            list.Sort((a, b) => votes[b] != votes[a] ? votes[b].CompareTo(votes[a]) : a.CompareTo(b));
+            if (list.Count > count) list.RemoveRange(count, list.Count - count);
+            if (_hint > 0 && _hint < votes.Length && votes[_hint] > 0 && !list.Contains(_hint)) list.Add(_hint);
+            return list;
         }
 
         /// <summary>
@@ -745,15 +799,37 @@ namespace NoCap.Capture
             int same = 0;
             for (int i = 0; i < _h; i++) if (cur[i] == _prevHash[i]) same++;
             if (same == _h) return true;
-            if (same < _h * _o.MinMatch) return false;
             int header = _layoutKnown ? _r.Header : 0, body = _layoutKnown ? _h - _r.Header - _r.Footer : _h;
-            for (int d = 1; d <= body - _o.MinOverlap; d++)
+            if (same >= _h * _o.MinMatch)
             {
-                bool all = true;
-                for (int i = 0; i < body - d && all; i++) all = _prevHash[header + d + i] == cur[header + i];
-                if (all) return false;
+                // nearly all the same: moved only if the content lines up exactly one or more rows further on
+                for (int d = 1; d <= body - _o.MinOverlap; d++)
+                {
+                    bool all = true;
+                    for (int i = 0; i < body - d && all; i++) all = _prevHash[header + d + i] == cur[header + i];
+                    if (all) return false;
+                }
+                return true;
             }
-            return true;
+            // a lot changed, but maybe only something on the page that changes by itself (a spinner, a video, a clock):
+            // it stayed put if most rows with something on them are where they were and nothing votes for a shift
+            int content = 0, stay = 0;
+            for (int i = header; i < header + body; i++)
+            {
+                if (_prevPlain[i]) continue;
+                content++;
+                if (cur[i] == _prevHash[i]) stay++;
+            }
+            if (content == 0 || stay * 2 < content) return false;
+            var seen = new Dictionary<ulong, int>();
+            for (int i = 0; i < body; i++) if (!_prevPlain[header + i]) { seen.TryGetValue(_prevHash[header + i], out int c); seen[_prevHash[header + i]] = c + 1; }
+            var once = new bool[body];
+            for (int i = 0; i < body; i++) once[i] = !_prevPlain[header + i] && seen[_prevHash[header + i]] == 1;
+            var plain = new bool[_h];   // the new frame's plain rows aren't known here; any row may vote
+            var votes = ShiftVotes(_prevHash, cur, plain, once, header, body, -1, -1);
+            int best = 0;
+            for (int d = 1; d < votes.Length; d++) best = Math.Max(best, votes[d]);
+            return best < Math.Max(_o.MinOverlap, Math.Min(10, body / 10)) && best * 2 < stay;
         }
 
         // ---------------- helpers ----------------
