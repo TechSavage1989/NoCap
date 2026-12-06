@@ -22,6 +22,9 @@ jobs:
       run:
         shell: powershell
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         env:
           DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}\dotnet
@@ -36,19 +39,7 @@ jobs:
           Invoke-WebRequest 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $exe -UseBasicParsing
           $sig = Get-AuthenticodeSignature $exe
           if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "not Microsoft-signed" }
-          $lay = Join-Path $env:RUNNER_TEMP 'vclayout'
-          $p = Start-Process $exe -ArgumentList '/layout', "`"$lay`"", '/quiet', '/norestart' -Wait -PassThru
-          Write-Host "layout exit $($p.ExitCode)"
-          Get-ChildItem $lay -Recurse | ForEach-Object { Write-Host "  $($_.FullName) $($_.Length)" }
-          $out = Join-Path $env:RUNNER_TEMP 'vcadmin'
-          foreach ($msi in Get-ChildItem $lay -Recurse -Filter *.msi) {
-            $p = Start-Process msiexec.exe -ArgumentList '/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$out`"" -Wait -PassThru
-            Write-Host "admin extract $($msi.Name): $($p.ExitCode)"
-          }
-          $rt = Join-Path $env:RUNNER_TEMP 'vcrt'
-          New-Item -ItemType Directory -Force $rt | Out-Null
-          Get-ChildItem $out -Recurse -Include vcruntime140*.dll, msvcp140*.dll, concrt140.dll | ForEach-Object { Write-Host "  found $($_.FullName)"; if ($_.FullName -notmatch 'SysWOW64|\\x86\\') { Copy-Item $_.FullName $rt -Force } }
-          Get-ChildItem $rt | ForEach-Object { Write-Host "  vcrt: $($_.Name) $($_.VersionInfo.FileVersion)" }
+          & scripts/ci/vcruntime-local.ps1 -Exe $exe -Out (Join-Path $env:RUNNER_TEMP 'vcrt')
       - name: Probe signing tool native DLLs
         run: |
           $ErrorActionPreference = 'Stop'
