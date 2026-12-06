@@ -19,3 +19,6 @@ Bump `<Version>` in `src/NoCap/NoCap.csproj`, merge, then run **Actions → Rele
 
 ## What the app checks before installing an update
 SHA-256 against `SHA256SUMS` (and GitHub's asset digest when present), a valid Windows PE image, product name and version for the portable exe, a trusted Authenticode signature, and the same signer (CN and O) as the running copy.
+
+## The File Explorer package (Windows 11)
+The release also signs `NoCap.ExplorerMenu.msix`, a sparse package built into NoCap.exe (not a release asset). Windows only accepts it, and only gives NoCap.exe its identity, when the package's Publisher is the certificate's subject exactly: `CN=James Paull, O=James Paull, L=New Bedford, S=ma, C=US`. That string is in `installer/sparse/AppxManifest.xml` and `src/NoCap/app.manifest`; the release compares both with the real signatures of the package and of NoCap.exe and stops on any difference. If the certificate's subject ever changes, update both files.

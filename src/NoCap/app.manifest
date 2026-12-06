@@ -22,6 +22,10 @@
       <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
     </windowsSettings>
   </application>
+  <!-- Package identity on Windows 11 once NoCap's sparse package is registered (Editor/ExplorerPackage.cs), so File Explorer's
+       short right-click menu can offer Open in NoCap Editor. Must match installer/sparse/AppxManifest.xml exactly; ignored
+       where that package isn't registered and on Windows before 10 2004. -->
+  <msix xmlns="urn:schemas-microsoft-com:msix.v1" publisher="CN=James Paull, O=James Paull, L=New Bedford, S=ma, C=US" packageName="TechSavageWorks.NoCap.ExplorerMenu" applicationId="NoCap"/>
   <dependency>
     <dependentAssembly>
       <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
