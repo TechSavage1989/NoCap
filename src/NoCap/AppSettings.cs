@@ -109,6 +109,7 @@ namespace NoCap
         [DataMember(Order = 118)] public bool HoldTipShown { get; set; }            // "holding PrtScn can't work on this keyboard" was shown once
         [DataMember(Order = 119)] public bool ShowScrollPreview { get; set; }       // scrolling capture: live preview beside the area
         [DataMember(Order = 120)] public string ScrollMode { get; set; }            // "Mouse" (you scroll, the default) or "Auto"; see ScrollsItself
+        [DataMember(Order = 121)] public bool ScrollArrows { get; set; }            // scrolling capture starts with direction arrows (click: NoCap scrolls; wheel: you do)
         // ---- end capture modes ----
         // editor (150-199)
         [DataMember(Order = 150)] public bool EditorOpenInTabs { get; set; }
@@ -228,6 +229,7 @@ namespace NoCap
             DimOutsideCaptureArea = true;
             ShowScrollPreview = true;
             ScrollMode = "Mouse";
+            ScrollArrows = true;
             RemoteApps = new List<string>(NoCap.Capture.RemoteKeyHook.DefaultApps);
             EditorPanelWidth = 236;
             EditorRecentHeight = 70;
@@ -277,6 +279,12 @@ namespace NoCap
         /// when you scroll with the mouse wheel and NoCap joins the pieces as you go.
         /// </summary>
         public bool ScrollsItself => string.Equals(ScrollMode, "Auto", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Whether a scrolling capture starts with direction arrows: "Scrolling capture" and "NoCap scrolls" do while
+        /// the setting is on; "scroll it yourself" never does.
+        /// </summary>
+        public bool OffersScrollArrows(CaptureAction a) => ScrollArrows && (a == CaptureAction.Scrolling || a == CaptureAction.ScrollingAuto);
 
         /// <summary>Whether a scrolling capture action is the manual (mouse wheel) kind: the two explicit actions, or the setting.</summary>
         public bool IsManualScroll(CaptureAction a) =>

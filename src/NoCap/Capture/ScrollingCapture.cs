@@ -31,8 +31,14 @@ namespace NoCap.Capture
             public int Columns = 1;
             /// <summary>Esc or the preview's Cancel: nothing is kept (Image and Stitch are null).</summary>
             public bool Cancelled;
+            /// <summary>True when the person scrolled (no arrow was clicked, or none was offered in a manual run).</summary>
+            public bool Manual;
+            /// <summary>The way it went: Down, Right or Both.</summary>
+            public string Direction = "";
         }
 
+        /// <summary>Test hook: called with the direction arrows once they are on screen.</summary>
+        internal static Action<ScrollArrows> ArrowsShown;
         /// <summary>Test hook: called with the live preview once it is on screen.</summary>
         internal static Action<ScrollPreview> PreviewShown;
         /// <summary>Test hook: a line for each step (how it scrolled, how the frame matched).</summary>
@@ -49,6 +55,7 @@ namespace NoCap.Capture
         {
             public ScrollPreview Preview;
             public CaptureToast Toast;
+            public ScrollArrows Arrows;   // the direction arrows, while they're offered
             public bool Stop, Cancel;
             private bool _escArmed, _enterArmed;
             private readonly System.Windows.Threading.DispatcherTimer _keys;
@@ -112,7 +119,12 @@ namespace NoCap.Capture
             public string Label = "Scrolling capture";
         }
 
-        public static async Task<Outcome> RunAsync(Rectangle area, IntPtr window, AppSettings s, bool manual = false)
+        /// <summary>
+        /// Runs a scrolling capture of <paramref name="area"/>. <paramref name="manual"/>: the person scrolls. With
+        /// <paramref name="offerArrows"/> the capture starts with direction arrows in the area: a click on one has NoCap
+        /// scroll that way to the end, while scrolling with the wheel hides them and carries on as scroll-it-yourself.
+        /// </summary>
+        public static async Task<Outcome> RunAsync(Rectangle area, IntPtr window, AppSettings s, bool manual = false, bool offerArrows = false)
         {
             string direction = s.EffectiveScrollDirection;
             int delay = Math.Max(80, Math.Min(2000, s.ScrollStepDelayMs <= 0 ? 250 : s.ScrollStepDelayMs));
@@ -125,7 +137,9 @@ namespace NoCap.Capture
             // the centre may be over a fixed part (a sidebar): look for what scrolls at a few spots, centre first
             var spots = Spots(area);
             ScrollPattern vertical = null, horizontal = null;
-            if (!manual && window != IntPtr.Zero)
+            Task<(ScrollPattern V, Point At, ScrollPattern H)> probe = null;
+            if (offerArrows && window != IntPtr.Zero) probe = ProbeBothAsync(window, spots);   // runs while the arrows are up
+            else if (!manual && window != IntPtr.Zero)
             {
                 if (direction != "Right") { var f = await FindPatternAsync(window, spots, false); vertical = f.Pattern; if (f.Pattern != null) center = f.At; }
                 if (direction != "Down") horizontal = (await FindPatternAsync(window, direction == "Right" ? spots : new List<Point> { center }, true)).Pattern;
@@ -141,7 +155,7 @@ namespace NoCap.Capture
                 var preview = new ScrollPreview();
                 if (preview.PlaceBeside(area))
                 {
-                    preview.SetHint(manual ? (direction == "Right" ? "Scroll right yourself · Enter finishes · Esc cancels" : "Scroll down yourself · Enter finishes · Esc cancels") : "Enter stops · Esc cancels");
+                    preview.SetHint(offerArrows ? ArrowsHint : manual ? (direction == "Right" ? "Scroll right yourself · Enter finishes · Esc cancels" : "Scroll down yourself · Enter finishes · Esc cancels") : "Enter stops · Esc cancels");
                     preview.Show();
                     control.Preview = preview;
                     try { PreviewShown?.Invoke(preview); } catch (Exception ex) { Log.Warn("Scroll preview hook: " + ex.Message); }
@@ -150,35 +164,72 @@ namespace NoCap.Capture
             }
             if (control.Preview == null && control.Toast.PlaceOutside(area)) control.Toast.Show();
             var outcome = new Outcome();
-            try
+            async Task Auto(string dir)
             {
-                if (manual)
-                {
-                    var r = await ManualAsync(area, direction == "Right", maxLength, control, outcome);
-                    outcome.Stitch = r;
-                }
-                else if (direction == "Both")
+                outcome.Direction = dir;
+                if (dir == "Both")
                 {
                     outcome.Stitch = await BothAsync(area, center, vertical, horizontal, delay, maxLength, startCursor, control, outcome);
+                    return;
                 }
-                else
+                bool h = dir == "Right";
+                var pass = new Pass { Area = area, Center = center, Horizontal = h, Pattern = h ? horizontal : vertical, Delay = delay, StartCursor = startCursor, Control = control };
+                pass.OtherSpots.AddRange(spots.Where(p => p != center));
+                if (pass.Pattern != null)
                 {
-                    bool h = direction == "Right";
-                    var pass = new Pass { Area = area, Center = center, Horizontal = h, Pattern = h ? horizontal : vertical, Delay = delay, StartCursor = startCursor, Control = control };
-                    pass.OtherSpots.AddRange(spots.Where(p => p != center));
-                    if (pass.Pattern != null)
-                    {
-                        await Task.Run(() => TryScrollToStart(pass.Pattern, h));
-                        await Task.Delay(delay);
-                    }
-                    var r = await AutoPassAsync(pass, maxLength, outcome);
-                    if (h) TurnBack(r);
-                    outcome.Stitch = r;
+                    await Task.Run(() => TryScrollToStart(pass.Pattern, h));
+                    await Task.Delay(delay);
                 }
+                var r = await AutoPassAsync(pass, maxLength, outcome);
+                if (h) TurnBack(r);
+                outcome.Stitch = r;
+            }
+            try
+            {
+                if (offerArrows)
+                {
+                    var arrows = new ScrollArrows(area);
+                    control.Arrows = arrows;
+                    arrows.Show(true, true, false);
+                    try { ArrowsShown?.Invoke(arrows); } catch (Exception ex) { Log.Warn("Scroll arrows hook: " + ex.Message); }
+                    var ui = TaskScheduler.FromCurrentSynchronizationContext();
+                    // once it's known what scrolls, offer only those ways (and both at once when both do)
+                    _ = probe?.ContinueWith(t =>
+                    {
+                        if (t.IsFaulted || t.IsCanceled) return;
+                        var (v, _, hz) = t.Result;
+                        if (v != null || hz != null) arrows.Offer(v != null, hz != null, v != null && hz != null);
+                        Note("arrows: " + (v != null ? "down " : "") + (hz != null ? "right" : ""));
+                    }, ui);
+                    var r = await ManualAsync(area, direction == "Right", maxLength, control, outcome);
+                    if (r != null || arrows.Chosen == null)
+                    {
+                        outcome.Stitch = r; outcome.Manual = true; outcome.Direction = direction == "Right" ? "Right" : "Down";
+                    }
+                    else
+                    {
+                        Note("arrow clicked: " + arrows.Chosen);
+                        if (probe != null)
+                        {
+                            var found = await probe;
+                            vertical = found.V; horizontal = found.H;
+                            if (found.V != null) center = found.At;
+                        }
+                        if (window != IntPtr.Zero) Native.SetForegroundWindow(window);
+                        await Auto(arrows.Chosen);
+                    }
+                }
+                else if (manual)
+                {
+                    var r = await ManualAsync(area, direction == "Right", maxLength, control, outcome);
+                    outcome.Stitch = r; outcome.Manual = true; outcome.Direction = direction == "Right" ? "Right" : "Down";
+                }
+                else await Auto(direction);
             }
             finally
             {
                 control.Dispose();
+                control.Arrows?.Dispose();
                 control.Toast.Hide(); control.Toast.Close(); control.Toast.Dispose();
                 if (control.Preview != null) { try { control.Preview.Close(); control.Preview.Dispose(); } catch { } }
                 marker.Dispose();
@@ -189,15 +240,25 @@ namespace NoCap.Capture
                 outcome.Cancelled = true;
                 outcome.Stitch = null;
                 outcome.StopReason = "cancelled";
-                Log.Info("Scrolling capture (" + (manual ? "manual, " : "") + direction + ") cancelled");
+                Log.Info("Scrolling capture (" + (manual ? "manual, " : "") + (offerArrows ? "arrows, " : "") + direction + ") cancelled");
                 return outcome;
             }
             var st = outcome.Stitch;
             outcome.Image = CaptureGeometry.ToBgraSource(st.Pixels, st.Width, st.Height);
-            Log.Info("Scrolling capture (" + (manual ? "manual, " : "") + direction + "): " + st.Frames + " frames, " + outcome.Columns + " column(s), " + st.Width + "x" + st.Height
+            Log.Info("Scrolling capture (" + (outcome.Manual ? "manual, " : "") + (offerArrows ? "arrows, " : "") + outcome.Direction + "): " + st.Frames + " frames, " + outcome.Columns + " column(s), " + st.Width + "x" + st.Height
                 + ", header " + st.Header + ", footer " + st.Footer + ", moving columns " + st.BandLeft + "-" + st.BandRight + ", floating bars " + st.OverlayRows
                 + ", no-overlap " + st.NoOverlapCount + ", " + outcome.StopReason);
             return outcome;
+        }
+
+        internal const string ArrowsHint = "Click an arrow for NoCap to scroll, or scroll yourself · Enter finishes · Esc cancels";
+
+        /// <summary>What scrolls down (and where) and what scrolls sideways, looked for one after the other.</summary>
+        private static async Task<(ScrollPattern V, Point At, ScrollPattern H)> ProbeBothAsync(IntPtr window, List<Point> spots)
+        {
+            var v = await FindPatternAsync(window, spots, false);
+            var h = await FindPatternAsync(window, spots, true);
+            return (v.Pattern, v.At, h.Pattern);
         }
 
         /// <summary>Spots in the area to look for something that scrolls: the centre, then left, right, above and below it.</summary>
@@ -426,7 +487,8 @@ namespace NoCap.Capture
             var stitcher = NewStitcher(area, horizontal, Options(area, horizontal, maxLength));
             stitcher.Add(await GrabSettledAsync(area, horizontal), PointerRow(area, horizontal));
             string hint = (horizontal ? "Scroll right yourself" : "Scroll down yourself") + " · Enter finishes · Esc cancels";
-            c.Show(stitcher, horizontal, "Scrolling capture", hint);
+            c.Show(stitcher, horizontal, "Scrolling capture", c.Arrows != null && c.Arrows.Showing ? ArrowsHint : hint);
+            bool joinedAny = false;
             var started = DateTime.UtcNow;
             bool warned = false;
             DateTime? failingSince = null;
@@ -435,6 +497,8 @@ namespace NoCap.Capture
             while (true)
             {
                 if (c.Poll()) { outcome.StopReason = c.Cancel ? c.Reason : "finished"; break; }
+                // an arrow clicked before anything was scrolled: NoCap scrolls that way instead (the caller takes over)
+                if (!joinedAny && c.Arrows?.Chosen != null) return null;
                 if ((DateTime.UtcNow - started).TotalMinutes > 10) { outcome.StopReason = "ran for 10 minutes"; break; }
                 await Task.Delay(35);
                 var px = Grab(area, horizontal);
@@ -455,6 +519,9 @@ namespace NoCap.Capture
                 if (step.Truncated) { c.Show(stitcher, horizontal, "Scrolling capture", null); outcome.StopReason = "reached the " + maxLength + " pixel limit"; break; }
                 if (!step.Rejected)
                 {
+                    // you scrolled: the arrows go, it's scroll-it-yourself from here
+                    if (!joinedAny) c.Arrows?.Hide();
+                    joinedAny = true;
                     lastTried = px;
                     c.Show(stitcher, horizontal, "Scrolling capture", hint);
                     warned = false; failingSince = null;
