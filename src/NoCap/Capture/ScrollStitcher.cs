@@ -24,6 +24,12 @@ namespace NoCap.Capture
         /// both views, in the same place on screen while the content moves). Other rows still have to line up.
         /// </summary>
         public int PointerRadius = 48;
+        /// <summary>
+        /// Small parts that float over the page at a fixed place on screen while it scrolls under them (a chat's "jump to
+        /// the newest" arrow, a "3 PRs" chip, a "back to top" button): where an earlier view showed one, the page from a
+        /// later view, where those rows had moved clear of it, is put back, so it shows once, where the last view had it.
+        /// </summary>
+        public bool CoverFloatingParts = true;
     }
 
     internal sealed class StitchStep
@@ -48,6 +54,8 @@ namespace NoCap.Capture
         public int Frames;
         public int NoOverlapCount;
         public int OverlayRows;  // rows of floating bars (a chat's message box) found over the scrolling part and kept once
+        public int FloatingParts;   // most small fixed parts (an arrow button, a chip) found over the page at one join
+        public int FloatingRowsLeft; // result rows where an earlier view's floating part couldn't be uncovered (no later view showed them clear); the last view's own parts don't count
         public bool ReachedEnd, Truncated;
     }
 
@@ -83,6 +91,19 @@ namespace NoCap.Capture
         private int _bandL, _bandR;      // moving columns
         private int[] _sideFill;         // colour for each column outside the band, below the first view
         private int _footer0;            // the fixed footer found with the layout (before any floating bar joined it)
+        // floating parts: where each frame's rows went in the result (result row = screen row + pos), the parts found at
+        // the last two joins (screen places), and the result rows an earlier view's part still covers (row -> columns)
+        private int _prevPos;
+        private readonly List<(int Start, int End, int Pos)> _sources = new List<(int, int, int)>();
+        private List<Box> _floatPrev = new List<Box>(), _float = new List<Box>();
+        private readonly SortedDictionary<int, (int X0, int X1)> _covered = new SortedDictionary<int, (int, int)>();
+
+        internal struct Box
+        {
+            public int X0, Y0, X1, Y1;   // screen place, ends exclusive
+            public int Pixels;           // edge pixels that stayed put in it
+            public override string ToString() => X0 + "," + Y0 + " " + (X1 - X0) + "x" + (Y1 - Y0);
+        }
         private readonly StitchResult _r = new StitchResult();
 
         public ScrollStitcher(int width, int height, StitchOptions options = null)
@@ -179,13 +200,21 @@ namespace NoCap.Capture
             int room = _o.MaxLength - _r.Footer - _length;
             int take = Math.Min(shift, Math.Max(0, room));
             if (take < shift) { _r.Truncated = true; step.Truncated = true; }
-            if (take > 0) AppendBandRows(frame, header + body - shift, take);
+            int at = _length, pos = at - (header + body - shift);
+            if (take > 0) { AppendBandRows(frame, header + body - shift, take); _sources.Add((at, at + take, pos)); }
             _length += take;
+            if (!noOverlap && _o.CoverFloatingParts)
+            {
+                string fl = TrackFloating(_prev, frame, shift, header, header + body, _prevPos, pos, _prevPointer, pointerRow);
+                if (fl.Length > 0) match.Note = fl;
+            }
             _r.Shifts.Add(shift);
             step.Shift = shift;
-            if (!noOverlap) step.Detail = "shift " + shift + ", rows " + match.Evidence + ", pinned " + match.Proof + (match.Lead + match.Trail > 0 ? ", bars " + match.Lead + "/" + match.Trail : "");
+            if (!noOverlap) step.Detail = "shift " + shift + ", rows " + match.Evidence + ", pinned " + match.Proof + (match.Lead + match.Trail > 0 ? ", bars " + match.Lead + "/" + match.Trail : "")
+                + (_float.Count > 0 ? ", " + match.Note : "");
             if (!noOverlap) _hint = shift;
-            _prev = frame; _prevHash = hash; _prevPlain = plain; _prevPointer = pointerRow;
+            else { _floatPrev = _float = new List<Box>(); _covered.Clear(); }   // an unmatched join: where its rows sit is a guess, so don't uncover across it
+            _prev = frame; _prevHash = hash; _prevPlain = plain; _prevPointer = pointerRow; _prevPos = pos;
             return step;
         }
 
@@ -233,6 +262,8 @@ namespace NoCap.Capture
             if (_layoutKnown && _sideFill != null) ComposeSides(px, total);
             _r.Pixels = px;
             _r.Height = total;
+            _r.FloatingRowsLeft = 0;   // the last view's own floating parts stay: that's where they are on screen
+            foreach (int row in _covered.Keys) if (SourcePos(row) != _prevPos) _r.FloatingRowsLeft++;
             _r.BandLeft = _bandL; _r.BandRight = _bandR;
             return _r;
         }
@@ -390,6 +421,8 @@ namespace NoCap.Capture
             AppendRows(_first, 0, keep);
             _length = keep;
             _footer0 = bottom;
+            _sources.Add((0, keep, 0));
+            _prevPos = 0;
         }
 
         /// <summary>
@@ -470,6 +503,15 @@ namespace NoCap.Capture
                 _length -= rows;
                 rows = 0;
             }
+            for (int i = _sources.Count - 1; i >= 0; i--)
+            {
+                var src = _sources[i];
+                if (src.Start >= _length) _sources.RemoveAt(i);
+                else if (src.End > _length) _sources[i] = (src.Start, _length, src.Pos);
+            }
+            var gone = new List<int>();
+            foreach (var k in _covered.Keys) if (k >= _length) gone.Add(k);
+            foreach (var k in gone) _covered.Remove(k);
         }
 
         internal struct Match
@@ -840,6 +882,189 @@ namespace NoCap.Capture
             int best = 0;
             for (int d = 1; d < votes.Length; d++) best = Math.Max(best, votes[d]);
             return best < Math.Max(_o.MinOverlap, Math.Min(10, body / 10)) && best * 2 < stay;
+        }
+
+        // ---------------- floating parts: fixed on screen over the moving page ----------------
+
+        /// <summary>
+        /// After a join (content moved up <paramref name="d"/> rows from <paramref name="a"/> to <paramref name="b"/>):
+        /// finds the small parts that stayed put on screen inside the scrolling part, notes the result rows they cover in
+        /// both views, and puts the page back over any covered rows that <paramref name="b"/> shows clear of them.
+        /// Returns a note for the log (empty when nothing floats).
+        /// </summary>
+        private string TrackFloating(int[] a, int[] b, int d, int top, int bottom, int posA, int posB, int pointerA, int pointerB)
+        {
+            _floatPrev = _float;
+            _float = FindFloating(a, b, d, top, bottom, pointerA, pointerB);
+            if (_float.Count > _r.FloatingParts) _r.FloatingParts = _float.Count;
+            foreach (var box in _float)
+            {
+                Cover(box, posA);
+                Cover(box, posB);
+            }
+            if (_covered.Count == 0) return "";
+            int fixedRows = Uncover(b, top, bottom, posB, pointerB);
+            return _float.Count == 0 ? "" : "floating part(s) " + string.Join("; ", _float) + ", rows uncovered " + fixedRows + ", still covered " + _covered.Count;
+        }
+
+        /// <summary>
+        /// The small parts inside the scrolling part that stayed put between two views: edge pixels the same at the same
+        /// place in both but not where the page's scroll puts them (moving content always matches its moved place, so only
+        /// something fixed on screen, or a changed spot, can do this). Pixels are gathered in 8 x 8 cells; joined cells
+        /// with enough such pixels make a part, grown over the edge rows that don't follow the scroll either (a shadow).
+        /// Parts must be small: a quarter of the scrolling part at most.
+        /// </summary>
+        internal List<Box> FindFloating(int[] a, int[] b, int d, int top, int bottom, int pointerA = -1, int pointerB = -1)
+        {
+            var found = new List<Box>();
+            if (d <= 0 || bottom - top < 16) return found;
+            CompareRange(_bandL, _bandR, out int x0, out int x1);
+            const int C = 8;
+            int cw = (x1 - x0 + C - 1) / C, ch = (bottom - top + C - 1) / C;
+            var count = new int[cw * ch];
+            var minX = new int[cw * ch]; var maxX = new int[cw * ch]; var minY = new int[cw * ch]; var maxY = new int[cw * ch];
+            for (int y = top; y < bottom; y++)
+            {
+                if (NearPointer(y, pointerA) || NearPointer(y, pointerB)) continue;
+                int row = y * _w;
+                bool down = y + d < bottom, up = y - d >= top;
+                if (!down && !up) continue;
+                int rowDown = (y + d) * _w, rowUp = (y - d) * _w;
+                int cy = (y - top) / C;
+                for (int x = x0; x < x1; x++)
+                {
+                    int p = b[row + x];
+                    if (a[row + x] != p) continue;
+                    if (down && a[rowDown + x] == p) continue;
+                    if (up && b[rowUp + x] == a[row + x]) continue;
+                    // only edges count (an outline, a glyph): inside a patch of one colour the same place can agree by
+                    // chance (two bubbles' backgrounds), and the place the scroll points to may itself be under a part
+                    if ((x == x0 || b[row + x - 1] == p) && (x == x1 - 1 || b[row + x + 1] == p) && (y == top || b[row - _w + x] == p) && (y == bottom - 1 || b[row + _w + x] == p)) continue;
+                    int c = cy * cw + (x - x0) / C;
+                    if (count[c]++ == 0) { minX[c] = maxX[c] = x; minY[c] = maxY[c] = y; }
+                    else { if (x < minX[c]) minX[c] = x; if (x > maxX[c]) maxX[c] = x; if (y > maxY[c]) maxY[c] = y; }
+                }
+            }
+            var seen = new bool[cw * ch];
+            var stack = new Stack<int>();
+            long maxArea = (long)(x1 - x0) * (bottom - top) / 4;
+            for (int c0 = 0; c0 < count.Length; c0++)
+            {
+                if (seen[c0] || count[c0] < 6) continue;
+                var box = new Box { X0 = int.MaxValue, Y0 = int.MaxValue, X1 = int.MinValue, Y1 = int.MinValue };
+                int pixels = 0, cells = 0;
+                stack.Push(c0); seen[c0] = true;
+                while (stack.Count > 0)
+                {
+                    int c = stack.Pop();
+                    cells++; pixels += count[c];
+                    box.X0 = Math.Min(box.X0, minX[c]); box.X1 = Math.Max(box.X1, maxX[c] + 1);
+                    box.Y0 = Math.Min(box.Y0, minY[c]); box.Y1 = Math.Max(box.Y1, maxY[c] + 1);
+                    int cx = c % cw, cy = c / cw;
+                    for (int ny = cy - 1; ny <= cy + 1; ny++)
+                        for (int nx = cx - 1; nx <= cx + 1; nx++)
+                        {
+                            if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
+                            int n = ny * cw + nx;
+                            if (seen[n] || count[n] < 6) continue;
+                            seen[n] = true; stack.Push(n);
+                        }
+                }
+                if (pixels < 60 || cells < 2 || box.X1 - box.X0 < 6 || box.Y1 - box.Y0 < 6) continue;
+                if ((long)(box.X1 - box.X0) * (box.Y1 - box.Y0) > maxArea) continue;
+                box.Pixels = pixels;
+                found.Add(box);
+            }
+            // A part also shows where the scroll points from its place: what the other view has there is the part, so
+            // a few pixels that agree there by chance (dense text in both views) look fixed too. Of two parts the scroll
+            // links (one d rows above the other), the one with fewer such pixels for its size is that echo.
+            var echo = new bool[found.Count];
+            for (int i = 0; i < found.Count; i++)
+                for (int j = 0; j < found.Count; j++)
+                {
+                    Box p = found[i], q = found[j];   // q is d rows above p?
+                    if (i == j || p.X0 >= q.X1 || q.X0 >= p.X1 || q.Y0 + d >= p.Y1 || p.Y0 >= q.Y1 + d) continue;
+                    if (Density(q) < Density(p)) echo[j] = true; else echo[i] = true;
+                }
+            var keep = new List<Box>();
+            for (int i = 0; i < found.Count; i++)
+                if (!echo[i]) { var box = found[i]; GrowOverEdge(a, b, d, top, bottom, x0, x1, ref box); keep.Add(box); }
+            return keep;
+        }
+
+        private static double Density(Box b) => b.Pixels / (double)Math.Max(1, (b.X1 - b.X0) * (b.Y1 - b.Y0));
+
+        /// <summary>
+        /// Widens a floating part by a 4-pixel margin, then by up to 16 more on each side while the next line still has
+        /// at least two pixels that don't follow the scroll: a soft shadow or a glow round a button. Too wide costs
+        /// nothing (the page from a later view goes there), too narrow leaves a ring behind.
+        /// </summary>
+        private void GrowOverEdge(int[] a, int[] b, int d, int top, int bottom, int x0, int x1, ref Box box)
+        {
+            bool Odd(int x, int y)
+            {
+                int i = y * _w + x, p = b[i];
+                bool down = y + d < bottom, up = y - d >= top;
+                if (down && a[(y + d) * _w + x] == p) return false;
+                if (up && b[(y - d) * _w + x] == a[i]) return false;
+                return down || up;
+            }
+            bool Line(int fx, int tx, int fy, int ty)
+            {
+                int odd = 0, n = 0;
+                for (int y = fy; y < ty; y++) for (int x = fx; x < tx; x++) { n++; if (Odd(x, y)) odd++; }
+                return odd >= 2;
+            }
+            box.X0 = Math.Max(x0, box.X0 - 4); box.X1 = Math.Min(x1, box.X1 + 4);
+            box.Y0 = Math.Max(top, box.Y0 - 4); box.Y1 = Math.Min(bottom, box.Y1 + 4);
+            for (int k = 0; k < 16 && box.Y0 > top && Line(box.X0, box.X1, box.Y0 - 1, box.Y0); k++) box.Y0--;
+            for (int k = 0; k < 16 && box.Y1 < bottom && Line(box.X0, box.X1, box.Y1, box.Y1 + 1); k++) box.Y1++;
+            for (int k = 0; k < 16 && box.X0 > x0 && Line(box.X0 - 1, box.X0, box.Y0, box.Y1); k++) box.X0--;
+            for (int k = 0; k < 16 && box.X1 < x1 && Line(box.X1, box.X1 + 1, box.Y0, box.Y1); k++) box.X1++;
+        }
+
+        /// <summary>Notes the result rows a part covers in the view whose rows went to the result at <paramref name="pos"/>.</summary>
+        private void Cover(Box box, int pos)
+        {
+            for (int y = box.Y0; y < box.Y1; y++)
+            {
+                int r = y + pos;
+                if (r < 0 || r >= _length || SourcePos(r) != pos) continue;
+                _covered[r] = _covered.TryGetValue(r, out var span) ? (Math.Min(span.X0, box.X0), Math.Max(span.X1, box.X1)) : (box.X0, box.X1);
+            }
+        }
+
+        /// <summary>Where the result row came from: the pos of the view it was copied from, or int.MinValue.</summary>
+        private int SourcePos(int row)
+        {
+            for (int i = _sources.Count - 1; i >= 0; i--)
+                if (row >= _sources[i].Start && row < _sources[i].End) return _sources[i].Pos;
+            return int.MinValue;
+        }
+
+        /// <summary>Copies the page from <paramref name="b"/> over covered result rows it shows clear of every floating part. Returns how many.</summary>
+        private int Uncover(int[] b, int top, int bottom, int pos, int pointer)
+        {
+            var done = new List<int>();
+            var starts = new List<int>(_chunks.Count);
+            int acc = 0;
+            foreach (var c in _chunks) { starts.Add(acc); acc += c.Length / _w; }
+            foreach (var kv in _covered)
+            {
+                int r = kv.Key, y = r - pos;
+                if (y < top || y >= bottom || SourcePos(r) == pos || NearPointer(y, pointer)) continue;
+                int xa = kv.Value.X0, xb = kv.Value.X1;
+                bool clear = true;
+                foreach (var list in new[] { _float, _floatPrev })
+                    foreach (var f in list)
+                        if (y >= f.Y0 && y < f.Y1 && xa < f.X1 && xb > f.X0) clear = false;
+                if (!clear) continue;
+                VirtualRow(r, starts, out int[] arr, out int offset);
+                Array.Copy(b, y * _w + xa, arr, offset + xa, xb - xa);
+                done.Add(r);
+            }
+            foreach (var r in done) _covered.Remove(r);
+            return done.Count;
         }
 
         // ---------------- helpers ----------------

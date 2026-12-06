@@ -231,6 +231,7 @@ namespace NoCap
 
             TestScrollHoverUnderPointer();
             TestScrollLivePages();
+            TestScrollFloatingParts();
         }
 
         private const int HvW = 400, HvH = 500, HvItem = 24;
@@ -398,6 +399,93 @@ namespace NoCap
             for (int k = 1; k <= 10; k++) if (!big.Add(Big(k * 137)).Rejected) bigJoins++;
             watch.Stop();
             Check(bigJoins == 10 && watch.ElapsedMilliseconds < 600, "scroll live: 10 window-sized views join in " + watch.ElapsedMilliseconds + " ms (" + bigJoins + " joined)");
+        }
+
+        private const int FpFooter = 60;
+
+        /// <summary>
+        /// A chat window: the hover list scrolls under a fixed message box (the bottom 60 rows), with a round "newest"
+        /// arrow with a soft shadow and a "3 PRs" chip floating just above it, fixed on screen while the page moves.
+        /// </summary>
+        private static int[] FpFrame(int offset, bool floating = true)
+        {
+            var px = HvFrame(offset, -1);
+            for (int y = HvH - FpFooter; y < HvH; y++)
+                for (int x = 0; x < HvW; x++)
+                    px[y * HvW + x] = y == HvH - FpFooter || (y > HvH - 40 && y < HvH - 30 && x > 30 && x < 160 && x % 4 != 0) ? SfEdge : unchecked((int)0xFFE8E8EE);
+            if (!floating) return px;
+            const int cx = 200, cy = HvH - FpFooter - 30, r = 16;
+            for (int y = cy - r - 5; y <= cy + r + 5; y++)
+                for (int x = cx - r - 5; x <= cx + r + 5; x++)
+                {
+                    int dx = x - cx, dy = y - cy, q = dx * dx + dy * dy, i = y * HvW + x;
+                    if (q <= r * r) px[i] = Math.Abs(dx) <= 2 && dy > -9 && dy < 9 || dy >= 3 && dy < 9 && Math.Abs(dx) <= 9 - dy + 3 && Math.Abs(dx) >= 9 - dy - 1 ? unchecked((int)0xFFFFFFFF) : unchecked((int)0xFF303034);
+                    else if (q <= (r + 5) * (r + 5)) { int p = px[i]; px[i] = unchecked((int)0xFF000000) | ((p >> 1) & 0x7F7F7F); }   // a shadow over whatever is under it
+                }
+            for (int y = cy - 12; y < cy + 12; y++)
+                for (int x = 250; x < 330; x++)
+                    px[y * HvW + x] = y > cy - 5 && y < cy + 5 && x > 262 && x < 318 && (x + y) % 3 != 0 ? unchecked((int)0xFFFFFFFF) : unchecked((int)0xFF404858);
+            return px;
+        }
+
+        /// <summary>
+        /// v0.1.24: parts fixed on screen over a scrolling chat (the arrow to the newest message, a "3 PRs" chip) used to
+        /// come along with every step of the join. Now they show once, where the last view had them; above that the page
+        /// shows as it is.
+        /// </summary>
+        private static void TestScrollFloatingParts()
+        {
+            var offsets = new[] { 0, 130, 260, 300, 340, 470 };   // big steps, and steps smaller than the arrow is tall
+            StitchResult Run(bool cover)
+            {
+                var s = new ScrollStitcher(HvW, HvH, new StitchOptions { IgnoreRight = 24, AppendWithoutOverlap = false, CoverFloatingParts = cover });
+                foreach (int off in offsets)
+                {
+                    var step = s.Add(FpFrame(off));
+                    if (step.Rejected) Check(false, "scroll floating: the view at " + off + " was refused: " + step.Detail);
+                }
+                return s.Finish();
+            }
+            int Copies(StitchResult res)   // rows with the arrow's colour, in runs: one run per copy
+            {
+                int runs = 0; bool inRun = false;
+                for (int y = 0; y < res.Height; y++)
+                {
+                    bool has = false;
+                    for (int x = 150; x < 250 && !has; x++) has = res.Pixels[y * HvW + x] == unchecked((int)0xFF303034);
+                    if (has && !inRun) runs++;
+                    inRun = has;
+                }
+                return runs;
+            }
+            var old = Run(false);
+            Check(Copies(old) >= 3, "scroll floating: without the fix the arrow repeats down the picture (" + Copies(old) + " copies), so this test can see it");
+            var r = Run(true);
+            int last = offsets[offsets.Length - 1];
+            Check(r.Height == HvH + last && r.Footer >= FpFooter && r.Footer < FpFooter + 8, "scroll floating: the picture is the page's length with the message box once (" + r.Height + " rows, footer " + r.Footer + ")");
+            Check(Copies(r) == 1 && r.FloatingParts >= 1 && r.FloatingRowsLeft == 0,
+                "scroll floating: the arrow shows once (" + Copies(r) + " copies, " + r.FloatingParts + " floating parts found, " + r.FloatingRowsLeft + " rows left covered)");
+            var final = FpFrame(last);
+            bool lastOk = true;
+            for (int y = HvH - FpFooter - 60; lastOk && y < HvH; y++)
+                for (int x = 0; x < HvW - 24; x++)
+                    if (r.Pixels[(y + last) * HvW + x] != final[y * HvW + x]) { lastOk = false; break; }
+            Check(lastOk, "scroll floating: the arrow and chip stay where the last view had them, just above the message box");
+            int bad = -1;
+            var views = new Dictionary<int, int[]>();
+            for (int y = 0; bad < 0 && y < r.Height - FpFooter - 60; y++)
+            {
+                int vo = y / 200 * 200;
+                if (!views.TryGetValue(vo, out var view)) views[vo] = view = HvFrame(vo, -1);
+                for (int x = 0; x < HvW - 24; x++)
+                    if (r.Pixels[y * HvW + x] != view[(y - vo) * HvW + x]) { bad = y; break; }
+            }
+            Check(bad < 0, "scroll floating: above that, every row is the page itself, with no arrow, chip or shadow left behind" + (bad >= 0 ? " (row " + bad + " differs)" : ""));
+            // nothing floating: nothing is taken for a floating part
+            var plain = new ScrollStitcher(HvW, HvH, new StitchOptions { IgnoreRight = 24, AppendWithoutOverlap = false });
+            foreach (int off in offsets) plain.Add(FpFrame(off, false));
+            var rp = plain.Finish();
+            Check(rp.FloatingParts == 0, "scroll floating: a chat with no floating parts has none found (" + rp.FloatingParts + ")");
         }
     }
 }
