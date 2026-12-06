@@ -153,6 +153,10 @@ namespace NoCap
                     int tabsBefore = editor.TabCount;
                     var b1 = editor.RecentButtons[1]; var b2 = editor.RecentButtons[2];
                     string p1 = DragPathOf(b1), p2 = DragPathOf(b2);
+                    // a real click activates the window it lands on before Ctrl is read; on the build machine another
+                    // process can stay in front (then Windows hides the keyboard from NoCap), so bring the editor forward first
+                    editor.Activate(); DoSetForeground(new WindowInteropHelper(editor).Handle);
+                    for (int i = 0; i < 5; i++) { Pump(); Thread.Sleep(20); }
                     RealCtrlClick(ScreenCentre(b1)); RealCtrlClick(ScreenCentre(b2));
                     var sel = editor.RecentSelection;
                     Check(sel.Count == 2 && sel.Contains(p1, StringComparer.OrdinalIgnoreCase) && sel.Contains(p2, StringComparer.OrdinalIgnoreCase) && editor.TabCount == tabsBefore,
