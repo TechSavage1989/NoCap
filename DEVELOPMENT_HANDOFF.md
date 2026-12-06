@@ -1,8 +1,8 @@
 # Development handoff
 
 ## Current state
-- Next release: **v0.1.12** (centre-drawn circle tools, more spotlight/magnifier shapes, zoom styles; PR #21). See `docs/releases/v0.1.12.md`.
-- Latest release: **v0.1.11** (Dec 6 2026, PR #19, squash 7d9e793): capture right-click menu stays open (+ Cancel capture, access keys), scrolling capture follows your own wheel by default (#22), drag out fixed + library button (#20), Open image from clipboard on editor menus, Windows 11 short-menu entry (#18), Settings page wheel over text boxes. Before that **v0.1.10** (Dec 6 2026, PR #17): guide builder, scrolling capture without repeats + live preview, single-item picking, right-click menus, shortcuts ahead of every app.
+- Next release: **v0.1.13** (borders round blur, pixelate, spotlight and highlight areas off by default, with an on/off in those tools' settings). See `docs/releases/v0.1.13.md`.
+- Latest release: **v0.1.12** (Dec 6 2026, PR #21, squash 3939dae): centre-drawn circle tools, more spotlight/magnifier shapes, zoom styles; quick self-test per PR. Before that **v0.1.11** (Dec 6 2026, PR #19, squash 7d9e793): capture right-click menu stays open (+ Cancel capture, access keys), scrolling capture follows your own wheel by default (#22), drag out fixed + library button (#20), Open image from clipboard on editor menus, Windows 11 short-menu entry (#18), Settings page wheel over text boxes. Before that **v0.1.10** (Dec 6 2026, PR #17): guide builder, scrolling capture without repeats + live preview, single-item picking, right-click menus, shortcuts ahead of every app.
 - Release assets: `NoCap.exe` (portable), `NoCap-Setup.exe` (per-user installer), `SHA256SUMS`; both programs signed by Azure Artifact Signing (CN=James Paull).
 - Repository: https://github.com/TechSavage1989/NoCap (public). Update feed: this repo's GitHub Releases.
 - Spec and feature matrix: the "Screenshot app spec and build plan" Claude Doc in the owner's no-cap channel.
@@ -121,7 +121,12 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 | v0.1.0 release: both EXEs signature Valid, ProductVersion 0.1.0, SHA256SUMS matches downloaded assets | 98061b0 | pass |
 | v0.1.1 release: both EXEs signature Valid, SHA256SUMS matches downloaded assets | 026df86 | pass |
 | v0.1.11 branch: full self-test (1,475 checks), Windows build, installer build, root check. One re-run: the first run at this commit failed only the scrolling "short window" case (nothing moved at all, UIA scroll pattern not found); not reproduced on the re-run, watch for it nightly | f517525 (PR #19) | pass |
+| v0.1.11 and v0.1.12 releases: both EXEs signature Valid, SHA256SUMS matches downloaded assets | 7d9e793, 3939dae | pass |
 | Win11 File Explorer menu (PR #18): Windows build and installer on SERVER2025, self-test (all 1422 checks), root check | 5fab577 | pass |
+
+## v0.1.13 notes (effect area borders)
+- James (Dec 6): the dashed border round pixelate, blur and similar areas must be configurable and off by default. One setting covers blur, pixelate, spotlight and highlight: Settings > Editor and a "Show border in the editor" check in each of those tools' panels (`BorderSection`). Hovering an item still outlines it so it can be found.
+- The setting is stored as `EditorEffectBorders` (order 161, C# name unchanged). Older copies saved `EditorEffectOutlines: true` (the old default) for everyone, so the new name makes every existing install start with it off; the old key is kept as an unknown field, so an older NoCap still reads its own value.
 
 ## v0.1.1 notes
 - Region picker (`RegionSelector.cs`) paints from GDI DIB sections (`Capture/DibSurface.cs`) and invalidates only the strips that changed; the self-test holds the 95th-percentile frame under 8 ms on a 4K screen and checks for trails.

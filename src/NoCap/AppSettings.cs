@@ -122,7 +122,9 @@ namespace NoCap
         [DataMember(Order = 158)] public double EditorFontSize { get; set; }
         [DataMember(Order = 159)] public List<NoCap.Editor.ToolPreset> EditorPresets { get; set; }      // only tools whose list the user changed
         [DataMember(Order = 160)] public List<NoCap.Editor.ToolPreset> EditorToolStyles { get; set; }   // each tool's current look
-        [DataMember(Order = 161)] public bool EditorEffectOutlines { get; set; }
+        // dashed editor-only border round blur, pixelate, spotlight and highlight; off by default. Stored under a new name
+        // so copies that saved the old always-on default ("EditorEffectOutlines", now kept as an unknown field) start off too.
+        [DataMember(Order = 161, Name = "EditorEffectBorders")] public bool EditorEffectOutlines { get; set; }
         [DataMember(Order = 162)] public bool EditorAutoCopy { get; set; }      // copy the finished image after every change
         [DataMember(Order = 163)] public double EditorPanelWidth { get; set; }  // the tool settings sidebar
         [DataMember(Order = 164)] public double EditorRecentHeight { get; set; } // the recent captures strip
@@ -215,7 +217,7 @@ namespace NoCap
             EditorFont = "Segoe UI";
             EditorFill = "";
             EditorRedactStyle = "Pixelate";
-            EditorEffectOutlines = true;
+            EditorEffectOutlines = false;
             EditorAutoCopy = true;
             RemoteShortcutsFirst = true;
             FileNamePattern = ImageFiles.DefaultNamePattern;
