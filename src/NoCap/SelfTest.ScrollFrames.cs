@@ -230,6 +230,7 @@ namespace NoCap
             Check(ow == SfW && oh == SfH && one.SequenceEqual(frames[0]), "scroll frames: a preview never enlarges; one frame shows as it is");
 
             TestScrollHoverUnderPointer();
+            TestScrollLivePages();
         }
 
         private const int HvW = 400, HvH = 500, HvItem = 24;
@@ -268,8 +269,9 @@ namespace NoCap
                 var s = new ScrollStitcher(HvW, HvH, O());
                 s.Add(HvFrame(0, 250), 250);
                 var step = s.Add(HvFrame(d, 250), 250);
-                Check(without.Rejected && !step.Rejected && step.Shift == d,
-                    "scroll hover: a " + d + "-row scroll under a hover highlight lines up once the pointer's rows are left out (shift " + step.Shift + "; without the pointer: " + (without.Rejected ? "rejected" : "shift " + without.Shift) + ")");
+                // v0.1.17 needed the pointer for this; since v0.1.20 the rest of the view outvotes the highlight anyway
+                Check(!step.Rejected && step.Shift == d && !without.Rejected && without.Shift == d,
+                    "scroll hover: a " + d + "-row scroll under a hover highlight lines up, with the pointer's rows left out or not (shift " + step.Shift + "; without the pointer: " + (without.Rejected ? "rejected" : "shift " + without.Shift) + ")");
                 var r = s.Finish();
                 bool rowsOk = r.Height == HvH + d;
                 var plain = HvFrame(0, -1);
@@ -291,6 +293,89 @@ namespace NoCap
             var far = new ScrollStitcher(HvW, HvH, O());
             far.Add(HvFrame(0, 250), 250);
             Check(far.Add(HvFrame(1000, 250), 250).Rejected, "scroll hover: a real jump with no overlap is still refused, pointer or not");
+        }
+
+        /// <summary>
+        /// The hover list with a part of the page that changes by itself: a 60-row "video" at page rows 300-360 (it
+        /// scrolls with the page) whose picture is different every frame (<paramref name="tick"/>), like a spinner, an
+        /// animated advert or a clock.
+        /// </summary>
+        private static int[] HvLive(int offset, int tick, int pointer = -1)
+        {
+            var px = HvFrame(offset, pointer);
+            for (int y = 0; y < HvH; y++)
+            {
+                int py = y + offset;
+                if (py < 300 || py >= 360) continue;
+                for (int x = 40; x < 300; x++) px[y * HvW + x] = SfUnique(x + tick * 7919, py + tick * 104729);
+            }
+            return px;
+        }
+
+        /// <summary>v0.1.20: real pages with animations, views caught mid-scroll, and the time each join takes.</summary>
+        private static void TestScrollLivePages()
+        {
+            StitchOptions O() => new StitchOptions { IgnoreRight = 24, AppendWithoutOverlap = false };
+            // an animation on the page used to spoil every match ("jumped too far" on every scroll)
+            var s = new ScrollStitcher(HvW, HvH, O());
+            s.Add(HvLive(0, 0));
+            int tick = 1, joined = 0, at = 0;
+            foreach (int d in new[] { 70, 140, 210, 290, 350 })
+            {
+                Check(s.IsUnmoved(HvLive(at, tick++)), "scroll live: the animation changing while the page stands still is not a scroll (at " + at + ")");
+                var step = s.Add(HvLive(d, tick++));
+                if (!step.Rejected && step.Shift == d - at) joined++;
+                else Check(false, "scroll live: scroll from " + at + " to " + d + " with the animation running: " + (step.Rejected ? "rejected, " + step.Detail : "shift " + step.Shift));
+                at = d;
+            }
+            Check(joined == 5, "scroll live: every scroll lines up with an animation on the page (" + joined + " of 5)");
+            var r = s.Finish();
+            Check(r.Height == HvH + 350, "scroll live: the picture is the page's length (" + r.Height + " rows, expected " + (HvH + 350) + ")");
+            bool order = true;
+            var top = HvFrame(0, -1); var end = HvFrame(350, -1);
+            for (int y = 0; order && y < r.Height; y++)
+            {
+                if (y >= 300 && y < 360) continue;   // the animation: whichever picture it showed
+                int[] view = y < HvH ? top : end; int vy = y < HvH ? y : y - 350;
+                for (int x = 0; x < HvW - 24; x++)
+                    if (r.Pixels[y * HvW + x] != view[vy * HvW + x]) { order = false; Check(false, "scroll live: row " + y + " differs from the page at x " + x); break; }
+            }
+            Check(order, "scroll live: outside the animation every row is the page's own, in order");
+
+            // a view taken while the page was still drawing: the top has moved, the bottom 200 rows still show the last view
+            var t = new ScrollStitcher(HvW, HvH, O());
+            t.Add(HvFrame(0, -1));
+            Check(t.Add(HvFrame(50, -1), -1, false).Rejected, "scroll live: a moving view can't set the layout (the first join waits for a still one)");
+            Check(!t.Add(HvFrame(50, -1), -1, true).Rejected, "scroll live: the still view sets it");
+            var torn = HvFrame(150, -1);
+            var stale = HvFrame(50, -1);
+            Array.Copy(stale, (HvH - 200) * HvW, torn, (HvH - 200) * HvW, 200 * HvW);
+            int footer = t.Footer;
+            var ts = t.Add(torn, -1, false);
+            Check(ts.Rejected, "scroll live: a half-drawn moving view is not joined (" + (ts.Rejected ? "rejected" : "shift " + ts.Shift + ", footer " + t.Footer) + ")");
+            var good = t.Add(HvFrame(150, -1), -1, false);
+            Check(!good.Rejected && good.Shift == 100 && t.Footer == footer, "scroll live: the same view, fully drawn while still moving, joins (shift " + good.Shift + ", footer " + footer + " then " + t.Footer + ")");
+
+            // speed: a window-sized view joins in a few milliseconds (it used to take about half a second)
+            const int W = 1100, H = 760;
+            int[] Big(int off)
+            {
+                var px = new int[W * H];
+                for (int y = 0; y < H; y++)
+                {
+                    int py = y + off, line = py % 22;
+                    for (int x = 0; x < W; x++)
+                        px[y * W + x] = line >= 4 && line < 16 && x > 30 && x < 1000 && ((x / 7 + py / 22) % 9 != 0) ? SfUnique(x / 3, py) : SfWhite;
+                }
+                return px;
+            }
+            var big = new ScrollStitcher(W, H, new StitchOptions { IgnoreLeft = 24, IgnoreRight = 24, AppendWithoutOverlap = false });
+            big.Add(Big(0));
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            int bigJoins = 0;
+            for (int k = 1; k <= 10; k++) if (!big.Add(Big(k * 137)).Rejected) bigJoins++;
+            watch.Stop();
+            Check(bigJoins == 10 && watch.ElapsedMilliseconds < 600, "scroll live: 10 window-sized views join in " + watch.ElapsedMilliseconds + " ms (" + bigJoins + " joined)");
         }
     }
 }

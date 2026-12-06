@@ -79,7 +79,7 @@ namespace NoCap.Editor
                 case ShadowDirection.TopRight: dx = d; dy = -d; break;
                 case ShadowDirection.Right: dx = d; dy = 0; break;
                 case ShadowDirection.Glow: dx = 0; dy = 0; break;
-                default: dx = d; dy = d; break;   // bottom right, as before v0.1.19
+                default: dx = d; dy = d; break;   // bottom right, as before v0.1.21
             }
         }
 
