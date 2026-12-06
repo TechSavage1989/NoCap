@@ -152,7 +152,16 @@ function New-SparsePackage([string]$version, [string]$out) {
     Copy-Item assets\NoCapEditor.png (Join-Path $stage 'Assets\NoCapEditor.png')
     New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
     $makeappx = Get-MakeAppx
-    # /nv: NoCap.exe, which the manifest names, is in the external location, not in the package
+    # First a throwaway pack with full validation (manifest schema included), with a stand-in for NoCap.exe because
+    # makeappx checks that the files the manifest names are there; then the real one with /nv: NoCap.exe, which the
+    # manifest names, is in the external location, not in the package.
+    $check = Join-Path $env:RUNNER_TEMP 'sparse-package-check'
+    Remove-Item $check -Recurse -Force -ErrorAction SilentlyContinue
+    Copy-Item $stage $check -Recurse
+    Copy-Item $makeappx (Join-Path $check 'NoCap.exe')
+    & $makeappx pack /o /d $check /p (Join-Path $env:RUNNER_TEMP 'sparse-package-check.msix') | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "makeappx found a problem in installer/sparse/AppxManifest.xml ($LASTEXITCODE)" }
+    Remove-Item $check, (Join-Path $env:RUNNER_TEMP 'sparse-package-check.msix') -Recurse -Force -ErrorAction SilentlyContinue
     & $makeappx pack /o /nv /d $stage /p $out | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "makeappx failed ($LASTEXITCODE)" }
     Write-Host "Packed $out ($((Get-Item $out).Length) bytes): $($identity.Name) $version.0, publisher $($identity.Publisher)"
