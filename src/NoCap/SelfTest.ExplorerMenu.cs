@@ -205,7 +205,13 @@ namespace NoCap
                 var sw = Stopwatch.StartNew();
                 int hr = CoCreateInstance(ref clsid, IntPtr.Zero, 4 /* CLSCTX_LOCAL_SERVER */, ref iid, out IntPtr ptr);
                 Check(hr == 0 && ptr != IntPtr.Zero, "COM starts NoCap.exe " + ExplorerCommandServer.Argument + " and gets the command from it (0x" + hr.ToString("X8") + ", " + sw.ElapsedMilliseconds + " ms)");
-                if (hr != 0) return;
+                if (hr != 0)
+                {
+                    Line("       (" + (elevated ? "HKLM" : "HKCU") + " registration; server log: " + (File.Exists(log) ? File.ReadAllText(log).Trim().Replace(Environment.NewLine, " | ") : "none") + ")");
+                    string real = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NoCap", "logs", "nocap.log");
+                    if (File.Exists(real)) foreach (var l in File.ReadAllLines(real).Where(l => l.Contains("Explorer menu")).Reverse().Take(5)) Line("       " + l);
+                    return;
+                }
                 obj = Marshal.GetObjectForIUnknown(ptr);
                 Marshal.Release(ptr);
                 Check(Marshal.IsComObject(obj), "through a proxy (another process), as Explorer sees it");

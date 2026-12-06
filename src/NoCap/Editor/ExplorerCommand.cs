@@ -229,12 +229,14 @@ namespace NoCap.Editor
         /// <summary>Quiet time before the server closes.</summary>
         internal const int IdleMilliseconds = 3 * 60 * 1000;
 
+        internal static int LastRegisterError;
+
         /// <summary>Registers the class object for other processes. Returns the cookie, or 0 (and logs) when Windows refused.</summary>
         internal static uint Register(object factory)
         {
             var clsid = new Guid(ExplorerCommand.ClassId);
             int hr = CoRegisterClassObject(ref clsid, factory, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, out uint cookie);
-            if (hr != 0) { Log.Warn("Explorer menu: CoRegisterClassObject failed 0x" + hr.ToString("X8")); return 0; }
+            if (hr != 0) { LastRegisterError = hr; Log.Warn("Explorer menu: CoRegisterClassObject failed 0x" + hr.ToString("X8")); return 0; }
             return cookie;
         }
 
@@ -257,6 +259,7 @@ namespace NoCap.Editor
                 int last = Environment.TickCount;
                 ExplorerCommand.Touched = () => last = Environment.TickCount;
                 cookie = Register(new ExplorerCommandFactory());
+                if (testLog != null) File.AppendAllText(testLog, (cookie != 0 ? "registered" : "not registered") + " " + System.Threading.Thread.CurrentThread.GetApartmentState() + Environment.NewLine);
                 if (cookie == 0) return 2;
                 using (var timer = new System.Windows.Forms.Timer { Interval = Math.Min(5000, idle / 4) })
                 {
@@ -266,7 +269,12 @@ namespace NoCap.Editor
                 }
                 return 0;
             }
-            catch (Exception ex) { Log.Error("Explorer menu server failed", ex); return 1; }
+            catch (Exception ex)
+            {
+                Log.Error("Explorer menu server failed", ex);
+                if (testLog != null) try { File.AppendAllText(testLog, "error " + ex + Environment.NewLine); } catch (IOException) { }
+                return 1;
+            }
             finally
             {
                 Revoke(cookie);
