@@ -27,6 +27,7 @@ namespace NoCap.Editor
         public static readonly IReadOnlyList<ToolbarItemInfo> Catalog = new List<ToolbarItemInfo>
         {
             I("select", "Select, move and resize", Icons.Select, 100),
+            I("area", "Select area", EditorIcons.SelectArea, 90),
             I("arrow", "Arrow", Icons.Arrow, 95),
             I("line", "Line", Icons.Line, 95),
             I("rectangle", "Rectangle", Icons.Rectangle, 95),
@@ -65,7 +66,7 @@ namespace NoCap.Editor
 
         public static readonly IReadOnlyList<string> DefaultLeft = new[]
         {
-            "select", Divider,
+            "select", "area", Divider,
             "arrow", "line", "rectangle", "ellipse", "pen", "highlight", Divider,
             "text", "callout", "step", "stamp", Divider,
             "blur", "pixelate", "spotlight", "magnify", Divider,

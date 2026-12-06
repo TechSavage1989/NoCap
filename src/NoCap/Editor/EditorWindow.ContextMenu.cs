@@ -42,6 +42,12 @@ namespace NoCap.Editor
             if (_mode != DragMode.None) return;
             CommitText();
             var p = ImagePoint(e);
+            if (_tool == Tool.Area && _area != null && _area.Contains(p) && !_selection.Any(a => a.Hit(p)))
+            {
+                NcMenu.Show(BuildAreaMenu(), _surface);
+                e.Handled = true;
+                return;
+            }
             var hit = _doc.Items.LastOrDefault(i => i.Hit(p));
             if (hit != null && !_selection.Contains(hit)) SetSelection(new[] { hit });
             var m = BuildCanvasMenu(p, hit);
