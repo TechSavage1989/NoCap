@@ -224,7 +224,15 @@ namespace NoCap.Library
             public DragDropEffects Result;
             public string Error;
             public DateTime Ended;
+            // the card that follows the pointer (v0.1.14)
+            public bool PreviewShown, PreviewAccepted, PreviewOffPointer, PreviewClosed, SourceDimmed;
+            public int PreviewMoves, PreviewCount;
+            public double PreviewDistance;
+            public string PreviewTitle;
         }
+
+        /// <summary>How see-through the dragged thumbnails get while they're being dragged out (they're "lifted" onto the card).</summary>
+        public const double DraggedOpacity = 0.4;
 
         internal static DragReport LastDrag { get; private set; }
 
@@ -232,8 +240,10 @@ namespace NoCap.Library
         /// Drags the files out (copy, never move). Call once the mouse has moved past the system drag distance, from a
         /// mouse handler on the UI thread while the left button is still down. The OLE drag loop runs here until the
         /// drop; the source keeps no mouse capture (OLE takes it). Returns the effect the drop target reported.
+        /// A card with the thumbnail (<paramref name="thumb"/>, else the first picture inside <paramref name="source"/>)
+        /// follows the pointer, and the <paramref name="dim"/> elements (else the source) fade while they're dragged.
         /// </summary>
-        public static DragDropEffects StartDrag(DependencyObject source, IList<string> paths)
+        public static DragDropEffects StartDrag(DependencyObject source, IList<string> paths, IEnumerable<UIElement> dim = null, ImageSource thumb = null)
         {
             if (IsDragging) return DragDropEffects.None;
             var report = new DragReport();
@@ -244,21 +254,80 @@ namespace NoCap.Library
             report.Files = data.GetData(DataFormats.FileDrop) as string[] ?? new string[0];
             if (report.Formats.Length == 0) { LastDrag = report; return DragDropEffects.None; }
             IsDragging = true;
+            DragPreview preview = null;
+            var faded = new List<(UIElement Element, object Local)>();
+            GiveFeedbackEventHandler feedback = (s, e) => preview?.Follow(e.Effects != DragDropEffects.None);
+            QueryContinueDragEventHandler follow = (s, e) => preview?.Follow(null);
             try
             {
                 if (Mouse.Captured != null) Mouse.Capture(null); // a pressed button or a captured tile lets go; OLE tracks the mouse from here
+                preview = DragPreview.TryCreate(thumb ?? FindThumb(source), report.Files.Length > 0 ? report.Files : paths.ToArray());
+                preview?.Show();
+                foreach (var el in (dim ?? new[] { source as UIElement }).Where(x => x != null).Distinct())
+                {
+                    faded.Add((el, el.ReadLocalValue(UIElement.OpacityProperty)));
+                    el.Opacity = DraggedOpacity;
+                }
+                report.SourceDimmed = faded.Count > 0;
+                if (source is UIElement || source is ContentElement)
+                {
+                    DragDrop.AddGiveFeedbackHandler(source, feedback);
+                    DragDrop.AddQueryContinueDragHandler(source, follow);
+                }
                 report.Result = DragDrop.DoDragDrop(source, data, DragEffects);
                 Log.Info("Drag out: " + report.Files.Length + " file(s), offered " + string.Join(", ", report.Formats) + "; drop target answered " + report.Result);
             }
             catch (Exception ex) { report.Error = ex.Message; Log.Warn("Drag out failed: " + ex); }
             finally
             {
+                try
+                {
+                    if (source is UIElement || source is ContentElement)
+                    {
+                        DragDrop.RemoveGiveFeedbackHandler(source, feedback);
+                        DragDrop.RemoveQueryContinueDragHandler(source, follow);
+                    }
+                    foreach (var f in faded)
+                    {
+                        if (f.Local == DependencyProperty.UnsetValue) f.Element.ClearValue(UIElement.OpacityProperty);
+                        else f.Element.SetValue(UIElement.OpacityProperty, f.Local);
+                    }
+                    if (preview != null)
+                    {
+                        report.PreviewShown = preview.Shown;
+                        report.PreviewMoves = preview.Moves;
+                        report.PreviewAccepted = preview.EverAccepted;
+                        report.PreviewOffPointer = preview.StayedOffPointer;
+                        report.PreviewDistance = preview.LastDistance;
+                        report.PreviewCount = preview.Count;
+                        report.PreviewTitle = preview.Title;
+                        var handle = preview.Handle;
+                        preview.Dispose();
+                        report.PreviewClosed = !DragPreview.IsWindow(handle);
+                    }
+                }
+                catch (Exception ex) { Log.Warn("Drag clean-up: " + ex.Message); }
                 IsDragging = false;
                 report.Ended = DateTime.Now;
                 LastDrag = report;
                 try { DragEnded?.Invoke(); } catch (Exception ex) { Log.Warn("Drag end listener failed: " + ex.Message); }
             }
             return report.Result;
+        }
+
+        /// <summary>The first picture shown inside the dragged element (a library tile's or a recent capture's thumbnail).</summary>
+        internal static ImageSource FindThumb(DependencyObject root)
+        {
+            if (root == null) return null;
+            if (root is Image img && img.Source != null) return img.Source;
+            if (!(root is Visual) && !(root is System.Windows.Media.Media3D.Visual3D)) return null;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                var found = FindThumb(VisualTreeHelper.GetChild(root, i));
+                if (found != null) return found;
+            }
+            return null;
         }
 
         // ---------------- send to and guides ----------------

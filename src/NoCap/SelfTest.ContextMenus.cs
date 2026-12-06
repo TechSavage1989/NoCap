@@ -287,9 +287,33 @@ namespace NoCap
             editor.SetSelection(new Annotation[0]);
         }
 
+        /// <summary>v0.1.14: the drag card itself, without a mouse (the real-mouse section checks it follows the pointer).</summary>
+        private static void MenusDragCard(List<string> files)
+        {
+            var wide = DragPreview.FitThumb(SampleImage(1600, 200));
+            var tall = DragPreview.FitThumb(SampleImage(200, 1600));
+            Check(wide.Width == DragPreview.MaxThumbWidth && wide.Height == DragPreview.MinThumbHeight && tall.Height == DragPreview.MaxThumbHeight && tall.Width == DragPreview.MinThumbWidth,
+                "the drag card's thumbnail keeps a sensible size for very wide and very tall captures (" + wide + ", " + tall + ")");
+            using (var one = new DragPreview(SampleImage(480, 320), Path.GetFileName(files[0]), 1))
+            {
+                Pump();
+                Check(one.Title == Path.GetFileName(files[0]) && one.CardSize.Width >= DragPreview.MinThumbWidth && one.CardSize.Height > DragPreview.MinThumbHeight, "the drag card shows the capture's name under its thumbnail (" + one.CardSize + ")");
+                Check(one.PillText.EndsWith(DragPreview.NotHereText), "until the pointer is over a place that takes the drop, the card says \"" + DragPreview.NotHereText + "\"");
+                Check(DragPreview.IsWindow(one.Handle) && !one.Shown, "the card's window waits off screen until the drag starts");
+            }
+            using (var three = new DragPreview(null, "Clip.mp4", 3)) { Pump(); Check(three.Title == "3 captures" && three.Count == 3, "several captures drag as one stacked card with a count"); }
+            foreach (var palette in new[] { ThemeManager.DarkColors, ThemeManager.LightColors })
+            {
+                string which = ReferenceEquals(palette, ThemeManager.DarkColors) ? "dark" : "light";
+                Check(Contrast(palette["Nc.OnAccent"], palette["Nc.Accent"]) >= 4.5 && Contrast(palette["Nc.TextMuted"], palette["Nc.Raised"]) >= 4.5 && Contrast(palette["Nc.Text"], palette["Nc.Panel"]) >= 4.5,
+                    "the drag card's text is readable in " + which + " (Copy pill, hint, name)");
+            }
+        }
+
         private static void MenusDragData(EditorWindow editor, List<string> files, string work)
         {
             Check(CaptureFiles.DragEffects == DragDropEffects.Copy, "dragging a capture out copies it (the original stays)");
+            MenusDragCard(files);
 
             // a saved capture, untouched: the file itself plus the picture
             string saved = files[0];
