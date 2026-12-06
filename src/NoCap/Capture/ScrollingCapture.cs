@@ -236,6 +236,7 @@ namespace NoCap.Capture
             // a scrollbar's thumb moves between frames; leave the edges out of the row comparison
             int edge = Math.Min(across / 8, (int)Math.Round(24 * NoCap.Ui.Dpi.Scale));
             o.IgnoreLeft = edge; o.IgnoreRight = edge;
+            o.PointerRadius = (int)Math.Round(48 * NoCap.Ui.Dpi.Scale);   // a list row or a two-line item under the pointer
             return o;
         }
 
@@ -405,7 +406,7 @@ namespace NoCap.Capture
         private static async Task<StitchResult> ManualAsync(Rectangle area, bool horizontal, int maxLength, RunControl c, Outcome outcome)
         {
             var stitcher = NewStitcher(area, horizontal, Options(area, horizontal, maxLength));
-            stitcher.Add(await GrabSettledAsync(area, horizontal));
+            stitcher.Add(await GrabSettledAsync(area, horizontal), PointerRow(area, horizontal));
             string hint = (horizontal ? "Scroll right yourself" : "Scroll down yourself") + " · Enter finishes · Esc cancels";
             c.Show(stitcher, horizontal, "Scrolling capture", hint);
             var started = DateTime.UtcNow;
@@ -422,9 +423,16 @@ namespace NoCap.Capture
                 px = await GrabSettledAsync(area, horizontal);
                 last = px;
                 if (stitcher.IsUnmoved(px)) continue;
-                var step = stitcher.Add(px);
+                // the pointer is over the page while you scroll: a hover highlight or tooltip under it isn't a scroll
+                int pointer = PointerRow(area, horizontal);
+                if (stitcher.ChangedOnlyNearPointer(px, pointer)) continue;
+                var step = stitcher.Add(px, pointer);
                 if (step.Truncated) { c.Show(stitcher, horizontal, "Scrolling capture", null); outcome.StopReason = "reached the " + maxLength + " pixel limit"; break; }
-                if (step.Rejected) c.Show(null, horizontal, "Scrolling capture", "That jumped too far: scroll back a little");
+                if (step.Rejected)
+                {
+                    Log.Info("Scrolling capture (manual): frame not joined, " + step.Detail);
+                    c.Show(null, horizontal, "Scrolling capture", "That jumped too far: scroll back a little");
+                }
                 else c.Show(stitcher, horizontal, "Scrolling capture", hint);
             }
             var r = stitcher.Finish();
@@ -570,6 +578,13 @@ namespace NoCap.Capture
                 var px = CaptureGeometry.ReadPixels(bmp);
                 return horizontal ? ScrollStitcher.Transpose(px, area.Width, area.Height) : px;
             }
+        }
+
+        /// <summary>The mouse pointer's row in a frame of the area (its column when scrolling sideways), or -1 when it's off the area.</summary>
+        private static int PointerRow(Rectangle area, bool horizontal)
+        {
+            if (!Native.GetCursorPos(out var p) || !area.Contains(p.X, p.Y)) return -1;
+            return horizontal ? p.X - area.X : p.Y - area.Y;
         }
 
         /// <summary>Moves the pointer off the area so hover effects don't change the frames. Keeps it where it was when that's already outside.</summary>
