@@ -60,12 +60,10 @@ jobs:
           dotnet-version: '8.0.x'
 
       # The signing tool needs the Visual C++ 14 runtime. BUILDVM01's runners also carry the server2025 label but
-      # had no runtime on Dec 6 2026 ("Signing failed with error -2146762749"), so stop at once with the reason.
-      - name: Check this runner can sign
-        run: |
-          $dll = Join-Path $env:WINDIR 'System32\vcruntime140_1.dll'
-          if (-not (Test-Path $dll)) { throw "$env:RUNNER_NAME has no Visual C++ x64 runtime ($dll), which the signing tool needs. Install https://aka.ms/vs/17/release/vc_redist.x64.exe on it, or take the server2025 label off it." }
-          Write-Host "$env:RUNNER_NAME has the Visual C++ runtime"
+      # have no runtime and no admin rights to install it ("Signing failed with error -2146762749", Dec 6 2026),
+      # so where it's missing the job uses a copy pulled out of Microsoft's signed installer, on PATH.
+      - name: Make sure this runner can sign
+        run: '& scripts/ci/vcruntime-local.ps1'
 
       - name: Work out the version
         id: ver
