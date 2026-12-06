@@ -55,6 +55,7 @@ namespace NoCap.Editor
             I("theme", "Light or dark theme", Icons.Moon, 10),
             I("open", "Open", Icons.Folder, 20),
             I("clipboard", "Open from clipboard", EditorIcons.FromClipboard, 19),
+            I("library", "Library", EditorIcons.Library, 18),
             I("capture", "Capture", Icons.Camera, 50),
             I("send", "Send to", EditorIcons.Send, 45),
             I("copy", "Copy", Icons.Copy, int.MaxValue),
@@ -73,7 +74,7 @@ namespace NoCap.Editor
             "undo", "redo", "fit", "actual",
         };
 
-        public static readonly IReadOnlyList<string> DefaultRight = new[] { "theme", "open", "clipboard", "capture", "send", "copy", "saveas", "save" };
+        public static readonly IReadOnlyList<string> DefaultRight = new[] { "theme", "open", "clipboard", "library", "capture", "send", "copy", "saveas", "save" };
 
         private static ToolbarItemInfo I(string id, string label, string icon, int priority) =>
             new ToolbarItemInfo { Id = id, Label = label, Icon = icon, Priority = priority };

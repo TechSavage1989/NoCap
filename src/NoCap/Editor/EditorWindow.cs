@@ -246,6 +246,12 @@ namespace NoCap.Editor
             items["open"] = IconButton(Icons.Folder, "Open an image or NoCap project in a new tab (Ctrl+O)", OpenWithDialog);
             items["clipboard"] = _clipboardButton = IconButton(EditorIcons.FromClipboard, "Open the picture on the clipboard in a new tab (Ctrl+V)", () => PasteAsTab());
             AutomationName(_clipboardButton, "Open image from clipboard");
+            var library = IconButton(EditorIcons.Library, "Library: every capture, with search, tags and favourites", () =>
+            {
+                if (OpenLibrary != null) OpenLibrary(); else Flash("The library opens from the running NoCap");
+            });
+            AutomationName(library, "Open the library");
+            items["library"] = library;
             Button capture = null;
             capture = new Button { Content = Icons.WithText(Icons.Camera, "Capture"), ToolTip = "Take a new capture; it opens here as a tab", Margin = new Thickness(2, 0, 6, 0) };
             capture.Click += (s, e) => ShowCaptureMenu(MenuAnchor(capture));
@@ -994,6 +1000,8 @@ namespace NoCap.Editor
 
         private void ShowRecent(List<(string Path, BitmapSource Thumb)> items)
         {
+            if (RecentHeld) { _pendingRecent = items; return; } // never pull a button out from under a press or a drag
+            _pendingRecent = null;
             _recentPanel.Children.Clear();
             if (items.Count == 0)
             {

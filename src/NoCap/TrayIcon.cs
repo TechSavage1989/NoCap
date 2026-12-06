@@ -16,6 +16,7 @@ namespace NoCap
         /// <summary>Test hooks: the tray menu and its Open editor item.</summary>
         internal ContextMenuStrip TrayMenu { get; }
         internal ToolStripMenuItem EditorItem { get; }
+        internal ToolStripMenuItem LibraryItem { get; }
 
         public TrayIcon(NoCapApp app)
         {
@@ -61,7 +62,12 @@ namespace NoCap
 
             // ---- library and text recognition (library area) ----
             var grabText = Item("Grab text from a region", () => app.Capture(CaptureAction.GrabText));
-            var library = Item("Library", () => app.Capture(CaptureAction.OpenLibrary));
+            var library = Item("Open library", () => app.Capture(CaptureAction.OpenLibrary));
+            var libraryIcon = Ui.AppIcons.LibraryTrayIcon(16);
+            if (libraryIcon != null) { library.Image = libraryIcon.ToBitmap(); libraryIcon.Dispose(); }
+            library.ImageScaling = ToolStripItemImageScaling.SizeToFit;
+            library.Font = new Font(menu.Font, System.Drawing.FontStyle.Bold);
+            LibraryItem = library;
             var editor = Item("Open editor", app.OpenEditorWindow);
             var editorIcon = Ui.AppIcons.EditorTrayIcon(16);
             if (editorIcon != null) { editor.Image = editorIcon.ToBitmap(); editorIcon.Dispose(); }
@@ -80,9 +86,9 @@ namespace NoCap
             // ---- end library ----
 
             _recordingItems.UnionWith(new ToolStripItem[] { recVideo, recGif, recStop });
-            _fileItems.UnionWith(new ToolStripItem[] { library, openFolder });
+            _fileItems.UnionWith(new ToolStripItem[] { openFolder });
             _settingsItems.UnionWith(new ToolStripItem[] { settings, updates });
-            _bottomItems.AddRange(new ToolStripItem[] { editor, exit });
+            _bottomItems.AddRange(new ToolStripItem[] { editor, library, exit }); // the two windows of their own, then Exit
             Arrange();
 
             _icon = new NotifyIcon
@@ -102,7 +108,7 @@ namespace NoCap
         private readonly HashSet<ToolStripItem> _settingsItems = new HashSet<ToolStripItem>();
         private readonly List<ToolStripItem> _bottomItems = new List<ToolStripItem>();
 
-        /// <summary>Adds an item to the library and files group (after the library) and puts the menu back in order.</summary>
+        /// <summary>Adds an item to the files group (after Open captures folder) and puts the menu back in order.</summary>
         internal void AddFileItem(ToolStripItem item)
         {
             if (!TrayMenu.Items.Contains(item)) TrayMenu.Items.Add(item);
@@ -112,7 +118,7 @@ namespace NoCap
 
         /// <summary>
         /// Puts the tray menu in its fixed order, whatever order the areas added their items in: captures, then recording,
-        /// then library and files, then settings, then Open editor directly above Exit NoCap.
+        /// then files and guides, then settings, then Open editor and Open library directly above Exit NoCap.
         /// </summary>
         internal void Arrange()
         {

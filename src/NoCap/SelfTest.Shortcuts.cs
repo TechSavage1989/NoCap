@@ -125,12 +125,13 @@ namespace NoCap
             var order = tray.MenuOrder();
             Line("  tray: " + string.Join(" | ", order));
             int I(string text) => order.FindIndex(t => t == text || (t?.StartsWith(text) ?? false));
-            int region = I("Capture region"), rec = I("Record video"), lib = I("Library"), folder = I("Open captures folder"), set = I("Settings"), upd = I("Check for updates"), ed = I("Open editor"), exit = I("Exit NoCap");
-            Check(region >= 0 && rec > region && lib > rec && folder > rec && set > Math.Max(lib, folder) && upd > set, "the tray goes captures, recording, library and files, settings");
-            Check(exit == order.Count - 1 && ed == exit - 1, "Open editor sits directly above Exit NoCap");
-            Check(tray.EditorItem.Font.Bold && tray.EditorItem.Image != null, "and keeps its icon and bold text");
+            int region = I("Capture region"), rec = I("Record video"), lib = I("Open library"), folder = I("Open captures folder"), set = I("Settings"), upd = I("Check for updates"), ed = I("Open editor"), exit = I("Exit NoCap");
+            Check(region >= 0 && rec > region && folder > rec && set > folder && upd > set, "the tray goes captures, recording, files, settings");
+            Check(exit == order.Count - 1 && lib == exit - 1 && ed == lib - 1 && order[ed - 1] == "-", "Open editor and Open library sit together in the bottom group, directly above Exit NoCap (v0.1.11)");
+            Check(tray.EditorItem.Font.Bold && tray.EditorItem.Image != null, "Open editor keeps its icon and bold text");
+            Check(tray.LibraryItem.Font.Bold && tray.LibraryItem.Image != null && tray.LibraryItem.Text == "Open library", "Open library has the library icon and bold text too");
             int guides = order.FindIndex(t => t != null && (t == "Guides" || t.StartsWith("Guide:")));
-            Check(guides > rec && guides < set, "Guides is with the library and files");
+            Check(guides > rec && guides < set, "Guides is with the files");
             Check(order.First() != "-" && !order.Zip(order.Skip(1), (a, b) => a == "-" && b == "-").Any(x => x), "no empty groups");
             var before = string.Join("|", order);
             tray.Arrange();

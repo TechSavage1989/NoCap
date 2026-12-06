@@ -100,7 +100,7 @@ namespace NoCap.Library
             ApplySize();
 
             MouseEnter += (s, e) => { _hover = true; UpdateLook(); };
-            MouseLeave += (s, e) => { _hover = false; UpdateLook(); _pressAt = null; };
+            MouseLeave += (s, e) => { _hover = false; UpdateLook(); if (!IsMouseCaptured) _pressAt = null; };
             MouseLeftButtonDown += OnDown;
             MouseRightButtonUp += (s, e) => { if (Item == null) return; _owner.FocusGrid(); _owner.ShowTileMenu(this); e.Handled = true; };
             MouseMove += OnMove;
@@ -109,7 +109,9 @@ namespace NoCap.Library
                 // a plain click on an already selected tile narrows the selection to it, unless it started a drag
                 if (_pressAt != null && _selectOnRelease && Item != null) _owner.Select(Item, false, false);
                 _pressAt = null; _selectOnRelease = false;
+                if (IsMouseCaptured) ReleaseMouseCapture();
             };
+            LostMouseCapture += (s, e) => { if (!CaptureFiles.IsDragging) _pressAt = null; _owner.TileReleased(); };
         }
 
         public void ApplySize()
@@ -159,6 +161,10 @@ namespace NoCap.Library
             _selectOnRelease = _owner.IsSelected(Item) && !ctrl && !shift;
             if (!_selectOnRelease) _owner.Select(Item, ctrl, shift);
             _pressAt = e.GetPosition(this);
+            // keep the moves coming even when the pointer leaves the tile fast, or the list scrolls it a little
+            // when it takes focus; v0.1.10 lost the press on MouseLeave and the drag never started
+            _owner.TilePressed();
+            CaptureMouse();
             e.Handled = true;
         }
 
@@ -169,7 +175,8 @@ namespace NoCap.Library
             if (Math.Abs(p.X - _pressAt.Value.X) < SystemParameters.MinimumHorizontalDragDistance &&
                 Math.Abs(p.Y - _pressAt.Value.Y) < SystemParameters.MinimumVerticalDragDistance) return;
             _pressAt = null; _selectOnRelease = false;
-            _owner.DragOut(this);
+            try { _owner.DragOut(this); }
+            finally { _owner.TileReleased(); }
         }
     }
 }

@@ -19,6 +19,8 @@ namespace NoCap.Editor
     {
         /// <summary>Starts a capture (set by NoCapApp). Null in the self-test, where the Capture button stays hidden.</summary>
         public static Action<CaptureAction> StartCapture { get; set; }
+        /// <summary>Opens (or brings forward) the Library window (set by NoCapApp; the toolbar's Library button).</summary>
+        public static Action OpenLibrary { get; set; }
         /// <summary>True while a capture is being taken (set by NoCapApp).</summary>
         public static Func<bool> CaptureBusy { get; set; }
 
