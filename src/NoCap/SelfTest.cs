@@ -78,6 +78,7 @@ namespace NoCap
             Section("Choose the app icon", () => TestAppIcons());
             Section("Guide builder", () => TestGuides(settings));
             Section("Right-click menus, dragging captures out and the recent strip", () => TestContextMenus(settings));
+            Section("Library button, tray item, icon and taskbar identity", () => TestLibraryAccess(settings));
             Section("Dragging captures out with a real mouse: recent strip and library to a window and File Explorer", () => TestDragOutReal(settings));
             Section("Picker: single items and the right-click menu", () => TestPickerItems(settings));
             Section("Scrolling capture: fixed parts once, live preview", () => TestScrolling(settings));

@@ -124,7 +124,7 @@ namespace NoCap.Library
 
             Title = "NoCap library";
             Style = (Style)Application.Current.Resources["NcWindow"];
-            Icon = AppIcons.WindowIcon;
+            Icon = AppIcons.LibraryIcon ?? AppIcons.WindowIcon; // its own icon, like the editor
             Width = 1180; Height = 760; MinWidth = 880; MinHeight = 480;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             WindowPlacementHelper.Restore(this, settings, "Library");
@@ -146,7 +146,7 @@ namespace NoCap.Library
             PreviewKeyDown += OnKey;
             _index.Changed += OnIndexChanged;
             ThemeManager.Changed += OnThemeChanged;
-            SourceInitialized += (s, e) => ThemeManager.ApplyTitleBar(this);
+            SourceInitialized += (s, e) => { ThemeManager.ApplyTitleBar(this); Editor.EditorIdentity.AttachLibrary(this); }; // its own taskbar group
         }
 
         // ---------------- layout ----------------

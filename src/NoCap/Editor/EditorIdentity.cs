@@ -19,12 +19,21 @@ namespace NoCap.Editor
         private const uint PidRelaunchCommand = 2, PidRelaunchIcon = 3, PidRelaunchName = 4, PidAppId = 5;
         private const int WM_DESTROY = 0x0002;
 
+        /// <summary>The Library window's own taskbar identity (Start menu "NoCap Library", NoCap.exe --library).</summary>
+        public const string LibraryAppId = "TechSavage1989.NoCap.Library";
+        public const string LibraryDisplayName = "NoCap Library";
+
         /// <summary>Sets the identity now and clears it again as the window closes, as Windows asks.</summary>
-        public static void Attach(Window w)
+        public static void Attach(Window w) => Attach(w, Apply);
+
+        /// <summary>The same for the Library window: its own taskbar group, icon and relaunch command.</summary>
+        public static void AttachLibrary(Window w) => Attach(w, ApplyLibrary);
+
+        private static void Attach(Window w, Func<IntPtr, bool> apply)
         {
             var hwnd = new WindowInteropHelper(w).Handle;
             if (hwnd == IntPtr.Zero) return;
-            Apply(hwnd);
+            apply(hwnd);
             HwndSource.FromHwnd(hwnd)?.AddHook((IntPtr h, int msg, IntPtr wp, IntPtr lp, ref bool handled) =>
             {
                 if (msg == WM_DESTROY) Clear(h);
@@ -32,26 +41,29 @@ namespace NoCap.Editor
             });
         }
 
-        public static bool Apply(IntPtr hwnd)
+        public static bool Apply(IntPtr hwnd) => Apply(hwnd, AppId, "--editor", Ui.AppIcons.EditorIconFile(), DisplayName);
+
+        public static bool ApplyLibrary(IntPtr hwnd) => Apply(hwnd, LibraryAppId, NoCapApp.LibraryArgument, Ui.AppIcons.LibraryIconFile(), LibraryDisplayName);
+
+        private static bool Apply(IntPtr hwnd, string appId, string argument, string icon, string name)
         {
             try
             {
                 string exe = AppPaths.ExecutablePath;
-                string icon = Ui.AppIcons.EditorIconFile();
                 var store = Store(hwnd);
                 if (store == null) return false;
                 try
                 {
-                    Set(store, PidRelaunchCommand, "\"" + exe + "\" --editor");
+                    Set(store, PidRelaunchCommand, "\"" + exe + "\" " + argument);
                     Set(store, PidRelaunchIcon, icon != null ? icon + ",0" : exe + ",0");
-                    Set(store, PidRelaunchName, DisplayName);
-                    Set(store, PidAppId, AppId);
+                    Set(store, PidRelaunchName, name);
+                    Set(store, PidAppId, appId);
                     store.Commit();
                 }
                 finally { Marshal.ReleaseComObject(store); }
                 return true;
             }
-            catch (Exception ex) { Log.Warn("Editor taskbar identity not set: " + ex.Message); return false; }
+            catch (Exception ex) { Log.Warn(name + " taskbar identity not set: " + ex.Message); return false; }
         }
 
         public static void Clear(IntPtr hwnd)
