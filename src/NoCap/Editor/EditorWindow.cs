@@ -994,6 +994,8 @@ namespace NoCap.Editor
 
         private void ShowRecent(List<(string Path, BitmapSource Thumb)> items)
         {
+            if (RecentHeld) { _pendingRecent = items; return; } // never pull a button out from under a press or a drag
+            _pendingRecent = null;
             _recentPanel.Children.Clear();
             if (items.Count == 0)
             {

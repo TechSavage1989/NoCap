@@ -438,9 +438,21 @@ namespace NoCap.Library
             RefreshNow();
         }
 
+        // a tile that is pressed or being dragged out keeps its row: refreshes wait until it is let go
+        private bool _tilePressed, _refreshWaiting;
+
+        internal void TilePressed() => _tilePressed = true;
+
+        internal void TileReleased()
+        {
+            _tilePressed = false;
+            if (_refreshWaiting && !CaptureFiles.IsDragging) { _refreshWaiting = false; ScheduleRefresh(); }
+        }
+
         public void RefreshNow()
         {
             _refreshTimer.Stop();
+            if (_tilePressed || CaptureFiles.IsDragging) { _refreshWaiting = true; return; }
             _results = _index.Query(CurrentQuery(), DateTime.Now);
             var shown = new HashSet<LibraryItem>(_results);
             _selected.RemoveWhere(i => !shown.Contains(i));
@@ -536,6 +548,9 @@ namespace NoCap.Library
         }
 
         internal void RegisterTile(LibraryTile tile) => _tiles.Add(tile);
+
+        /// <summary>The visible tile showing an item, or null (self-test).</summary>
+        internal LibraryTile TileFor(LibraryItem item) => _tiles.FirstOrDefault(t => ReferenceEquals(t.Item, item) && t.IsVisible);
 
         private void RefreshTiles()
         {
