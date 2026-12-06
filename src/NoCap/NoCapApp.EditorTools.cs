@@ -65,6 +65,7 @@ namespace NoCap
         {
             var files = EditorFileArgs(args);
             if (files.Count == 0 && args != null && args.Contains("--editor")) files.Add(OpenEditorRequest);
+            if (args != null && args.Contains(LibraryArgument)) files.Add(OpenLibraryRequest);
             if (files.Count == 0) return false;
             try
             {
@@ -109,6 +110,7 @@ namespace NoCap
                     foreach (var p in lines)
                     {
                         if (p == OpenEditorRequest) OpenEditorWindow();
+                        else if (p == OpenLibraryRequest) Library.LibraryWindow.ShowFor(this);
                         else if (!string.IsNullOrWhiteSpace(p) && File.Exists(p)) EditorWindow.OpenPath(p, Settings, SaveSettingsSoon);
                     }
                 }

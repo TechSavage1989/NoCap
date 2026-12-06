@@ -125,7 +125,7 @@ namespace NoCap
                 return;
             }
 
-            bool startup = args.Contains("--startup") || HasEditorFileArg(args); // editor area: opening a file doesn't show Settings
+            bool startup = args.Contains("--startup") || HasEditorFileArg(args) || args.Contains(LibraryArgument); // opening a file, the editor or the library doesn't show Settings
             if (firstRun || args.Contains("--settings") || (!startup && updatedFrom == null && updateFailed == null)) ShowSettings();
             if (firstRun) Settings.Save();
             if (updatedFrom != null)

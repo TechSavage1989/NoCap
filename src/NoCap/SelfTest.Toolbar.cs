@@ -150,7 +150,7 @@ namespace NoCap
             Check(l.SequenceEqual(ToolbarLayout.DefaultLeft) && r.SequenceEqual(ToolbarLayout.DefaultRight) && ToolbarLayout.IsDefault(l, r), "no saved layout gives NoCap's own toolbar");
             Check(ToolbarLayout.DefaultLeft.Concat(ToolbarLayout.DefaultRight).Where(x => x != ToolbarLayout.Divider).OrderBy(x => x)
                 .SequenceEqual(ToolbarLayout.Catalog.Select(c => c.Id).OrderBy(x => x)), "the built-in toolbar shows every button once");
-            Check(ToolbarLayout.DefaultRight.SequenceEqual(new[] { "theme", "open", "clipboard", "capture", "send", "copy", "saveas", "save" }), "Open from clipboard sits next to Open");
+            Check(ToolbarLayout.DefaultRight.SequenceEqual(new[] { "theme", "open", "clipboard", "library", "capture", "send", "copy", "saveas", "save" }), "Open from clipboard sits next to Open, then Library");
             Check(ToolbarLayout.Groups(ToolbarLayout.DefaultLeft).Count == 7, "the left side keeps its 7 groups");
 
             (l, r) = ToolbarLayout.Normalize(new[] { "|", "Arrow", "bogus", "arrow", "|", "|", "text", "|" }, new[] { "copy" });

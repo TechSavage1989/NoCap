@@ -309,28 +309,48 @@ namespace NoCap.Editor
 
         // ---------- recent strip: menu and drag out ----------
 
+        // A press on a recent capture, and a drag out of it, must not lose its button: the strip reloads itself
+        // (Activated, saves, resizes), and v0.1.10 rebuilt it under the pointer, so a press on an inactive editor
+        // (coming from Explorer, where the drop goes) lost its button before the drag could start.
+        private bool _recentPressed;
+        private List<(string Path, BitmapSource Thumb)> _pendingRecent;
+
         private void WireRecentItem(Button b, string path)
         {
             Point? pressAt = null;
-            b.PreviewMouseLeftButtonDown += (s, e) => pressAt = e.GetPosition(b);
-            b.PreviewMouseLeftButtonUp += (s, e) => pressAt = null;
-            b.MouseLeave += (s, e) => { if (e.LeftButton != MouseButtonState.Pressed) pressAt = null; };
+            b.PreviewMouseLeftButtonDown += (s, e) => { pressAt = e.GetPosition(b); _recentPressed = true; };
+            b.PreviewMouseLeftButtonUp += (s, e) => { pressAt = null; RecentReleased(); };
+            b.LostMouseCapture += (s, e) => { if (!CaptureFiles.IsDragging) { pressAt = null; RecentReleased(); } };
+            b.MouseLeave += (s, e) => { if (e.LeftButton != MouseButtonState.Pressed) { pressAt = null; RecentReleased(); } };
             b.PreviewMouseMove += (s, e) =>
             {
-                if (pressAt == null || e.LeftButton != MouseButtonState.Pressed) return;
+                if (pressAt == null) return;
+                if (e.LeftButton != MouseButtonState.Pressed) { pressAt = null; RecentReleased(); return; }
                 var at = e.GetPosition(b);
                 if (Math.Abs(at.X - pressAt.Value.X) < SystemParameters.MinimumHorizontalDragDistance &&
                     Math.Abs(at.Y - pressAt.Value.Y) < SystemParameters.MinimumVerticalDragDistance) return;
                 pressAt = null;
-                if (b.IsMouseCaptured) b.ReleaseMouseCapture(); // the button lets go, so the drop doesn't also open the file
                 e.Handled = true;
-                CaptureFiles.StartDrag(b, new[] { path });
+                try { CaptureFiles.StartDrag(b, new[] { path }); } // releases the button's capture, so the drop doesn't also open the file
+                finally { RecentReleased(); }
             };
             b.MouseRightButtonUp += (s, e) => { ShowRecentMenu(b, path, keyboard: false); e.Handled = true; };
             b.KeyDown += (s, e) =>
             {
                 if (e.Key == Key.Apps || ((e.Key == Key.System ? e.SystemKey : e.Key) == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift)) { ShowRecentMenu(b, path, keyboard: true); e.Handled = true; }
             };
+        }
+
+        /// <summary>True while the strip must keep its buttons (a capture is pressed or being dragged out).</summary>
+        internal bool RecentHeld => _recentPressed || CaptureFiles.IsDragging;
+
+        private void RecentReleased()
+        {
+            _recentPressed = false;
+            if (_pendingRecent == null || CaptureFiles.IsDragging) return;
+            var items = _pendingRecent;
+            _pendingRecent = null;
+            Dispatcher.BeginInvoke(new Action(() => { if (!_closing && !RecentHeld) ShowRecent(items); }), DispatcherPriority.Background);
         }
 
         /// <summary>The menu for a recent capture (the same one as the library's).</summary>

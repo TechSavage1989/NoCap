@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -88,9 +90,29 @@ namespace NoCap.Library
                     if (!ProjectFile.IsProject(p)) files.Add(p);
                 }
             }
-            if (files.Count > 0) data.SetData(DataFormats.FileDrop, files.ToArray());
+            if (files.Count > 0)
+            {
+                data.SetData(DataFormats.FileDrop, files.ToArray());
+                // the shell's single-file formats (older drop targets read these instead of CF_HDROP) and the
+                // "copy, don't move" hint Explorer and the desktop read before they pick an effect
+                data.SetData("FileNameW", ZeroEnded(Encoding.Unicode.GetBytes(files[0]), 2), false);
+                data.SetData("FileName", ZeroEnded(Encoding.Default.GetBytes(files[0]), 1), false);
+                data.SetData(PreferredDropEffect, new MemoryStream(BitConverter.GetBytes((int)DragDropEffects.Copy)), false);
+            }
             if (single != null) AddPicture(data, single);
             return data;
+        }
+
+        /// <summary>CFSTR_PREFERREDDROPEFFECT: tells Explorer, the desktop and Outlook a drop copies.</summary>
+        public const string PreferredDropEffect = "Preferred DropEffect";
+
+        private static MemoryStream ZeroEnded(byte[] text, int zeros)
+        {
+            var ms = new MemoryStream(text.Length + zeros);
+            ms.Write(text, 0, text.Length);
+            for (int i = 0; i < zeros; i++) ms.WriteByte(0);
+            ms.Position = 0;
+            return ms;
         }
 
         /// <summary>Adds a picture as "PNG" (keeps transparency), Bitmap and DeviceIndependentBitmap (flattened on white).</summary>
@@ -103,7 +125,7 @@ namespace NoCap.Library
             png.Position = 0;
             data.SetData("PNG", png, false);
             var flat = Flatten(image);
-            data.SetData(DataFormats.Bitmap, flat, true);
+            data.SetData(DataFormats.Bitmap, flat, false); // no .NET-only extras (System.Drawing.Bitmap) that other apps can't read
             data.SetData(DataFormats.Dib, Dib(flat), false);
         }
 
@@ -188,15 +210,55 @@ namespace NoCap.Library
             return false;
         }
 
-        /// <summary>Drags the files out (copy, never move). Call once the mouse has moved past the system drag distance.</summary>
-        public static void StartDrag(DependencyObject source, IList<string> paths)
+        /// <summary>True while a capture is being dragged out (the recent strip and the library hold their refreshes until it ends).</summary>
+        public static bool IsDragging { get; private set; }
+
+        /// <summary>Raised on the UI thread when a drag out ends, whatever the drop did.</summary>
+        public static event Action DragEnded;
+
+        /// <summary>What the last drag out did (self-test and log): the formats offered, the files and the effect the drop target reported.</summary>
+        internal sealed class DragReport
         {
+            public string[] Formats = new string[0];
+            public string[] Files = new string[0];
+            public DragDropEffects Result;
+            public string Error;
+            public DateTime Ended;
+        }
+
+        internal static DragReport LastDrag { get; private set; }
+
+        /// <summary>
+        /// Drags the files out (copy, never move). Call once the mouse has moved past the system drag distance, from a
+        /// mouse handler on the UI thread while the left button is still down. The OLE drag loop runs here until the
+        /// drop; the source keeps no mouse capture (OLE takes it). Returns the effect the drop target reported.
+        /// </summary>
+        public static DragDropEffects StartDrag(DependencyObject source, IList<string> paths)
+        {
+            if (IsDragging) return DragDropEffects.None;
+            var report = new DragReport();
             DataObject data;
             try { data = BuildData(paths); }
-            catch (Exception ex) { Log.Warn("Drag out failed: " + ex.Message); return; }
-            if (!data.GetFormats().Any()) return;
-            try { DragDrop.DoDragDrop(source, data, DragEffects); }
-            catch (Exception ex) { Log.Warn("Drag out failed: " + ex.Message); }
+            catch (Exception ex) { Log.Warn("Drag out failed: " + ex.Message); report.Error = ex.Message; LastDrag = report; return DragDropEffects.None; }
+            report.Formats = data.GetFormats(false);
+            report.Files = data.GetData(DataFormats.FileDrop) as string[] ?? new string[0];
+            if (report.Formats.Length == 0) { LastDrag = report; return DragDropEffects.None; }
+            IsDragging = true;
+            try
+            {
+                if (Mouse.Captured != null) Mouse.Capture(null); // a pressed button or a captured tile lets go; OLE tracks the mouse from here
+                report.Result = DragDrop.DoDragDrop(source, data, DragEffects);
+                Log.Info("Drag out: " + report.Files.Length + " file(s), offered " + string.Join(", ", report.Formats) + "; drop target answered " + report.Result);
+            }
+            catch (Exception ex) { report.Error = ex.Message; Log.Warn("Drag out failed: " + ex); }
+            finally
+            {
+                IsDragging = false;
+                report.Ended = DateTime.Now;
+                LastDrag = report;
+                try { DragEnded?.Invoke(); } catch (Exception ex) { Log.Warn("Drag end listener failed: " + ex.Message); }
+            }
+            return report.Result;
         }
 
         // ---------------- send to and guides ----------------

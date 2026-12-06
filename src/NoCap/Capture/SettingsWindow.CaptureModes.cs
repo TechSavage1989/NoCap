@@ -69,6 +69,8 @@ namespace NoCap
 
             var delay = Combo("Countdown before a delayed capture", Enumerable.Range(1, 10).Select(n => (n == 1 ? "1 second" : n + " seconds", n)),
                 CaptureModes.DelaySeconds(S), v => S.CaptureDelaySeconds = v);
+            var mode = Combo("How scrolling capture scrolls", new[] { ("You scroll with the mouse wheel", "Mouse"), ("NoCap scrolls automatically", "Auto") },
+                S.ScrollsItself ? "Auto" : "Mouse", v => S.ScrollMode = v);
             var direction = Combo("Scrolling capture direction", new[] { ("Down", "Down"), ("Right", "Right"), ("Down and right (wide pages)", "Both") },
                 S.EffectiveScrollDirection, v => { S.ScrollDirection = v; S.ScrollHorizontal = v == "Right"; });
             var lengths = new[] { 10000, 20000, 30000, 50000 };
@@ -83,9 +85,10 @@ namespace NoCap
                 customRow,
                 Row("Delayed capture", "Time to open a menu or show a tooltip before the screen is captured. Esc cancels the countdown.", delay),
                 Check("Leave the gaps transparent in multi-area captures", "Only PNG keeps transparency; other formats get white gaps.", S.MultiRegionTransparent, v => S.MultiRegionTransparent = v),
-                Row("Scrolling capture", "NoCap scrolls the window for you and joins the pieces. Enter stops it and keeps what's captured; Esc cancels. With \"scroll it yourself\", you scroll and NoCap joins as you go; Enter finishes.", direction),
+                Row("Scrolling capture", "By default you scroll the window yourself with the mouse wheel and NoCap joins the pieces as you go. Or NoCap scrolls it for you. Enter finishes and keeps what's captured; Esc cancels. The tray and editor menus also offer the other way, and each way can have its own shortcut.", mode),
+                Row("Scrolling capture direction", "Down and right (wide pages) needs NoCap to scroll; when you scroll yourself it goes down.", direction),
                 Row("Longest scrolling capture", null, maxLength),
-                Row("Wait after each scroll", "Give slow pages time to draw before each piece is taken.", stepWait),
+                Row("Wait after each scroll", "When NoCap scrolls: give slow pages time to draw before each piece is taken.", stepWait),
                 Check("Show live preview while scrolling", "A small panel beside the area shows the picture growing, with Stop and Cancel buttons. It never shows in the capture.", S.ShowScrollPreview, v => S.ShowScrollPreview = v),
                 Check("Dim the screen outside the area", "While a scrolling capture, video or GIF runs, the area keeps a coloured outline. This also shades everything else. Neither shows in the capture.", S.DimOutsideCaptureArea, v => S.DimOutsideCaptureArea = v));
         }

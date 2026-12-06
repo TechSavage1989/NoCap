@@ -24,6 +24,7 @@ namespace NoCap
         OpenFile = 14,
         OpenClipboard = 15,
         ScrollingManual = 16,
+        ScrollingAuto = 17,
 
         // recording
         RecordVideo = 30,
@@ -107,6 +108,7 @@ namespace NoCap
         [DataMember(Order = 117)] public bool PickSmallestPart { get; set; }        // picker: highlight the control under the pointer instead of the window's content
         [DataMember(Order = 118)] public bool HoldTipShown { get; set; }            // "holding PrtScn can't work on this keyboard" was shown once
         [DataMember(Order = 119)] public bool ShowScrollPreview { get; set; }       // scrolling capture: live preview beside the area
+        [DataMember(Order = 120)] public string ScrollMode { get; set; }            // "Mouse" (you scroll, the default) or "Auto"; see ScrollsItself
         // ---- end capture modes ----
         // editor (150-199)
         [DataMember(Order = 150)] public bool EditorOpenInTabs { get; set; }
@@ -219,6 +221,7 @@ namespace NoCap
             FileNamePattern = ImageFiles.DefaultNamePattern;
             DimOutsideCaptureArea = true;
             ShowScrollPreview = true;
+            ScrollMode = "Mouse";
             RemoteApps = new List<string>(NoCap.Capture.RemoteKeyHook.DefaultApps);
             EditorPanelWidth = 236;
             EditorRecentHeight = 70;
@@ -257,9 +260,19 @@ namespace NoCap
         /// <summary>The captures holding the region shortcut can start.</summary>
         public static readonly CaptureAction[] HoldChoices =
         {
-            CaptureAction.Scrolling, CaptureAction.ScrollingManual, CaptureAction.FullScreen, CaptureAction.ActiveWindow, CaptureAction.LastRegion, CaptureAction.DelayedRegion,
+            CaptureAction.Scrolling, CaptureAction.ScrollingManual, CaptureAction.ScrollingAuto, CaptureAction.FullScreen, CaptureAction.ActiveWindow, CaptureAction.LastRegion, CaptureAction.DelayedRegion,
             CaptureAction.MultiRegion, CaptureAction.FixedRegion, CaptureAction.RecordVideo, CaptureAction.RecordGif, CaptureAction.GrabText,
         };
+
+        /// <summary>
+        /// True when "Scrolling capture" scrolls the window by itself; false (the default, and for any value but "Auto")
+        /// when you scroll with the mouse wheel and NoCap joins the pieces as you go.
+        /// </summary>
+        public bool ScrollsItself => string.Equals(ScrollMode, "Auto", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Whether a scrolling capture action is the manual (mouse wheel) kind: the two explicit actions, or the setting.</summary>
+        public bool IsManualScroll(CaptureAction a) =>
+            a == CaptureAction.ScrollingManual || (a == CaptureAction.Scrolling && !ScrollsItself);
 
         /// <summary>Which way a scrolling capture scrolls: Down, Right, or Both (down each column, then across).</summary>
         public string EffectiveScrollDirection =>
@@ -275,6 +288,7 @@ namespace NoCap
             [CaptureAction.DelayedRegion] = "Ctrl+Shift+PrintScreen",
             [CaptureAction.Scrolling] = "Ctrl+Alt+PrintScreen",
             [CaptureAction.ScrollingManual] = "",
+            [CaptureAction.ScrollingAuto] = "",
             [CaptureAction.GrabText] = "",      // library area: no default, pick one in Settings > Hotkeys
             [CaptureAction.OpenLibrary] = "",
             // recording: no default keys, the user picks them

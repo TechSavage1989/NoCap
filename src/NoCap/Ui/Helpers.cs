@@ -14,8 +14,10 @@ namespace NoCap.Ui
         public static readonly string[] Styles = { "A", "B", "C" };
         public const string EditorIconUri = "pack://application:,,,/NoCap;component/Assets/NoCapEditor.ico";
         public const string EditorIconFileName = "NoCapEditor.ico";
+        public const string LibraryIconUri = "pack://application:,,,/NoCap;component/Assets/NoCapLibrary.ico";
+        public const string LibraryIconFileName = "NoCapLibrary.ico";
 
-        private static ImageSource _icon, _editorIcon;
+        private static ImageSource _icon, _editorIcon, _libraryIcon;
         private static string _style = "A";
 
         public static string Normalize(string style) => style == "B" || style == "C" ? style : "A";
@@ -83,33 +85,46 @@ namespace NoCap.Ui
             catch (Exception ex) { Log.Warn("Icon unavailable (" + uri + "): " + ex.Message); return null; }
         }
 
+        /// <summary>The NoCap Library's icon: the same tile with a grid of four thumbnails.</summary>
+        public static ImageSource LibraryIcon => _libraryIcon ?? (_libraryIcon = Load(LibraryIconUri));
+
         /// <summary>The editor icon as a WinForms icon of the given size (tray menu), or null.</summary>
-        public static System.Drawing.Icon EditorTrayIcon(int size)
+        public static System.Drawing.Icon EditorTrayIcon(int size) => SmallIcon(EditorIconUri, size);
+
+        /// <summary>The library icon as a WinForms icon of the given size (tray menu), or null.</summary>
+        public static System.Drawing.Icon LibraryTrayIcon(int size) => SmallIcon(LibraryIconUri, size);
+
+        private static System.Drawing.Icon SmallIcon(string uri, int size)
         {
             try
             {
-                var stream = Application.GetResourceStream(new Uri(EditorIconUri))?.Stream;
+                var stream = Application.GetResourceStream(new Uri(uri))?.Stream;
                 if (stream != null) using (stream) return new System.Drawing.Icon(stream, size, size);
             }
-            catch (Exception ex) { Log.Warn("Editor tray icon unavailable: " + ex.Message); }
+            catch (Exception ex) { Log.Warn("Tray menu icon unavailable (" + uri + "): " + ex.Message); }
             return null;
         }
+
+        /// <summary>A NoCapLibrary.ico file Windows can read for the taskbar (beside NoCap.exe, or written per user).</summary>
+        public static string LibraryIconFile() => IconFile(LibraryIconUri, LibraryIconFileName);
 
         /// <summary>
         /// A NoCapEditor.ico file Windows can read for the Explorer menu entry and the taskbar: the installer puts one
         /// next to NoCap.exe; a portable copy writes its own into the per-user folder. Null when neither works.
         /// </summary>
-        public static string EditorIconFile()
+        public static string EditorIconFile() => IconFile(EditorIconUri, EditorIconFileName);
+
+        private static string IconFile(string uri, string fileName)
         {
             try
             {
-                string beside = System.IO.Path.Combine(AppPaths.ExecutableDirectory, EditorIconFileName);
+                string beside = System.IO.Path.Combine(AppPaths.ExecutableDirectory, fileName);
                 if (System.IO.File.Exists(beside)) return beside;
                 byte[] bytes;
-                var stream = Application.GetResourceStream(new Uri(EditorIconUri))?.Stream;
+                var stream = Application.GetResourceStream(new Uri(uri))?.Stream;
                 if (stream == null) return null;
                 using (stream) using (var ms = new System.IO.MemoryStream()) { stream.CopyTo(ms); bytes = ms.ToArray(); }
-                string local = System.IO.Path.Combine(AppPaths.LocalDirectory, EditorIconFileName);
+                string local = System.IO.Path.Combine(AppPaths.LocalDirectory, fileName);
                 bool same = System.IO.File.Exists(local) && new System.IO.FileInfo(local).Length == bytes.Length;
                 if (!same)
                 {
@@ -121,7 +136,7 @@ namespace NoCap.Ui
                 }
                 return local;
             }
-            catch (Exception ex) { Log.Warn("Editor icon file unavailable: " + ex.Message); return null; }
+            catch (Exception ex) { Log.Warn(fileName + " unavailable: " + ex.Message); return null; }
         }
     }
 

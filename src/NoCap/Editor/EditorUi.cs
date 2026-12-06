@@ -49,6 +49,8 @@ namespace NoCap.Editor
         public const string Styles = "M2.5,2.5 H7 V7 H2.5 Z M9,2.5 H13.5 V7 H9 Z M2.5,9 H7 V13.5 H2.5 Z M9,9 H13.5 V13.5 H9 Z";
         public const string Screen = "M1.5,2.5 H14.5 V11 H1.5 Z M5.5,14 H10.5 M8,11 V14";
         public const string Chevron = "M4.5,6.5 L8,10 L11.5,6.5";
+        /// <summary>The library: four thumbnails in a grid.</summary>
+        public const string Library = "M1.5,2.5 H7 V7 H1.5 Z M9,2.5 H14.5 V7 H9 Z M1.5,9 H7 V13.5 H1.5 Z M9,9 H14.5 V13.5 H9 Z";
         public const string FromClipboard = "M6,1.5 H10 V3.5 H6 Z M6,2.5 H3 V14.5 H13 V2.5 H10 M5,12.5 L7.2,9.5 L8.7,11 L10,9.8 L11,12.5 Z";
     }
 

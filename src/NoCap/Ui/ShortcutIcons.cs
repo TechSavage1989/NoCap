@@ -116,6 +116,7 @@ namespace NoCap.Ui
                     string args = Get(sc, "Arguments") as string ?? "";
                     if (!string.Equals(Path.GetFullPath(target), Path.GetFullPath(exe), StringComparison.OrdinalIgnoreCase)) return false;
                     if (args.IndexOf("--editor", StringComparison.OrdinalIgnoreCase) >= 0) return false; // the NoCap Editor keeps its own icon
+                    if (args.IndexOf(NoCapApp.LibraryArgument, StringComparison.OrdinalIgnoreCase) >= 0) return false; // and so does the NoCap Library
                     string want = iconFile + ",0";
                     if (string.Equals(Get(sc, "IconLocation") as string, want, StringComparison.OrdinalIgnoreCase)) return false;
                     Set(sc, "IconLocation", want);

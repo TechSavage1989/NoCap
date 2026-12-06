@@ -248,8 +248,9 @@ namespace NoCap
             int step = e.Shift ? 10 : 1;
             if (MenuOpen)
             {
-                // the menu normally has the keyboard; if a key reaches the picker instead, Esc closes the menu only
-                if (e.KeyCode == Keys.Escape) { _menu.IsOpen = false; e.Handled = true; }
+                // the menu has the keyboard only when its window could come in front; otherwise the picker passes
+                // keys on (Esc closes the menu only, access letters and Enter choose)
+                if (PickerMenu.HandleKey(_menu, e.KeyCode)) e.Handled = true;
                 return;
             }
             switch (e.KeyCode)

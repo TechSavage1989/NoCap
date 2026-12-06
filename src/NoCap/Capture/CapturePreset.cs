@@ -51,7 +51,7 @@ namespace NoCap.Capture
         public static readonly CaptureAction[] Actions =
         {
             CaptureAction.Region, CaptureAction.LastRegion, CaptureAction.FullScreen, CaptureAction.ActiveWindow,
-            CaptureAction.FixedRegion, CaptureAction.DelayedRegion, CaptureAction.MultiRegion, CaptureAction.Scrolling, CaptureAction.ScrollingManual,
+            CaptureAction.FixedRegion, CaptureAction.DelayedRegion, CaptureAction.MultiRegion, CaptureAction.Scrolling, CaptureAction.ScrollingManual, CaptureAction.ScrollingAuto,
         };
 
         /// <summary>Presets a first run starts with; fixed ids so they're recognisable later.</summary>

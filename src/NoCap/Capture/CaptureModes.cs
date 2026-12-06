@@ -17,7 +17,7 @@ namespace NoCap.Capture
         public const string ImageFilter = "Images|*.png;*.jpg;*.jpeg;*.jpe;*.bmp;*.dib;*.gif;*.tif;*.tiff;*.ico;*.jxr;*.wdp;*.webp;*.heic|All files|*.*";
 
         /// <summary>Actions this area captures itself (the pipeline still delays, delivers and saves them).</summary>
-        public static bool Handles(CaptureAction a) => a == CaptureAction.FixedRegion || a == CaptureAction.MultiRegion || a == CaptureAction.Scrolling || a == CaptureAction.ScrollingManual;
+        public static bool Handles(CaptureAction a) => a == CaptureAction.FixedRegion || a == CaptureAction.MultiRegion || a == CaptureAction.Scrolling || a == CaptureAction.ScrollingManual || a == CaptureAction.ScrollingAuto;
 
         /// <summary>The action the pipeline's own switch runs for an action of this area (a delayed region is a region).</summary>
         public static CaptureAction PipelineAction(CaptureAction a) => a == CaptureAction.DelayedRegion ? CaptureAction.Region : a;
@@ -42,8 +42,9 @@ namespace NoCap.Capture
                     bool transparent = s.MultiRegionTransparent && ImageFiles.Extension(s.ImageFormat) == "png";
                     return Pick(action, s, p => { p.Mode = PickerMode.Multi; p.MultiTransparent = transparent; });
                 }
-                case CaptureAction.Scrolling: return await ScrollAsync(s, false);
-                case CaptureAction.ScrollingManual: return await ScrollAsync(s, true);
+                case CaptureAction.Scrolling:   // the mode chosen in Settings: you scroll (the default) or NoCap scrolls
+                case CaptureAction.ScrollingManual:
+                case CaptureAction.ScrollingAuto: return await ScrollAsync(s, s.IsManualScroll(action));
                 default: return null;
             }
         }

@@ -57,10 +57,12 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "NoCap.exe"; Flags: ignoreversion
 Source: "..\assets\NoCapEditor.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\NoCapLibrary.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\NoCap"; Filename: "{app}\NoCap.exe"
 Name: "{group}\NoCap Editor"; Filename: "{app}\NoCap.exe"; Parameters: "--editor"; Comment: "Open, edit and save any picture"; IconFilename: "{app}\NoCapEditor.ico"; AppUserModelID: "TechSavage1989.NoCap.Editor"
+Name: "{group}\NoCap Library"; Filename: "{app}\NoCap.exe"; Parameters: "--library"; Comment: "Find, search and tag your captures"; IconFilename: "{app}\NoCapLibrary.ico"; AppUserModelID: "TechSavage1989.NoCap.Library"
 Name: "{userdesktop}\NoCap"; Filename: "{app}\NoCap.exe"; Tasks: desktopicon
 
 [Run]
