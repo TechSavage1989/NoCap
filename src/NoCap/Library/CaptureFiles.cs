@@ -228,7 +228,7 @@ namespace NoCap.Library
             public bool PreviewShown, PreviewAccepted, PreviewOffPointer, PreviewClosed, SourceDimmed;
             public int PreviewMoves, PreviewCount;
             public double PreviewDistance;
-            public string PreviewTitle;
+            public string PreviewTitle, PreviewError;
         }
 
         /// <summary>How see-through the dragged thumbnails get while they're being dragged out (they're "lifted" onto the card).</summary>
@@ -254,15 +254,21 @@ namespace NoCap.Library
             report.Files = data.GetData(DataFormats.FileDrop) as string[] ?? new string[0];
             if (report.Formats.Length == 0) { LastDrag = report; return DragDropEffects.None; }
             IsDragging = true;
-            DragPreview preview = null;
+            // The card lives on its own UI thread and follows the pointer by itself (DragPreview); the drag's feedback
+            // only tells it whether the drop is taken. Making it doesn't wait, and an error in it never touches the drag.
+            DragPreview preview = DragPreview.TryCreate(thumb ?? FindThumb(source), report.Files.Length > 0 ? report.Files : paths.ToArray());
+            preview?.Show();
+            void Card(bool? accepting)
+            {
+                try { if (accepting.HasValue) preview?.SetAccepting(accepting.Value); }
+                catch (Exception ex) { report.PreviewError = ex.Message; }
+            }
             var faded = new List<(UIElement Element, object Local)>();
-            GiveFeedbackEventHandler feedback = (s, e) => preview?.Follow(e.Effects != DragDropEffects.None);
-            QueryContinueDragEventHandler follow = (s, e) => preview?.Follow(null);
+            GiveFeedbackEventHandler feedback = (s, e) => Card(e.Effects != DragDropEffects.None);
+            QueryContinueDragEventHandler follow = (s, e) => Card(null);
             try
             {
                 if (Mouse.Captured != null) Mouse.Capture(null); // a pressed button or a captured tile lets go; OLE tracks the mouse from here
-                preview = DragPreview.TryCreate(thumb ?? FindThumb(source), report.Files.Length > 0 ? report.Files : paths.ToArray());
-                preview?.Show();
                 foreach (var el in (dim ?? new[] { source as UIElement }).Where(x => x != null).Distinct())
                 {
                     faded.Add((el, el.ReadLocalValue(UIElement.OpacityProperty)));
@@ -275,7 +281,7 @@ namespace NoCap.Library
                     DragDrop.AddQueryContinueDragHandler(source, follow);
                 }
                 report.Result = DragDrop.DoDragDrop(source, data, DragEffects);
-                Log.Info("Drag out: " + report.Files.Length + " file(s), offered " + string.Join(", ", report.Formats) + "; drop target answered " + report.Result);
+                Log.Info("Drag out: " + report.Files.Length + " file(s), offered " + string.Join(", ", report.Formats) + "; drop target answered " + report.Result + (preview == null ? "; no card" + (report.PreviewError != null ? " (" + report.PreviewError + ")" : "") : "; card shown"));
             }
             catch (Exception ex) { report.Error = ex.Message; Log.Warn("Drag out failed: " + ex); }
             finally
@@ -294,6 +300,8 @@ namespace NoCap.Library
                     }
                     if (preview != null)
                     {
+                        preview.Dispose(); // joins the card's thread, so what it recorded is final
+                        var handle0 = preview.Handle;
                         report.PreviewShown = preview.Shown;
                         report.PreviewMoves = preview.Moves;
                         report.PreviewAccepted = preview.EverAccepted;
@@ -301,9 +309,8 @@ namespace NoCap.Library
                         report.PreviewDistance = preview.LastDistance;
                         report.PreviewCount = preview.Count;
                         report.PreviewTitle = preview.Title;
-                        var handle = preview.Handle;
-                        preview.Dispose();
-                        report.PreviewClosed = !DragPreview.IsWindow(handle);
+                        report.PreviewError = report.PreviewError ?? preview.Error;
+                        report.PreviewClosed = handle0 != IntPtr.Zero && !DragPreview.IsWindow(handle0);
                     }
                 }
                 catch (Exception ex) { Log.Warn("Drag clean-up: " + ex.Message); }
@@ -313,6 +320,25 @@ namespace NoCap.Library
                 try { DragEnded?.Invoke(); } catch (Exception ex) { Log.Warn("Drag end listener failed: " + ex.Message); }
             }
             return report.Result;
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vk);
+
+        /// <summary>
+        /// Ctrl and Shift as they are on the keyboard right now. WPF's Keyboard.Modifiers only follows keys its own
+        /// focused window saw, so a Ctrl+click on a window that isn't active yet (the library or the editor, from
+        /// Explorer) read as a plain click.
+        /// </summary>
+        internal static ModifierKeys HeldModifiers()
+        {
+            var m = Keyboard.Modifiers;
+            try
+            {
+                if ((GetAsyncKeyState(0x11) & 0x8000) != 0) m |= ModifierKeys.Control;
+                if ((GetAsyncKeyState(0x10) & 0x8000) != 0) m |= ModifierKeys.Shift;
+            }
+            catch (Exception) { }
+            return m;
         }
 
         /// <summary>The first picture shown inside the dragged element (a library tile's or a recent capture's thumbnail).</summary>

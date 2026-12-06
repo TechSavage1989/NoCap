@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -8,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace NoCap.Library
 {
@@ -28,6 +30,9 @@ namespace NoCap.Library
         /// <summary>Room round the card inside the window for the shadow and the count badge. Left and top are small so the window never covers the hot spot.</summary>
         private static readonly Thickness Room = new Thickness(4, 10, 20, 22);
 
+        /// <summary>Self-test: pop the card in even where Windows animations are off (the build machines have them off).</summary>
+        internal static bool? Animate;
+
         public const string CopyText = "Copy", NotHereText = "Drop on a folder or app";
 
         private const int WS_POPUP = unchecked((int)0x80000000);
@@ -40,16 +45,30 @@ namespace NoCap.Library
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Native.RECT r);
         [DllImport("user32.dll")] internal static extern bool IsWindow(IntPtr hwnd);
 
-        private readonly HwndSource _source;
-        private readonly Border _card;
-        private readonly Border _pill;
-        private readonly TextBlock _pillText;
-        private bool? _accepting;
+        private readonly int _count;
+        private readonly string _title;
+        private readonly ImageSource _thumb;
+        private readonly string _name;
+        private readonly Dictionary<string, Brush> _palette = new Dictionary<string, Brush>();
+        private readonly ManualResetEventSlim _ready = new ManualResetEventSlim(false);
+        private readonly Thread _thread;
+        private Dispatcher _dispatcher;
+        private HwndSource _source;
+        private Border _card, _pill;
+        private TextBlock _pillText;
+        private DispatcherTimer _timer;
+        private volatile bool _showRequested, _closing;
+        private volatile int _accepting; // 0 not over a target, 1 over one that takes the drop
+        private int _shownAccepting = -1;
         private int _x = int.MinValue, _y = int.MinValue;
+        private Size _cardSize;
+        private volatile string _pillTextValue = NotHereText;
+        private IntPtr _handle;
 
-        public int Count { get; }
-        public string Title { get; }
-        public IntPtr Handle { get; }
+        public int Count => _count;
+        public string Title => _title;
+        /// <summary>The card's window (zero until its thread has made it).</summary>
+        public IntPtr Handle => _handle;
         public bool Shown { get; private set; }
         /// <summary>How many times the card moved with the pointer.</summary>
         public int Moves { get; private set; }
@@ -59,48 +78,97 @@ namespace NoCap.Library
         public bool StayedOffPointer { get; private set; } = true;
         /// <summary>Pixels between the hot spot and the card's corner at the last move (how closely it follows).</summary>
         public double LastDistance { get; private set; }
-        public Size CardSize => new Size(_card.ActualWidth, _card.ActualHeight);
-        public string PillText => _pillText.Text;
+        public Size CardSize => _cardSize;
+        public string PillText => _pillTextValue;
+        /// <summary>Why the card's thread couldn't make or run the card (null when it's fine).</summary>
+        public string Error { get; private set; }
 
+        /// <summary>
+        /// Makes the card on its own UI thread and returns at once. The card has its own window, dispatcher and
+        /// timer, and follows the pointer by itself, so nothing it does (making a window, laying out, rendering,
+        /// animating) runs on the thread that holds the drag: v0.1.14 made and moved it on the drag's own thread,
+        /// and on some PCs the drag stopped working. Colours are taken from the theme here, on the caller's thread.
+        /// </summary>
         public DragPreview(ImageSource thumb, string name, int count)
         {
-            Count = Math.Max(1, count);
-            Title = Count == 1 ? name ?? "" : Count + " captures";
+            _count = Math.Max(1, count);
+            _title = _count == 1 ? name ?? "" : _count + " captures";
+            _name = name;
+            _thumb = Portable(thumb);
+            foreach (var key in new[] { "Nc.Raised", "Nc.Line", "Nc.Canvas", "Nc.TextMuted", "Nc.Text", "Nc.Panel", "Nc.Accent", "Nc.OnAccent" })
+                _palette[key] = Portable(Application.Current?.TryFindResource(key) as Brush) ?? Brushes.Gray;
+            _thread = new Thread(Run) { IsBackground = true, Name = "NoCap drag card" };
+            _thread.SetApartmentState(ApartmentState.STA);
+            _thread.Start();
+        }
 
+        /// <summary>A copy another thread can use (frozen), or null.</summary>
+        private static T Portable<T>(T f) where T : Freezable
+        {
+            if (f == null || f.IsFrozen) return f;
+            try { var c = (T)f.Clone(); if (c.CanFreeze) { c.Freeze(); return c; } } catch (Exception) { }
+            return null;
+        }
+
+        private Brush B(string key) => _palette.TryGetValue(key, out var b) ? b : Brushes.Gray;
+
+        /// <summary>Waits until the card's window exists (self-test). False if it didn't come up in time.</summary>
+        public bool WaitReady(int ms) => _ready.Wait(ms) && _handle != IntPtr.Zero;
+
+        private void Run()
+        {
+            try
+            {
+                _dispatcher = Dispatcher.CurrentDispatcher;
+                Build();
+                _timer = new DispatcherTimer(DispatcherPriority.Render, _dispatcher) { Interval = TimeSpan.FromMilliseconds(15) };
+                _timer.Tick += (s, e) => Tick();
+                _timer.Start();
+            }
+            catch (Exception ex) { Error = ex.Message; Log.Warn("Drag card: " + ex); }
+            finally { _ready.Set(); }
+            if (Error != null || _closing) { Close(); return; }
+            try { Dispatcher.Run(); }
+            catch (Exception ex) { Error = ex.Message; Log.Warn("Drag card stopped: " + ex); }
+            finally { Close(); }
+        }
+
+        private void Build()
+        {
             var layers = new Grid { Margin = Room };
             // several: one or two cards fanned out behind the front one
-            for (int i = Math.Min(Count, 3) - 1; i >= 1; i--)
+            for (int i = Math.Min(_count, 3) - 1; i >= 1; i--)
             {
                 var back = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), RenderTransformOrigin = new Point(0.5, 0.5) };
                 var t = new TransformGroup();
                 t.Children.Add(new RotateTransform(i == 1 ? 4 : -3.5));
                 t.Children.Add(new TranslateTransform(i * 5, i * 3));
                 back.RenderTransform = t;
-                back.SetResourceReference(Border.BackgroundProperty, "Nc.Raised");
-                back.SetResourceReference(Border.BorderBrushProperty, "Nc.Line");
+                back.SetValue(Border.BackgroundProperty, B("Nc.Raised"));
+                back.SetValue(Border.BorderBrushProperty, B("Nc.Line"));
                 layers.Children.Add(back);
             }
 
-            Size fit = FitThumb(thumb);
+            Size fit = FitThumb(_thumb);
             var picture = new Border { Width = fit.Width, Height = fit.Height, CornerRadius = new CornerRadius(6) };
-            picture.SetResourceReference(Border.BackgroundProperty, "Nc.Canvas");
-            if (thumb != null)
+            picture.SetValue(Border.BackgroundProperty, B("Nc.Canvas"));
+            if (_thumb != null)
             {
-                var img = new Image { Source = thumb, Stretch = Stretch.Uniform, Clip = new RectangleGeometry(new Rect(0, 0, fit.Width, fit.Height), 6, 6) };
+                var img = new Image { Source = _thumb, Stretch = Stretch.Uniform, Clip = new RectangleGeometry(new Rect(0, 0, fit.Width, fit.Height), 6, 6) };
                 RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
                 picture.Child = img;
             }
             else
             {
                 // no thumbnail (yet): the file type, large, the way the library shows a file it can't draw
-                string ext = (System.IO.Path.GetExtension(name ?? "") ?? "").TrimStart('.').ToUpperInvariant();
-                var glyph = new TextBlock { Text = Count > 1 || ext.Length == 0 ? "FILES" : ext, FontSize = 20, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-                glyph.SetResourceReference(TextBlock.ForegroundProperty, "Nc.TextMuted");
+                string ext = (System.IO.Path.GetExtension(_name ?? "") ?? "").TrimStart('.').ToUpperInvariant();
+                var glyph = new TextBlock { Text = _count > 1 || ext.Length == 0 ? "FILES" : ext, FontSize = 20, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                glyph.SetValue(TextBlock.ForegroundProperty, B("Nc.TextMuted"));
                 picture.Child = glyph;
             }
 
-            var title = new TextBlock { Text = Title, FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = fit.Width, Margin = new Thickness(2, 7, 2, 0) };
-            title.SetResourceReference(TextBlock.ForegroundProperty, "Nc.Text");
+            var title = new TextBlock { Text = _title, FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = fit.Width, Margin = new Thickness(2, 7, 2, 0) };
+            title.SetValue(TextBlock.ForegroundProperty, B("Nc.Text"));
 
             _pillText = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold };
             _pill = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 1, 8, 2), Margin = new Thickness(0, 5, 0, 1), HorizontalAlignment = HorizontalAlignment.Left, Child = _pillText };
@@ -116,21 +184,21 @@ namespace NoCap.Library
                 Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 5, Direction = 290, Opacity = 0.38, Color = Colors.Black },
                 RenderTransformOrigin = new Point(0, 0),
             };
-            _card.SetResourceReference(Border.BackgroundProperty, "Nc.Panel");
-            _card.SetResourceReference(Border.BorderBrushProperty, "Nc.Accent");
+            _card.SetValue(Border.BackgroundProperty, B("Nc.Panel"));
+            _card.SetValue(Border.BorderBrushProperty, B("Nc.Accent"));
             layers.Children.Add(_card);
 
-            if (Count > 1)
+            if (_count > 1)
             {
-                var n = new TextBlock { Text = Count > 99 ? "99+" : Count.ToString(), FontSize = 11, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-                n.SetResourceReference(TextBlock.ForegroundProperty, "Nc.OnAccent");
+                var n = new TextBlock { Text = _count > 99 ? "99+" : _count.ToString(), FontSize = 11, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                n.SetValue(TextBlock.ForegroundProperty, B("Nc.OnAccent"));
                 var badge = new Border { MinWidth = 24, Height = 24, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(2), Padding = new Thickness(5, 0, 5, 0), Child = n, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -10, -10, 0) };
-                badge.SetResourceReference(Border.BackgroundProperty, "Nc.Accent");
-                badge.SetResourceReference(Border.BorderBrushProperty, "Nc.Panel");
+                badge.SetValue(Border.BackgroundProperty, B("Nc.Accent"));
+                badge.SetValue(Border.BorderBrushProperty, B("Nc.Panel"));
                 layers.Children.Add(badge);
             }
 
-            SetAccepting(false);
+            ApplyAccepting();
 
             var p = new HwndSourceParameters("NoCap drag preview", 1, 1)
             {
@@ -143,7 +211,9 @@ namespace NoCap.Library
             _source.AddHook(Hook);
             _source.SizeToContent = SizeToContent.WidthAndHeight;
             _source.RootVisual = layers;
-            Handle = _source.Handle;
+            layers.UpdateLayout();
+            _cardSize = new Size(_card.ActualWidth, _card.ActualHeight);
+            _handle = _source.Handle;
         }
 
         /// <summary>Builds the card for a drag, or null (logged) when it can't be made: the drag goes ahead without it.</summary>
@@ -171,48 +241,40 @@ namespace NoCap.Library
             return IntPtr.Zero;
         }
 
-        private void SetAccepting(bool accepting)
+        /// <summary>Tells the card whether the place under the pointer takes the drop (any thread; it redraws on its own thread).</summary>
+        public void SetAccepting(bool accepting)
         {
-            if (_accepting == accepting) return;
-            _accepting = accepting;
+            _accepting = accepting ? 1 : 0;
             if (accepting) EverAccepted = true;
-            _pillText.Text = accepting ? "+ " + CopyText : NotHereText;
-            _pill.SetResourceReference(Border.BackgroundProperty, accepting ? "Nc.Accent" : "Nc.Raised");
-            _pillText.SetResourceReference(TextBlock.ForegroundProperty, accepting ? "Nc.OnAccent" : "Nc.TextMuted");
-            _card.Opacity = accepting ? 1 : 0.88;
+            _pillTextValue = accepting ? "+ " + CopyText : NotHereText;
         }
 
-        /// <summary>Shows the card at the pointer, popping in where Windows animations are on.</summary>
-        public void Show()
+        private void ApplyAccepting()
         {
-            Follow(false);
-            if (Shown) return;
-            Shown = true;
-            if (SystemParameters.ClientAreaAnimation)
-            {
-                var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
-                var scale = new ScaleTransform(0.9, 0.9);
-                _card.RenderTransform = scale;
-                var grow = new DoubleAnimation(0.9, 1, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease };
-                scale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
-                scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
-                ((UIElement)_source.RootVisual).BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
-            }
-            SetWindowPos(Handle, HWND_TOPMOST, _x, _y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            int a = _accepting;
+            if (a == _shownAccepting || _pillText == null || _pill == null) return;
+            _shownAccepting = a;
+            bool on = a == 1;
+            _pillText.Text = on ? "+ " + CopyText : NotHereText;
+            _pill.Background = B(on ? "Nc.Accent" : "Nc.Raised");
+            _pillText.Foreground = B(on ? "Nc.OnAccent" : "Nc.TextMuted");
+            _card.Opacity = on ? 1 : 0.88;
         }
 
-        /// <summary>
-        /// Moves the card to the pointer (called from the drag's feedback events) and, when <paramref name="accepting"/>
-        /// is given, shows whether the place under the pointer takes the drop. Flips to the other side of the pointer
-        /// near the edge of a screen.
-        /// </summary>
-        public void Follow(bool? accepting)
+        /// <summary>Starts showing the card at the pointer (any thread); it pops in where Windows animations are on.</summary>
+        public void Show() => _showRequested = true;
+
+        /// <summary>Kept for callers: the card follows the pointer by itself; this only passes on whether the drop is taken.</summary>
+        public void Follow(bool? accepting) { if (accepting.HasValue) SetAccepting(accepting.Value); }
+
+        private void Tick()
         {
-            if (_source == null || _source.IsDisposed) return;
-            if (accepting.HasValue) SetAccepting(accepting.Value);
+            if (_closing || _source == null || _source.IsDisposed) return;
+            ApplyAccepting();
+            if (!_showRequested) return;
             if (!Native.GetCursorPos(out var pt)) return;
             double s = _source.CompositionTarget?.TransformToDevice.M11 ?? 1;
-            GetWindowRect(Handle, out var r);
+            GetWindowRect(_handle, out var r);
             int w = r.Right - r.Left, h = r.Bottom - r.Top;
             int x = pt.X + (int)Math.Round((PointerOffset.X - Room.Left) * s);
             int y = pt.Y + (int)Math.Round((PointerOffset.Y - Room.Top) * s);
@@ -225,16 +287,46 @@ namespace NoCap.Library
             double dx = flipX ? pt.X - (x + w - Room.Right * s) : x + Room.Left * s - pt.X;
             double dy = flipY ? pt.Y - (y + h - Room.Bottom * s) : y + Room.Top * s - pt.Y;
             LastDistance = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            if (!Shown)
+            {
+                Shown = true;
+                _x = x; _y = y;
+                if (Animate ?? SystemParameters.ClientAreaAnimation)
+                {
+                    var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+                    var scale = new ScaleTransform(0.9, 0.9);
+                    _card.RenderTransform = scale;
+                    var grow = new DoubleAnimation(0.9, 1, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease };
+                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
+                    ((UIElement)_source.RootVisual).BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
+                }
+                SetWindowPos(_handle, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                return;
+            }
             if (x == _x && y == _y) return;
             _x = x; _y = y;
-            if (!Shown) return;
-            SetWindowPos(Handle, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            SetWindowPos(_handle, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
             Moves++;
         }
 
+        private void Close()
+        {
+            try { _timer?.Stop(); } catch (Exception) { }
+            try { if (_source != null && !_source.IsDisposed) _source.Dispose(); } catch (Exception ex) { Log.Warn("Drag preview close: " + ex.Message); }
+        }
+
+        /// <summary>Closes the card and its thread (waits up to a second so the window is gone when this returns).</summary>
         public void Dispose()
         {
-            try { if (_source != null && !_source.IsDisposed) _source.Dispose(); }
+            _closing = true;
+            try
+            {
+                _ready.Wait(1000); // its dispatcher exists once the card is made; a shutdown queued before Run still ends it
+                var d = _dispatcher;
+                if (d != null && !d.HasShutdownStarted) d.BeginInvokeShutdown(DispatcherPriority.Send);
+                if (_thread.IsAlive) _thread.Join(1000);
+            }
             catch (Exception ex) { Log.Warn("Drag preview close: " + ex.Message); }
         }
     }

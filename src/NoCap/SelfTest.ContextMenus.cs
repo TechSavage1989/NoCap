@@ -296,12 +296,12 @@ namespace NoCap
                 "the drag card's thumbnail keeps a sensible size for very wide and very tall captures (" + wide + ", " + tall + ")");
             using (var one = new DragPreview(SampleImage(480, 320), Path.GetFileName(files[0]), 1))
             {
-                Pump();
+                Check(one.WaitReady(5000) && one.Error == null, "the drag card comes up on its own thread (" + (one.Error ?? "ok") + ")");
                 Check(one.Title == Path.GetFileName(files[0]) && one.CardSize.Width >= DragPreview.MinThumbWidth && one.CardSize.Height > DragPreview.MinThumbHeight, "the drag card shows the capture's name under its thumbnail (" + one.CardSize + ")");
                 Check(one.PillText.EndsWith(DragPreview.NotHereText), "until the pointer is over a place that takes the drop, the card says \"" + DragPreview.NotHereText + "\"");
                 Check(DragPreview.IsWindow(one.Handle) && !one.Shown, "the card's window waits off screen until the drag starts");
             }
-            using (var three = new DragPreview(null, "Clip.mp4", 3)) { Pump(); Check(three.Title == "3 captures" && three.Count == 3, "several captures drag as one stacked card with a count"); }
+            using (var three = new DragPreview(null, "Clip.mp4", 3)) { three.WaitReady(5000); Check(three.Title == "3 captures" && three.Count == 3, "several captures drag as one stacked card with a count"); }
             foreach (var palette in new[] { ThemeManager.DarkColors, ThemeManager.LightColors })
             {
                 string which = ReferenceEquals(palette, ThemeManager.DarkColors) ? "dark" : "light";

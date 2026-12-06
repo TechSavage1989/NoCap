@@ -157,7 +157,8 @@ namespace NoCap.Library
             if (Item == null) return;
             _owner.FocusGrid();
             if (e.ClickCount == 2) { _owner.Select(Item, false, false); _owner.OpenSelected(); e.Handled = true; return; }
-            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0, shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            var mods = CaptureFiles.HeldModifiers(); // also right when the library isn't the active window yet
+            bool ctrl = (mods & ModifierKeys.Control) != 0, shift = (mods & ModifierKeys.Shift) != 0;
             _selectOnRelease = _owner.IsSelected(Item) && !ctrl && !shift;
             if (!_selectOnRelease) _owner.Select(Item, ctrl, shift);
             _pressAt = e.GetPosition(this);
