@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -128,8 +129,10 @@ namespace NoCap.Capture
         }
 
         /// <summary>
-        /// Opens the menu at the pointer, above the picker, and gives it the keyboard (a menu opened from a window that
-        /// isn't WPF's gets no keys or outside clicks until its own window is in front).
+        /// Opens the menu at the pointer, above the picker. The menu takes the keyboard only when its own window could be
+        /// brought in front. Otherwise the picker keeps the keyboard and passes keys on through <see cref="HandleKey"/>:
+        /// moving WPF focus into a popup whose window isn't active (the WinForms overlay is) ends menu mode, and the
+        /// ContextMenu closed itself at once (the 0.1.11 "flashes and closes" bug, trace "not in front" then "closed").
         /// </summary>
         public static void Open(ContextMenu menu)
         {
@@ -141,17 +144,85 @@ namespace NoCap.Capture
             Note("IsOpen after opening: " + menu.IsOpen);
             try
             {
-                // the menu's own window in front, so the keyboard (arrows, Enter, access keys, Esc) goes to the menu
+                bool front = false;
                 if (PresentationSource.FromVisual(menu) is HwndSource src && src.Handle != IntPtr.Zero)
                 {
-                    bool front = Native.SetForegroundWindow(src.Handle);
-                    Note("window " + src.Handle + (front ? " in front" : " not in front"));
+                    front = Native.SetForegroundWindow(src.Handle) && Native.GetForegroundWindow() == src.Handle;
+                    Note("window " + src.Handle + (front ? " in front" : " not in front, the picker keeps the keyboard"));
                 }
                 else Note("no window yet");
-                menu.Focus();
+                if (front) menu.Focus();
             }
             catch (Exception ex) { Log.Warn("Picker menu focus: " + ex.Message); Note("focus: " + ex.Message); }
             Note("IsOpen after focus: " + menu.IsOpen);
+        }
+
+        /// <summary>True when the menu itself has the keyboard (then keys never reach the picker).</summary>
+        internal static bool HasKeyboard(ContextMenu menu) => menu != null && menu.IsKeyboardFocusWithin;
+
+        /// <summary>
+        /// A key the picker got while its menu is open and the menu doesn't have the keyboard: Esc closes an open
+        /// submenu or the menu, a letter runs the item with that access key (opening Delay's list), Enter runs the
+        /// item under the pointer. Returns true when the key was used.
+        /// </summary>
+        internal static bool HandleKey(ContextMenu menu, System.Windows.Forms.Keys key)
+        {
+            if (menu == null || !menu.IsOpen) return false;
+            MenuItem openSub = null;
+            foreach (var it in menu.Items) if (it is MenuItem mi && mi.IsSubmenuOpen) openSub = mi;
+            if (key == System.Windows.Forms.Keys.Escape)
+            {
+                if (openSub != null) openSub.IsSubmenuOpen = false;
+                else menu.IsOpen = false;
+                return true;
+            }
+            ItemsControl level = (ItemsControl)openSub ?? menu;
+            if (key == System.Windows.Forms.Keys.Enter || key == System.Windows.Forms.Keys.Space)
+            {
+                var hot = Items(level).FirstOrDefault(i => i.IsMouseOver && i.IsEnabled);
+                if (hot == null) return false;
+                Invoke(hot);
+                return true;
+            }
+            char c = KeyChar(key);
+            if (c == '\0') return false;
+            var match = Items(level).FirstOrDefault(i => i.IsEnabled && AccessKey(i.Header as string) == c);
+            if (match == null) return false;
+            Invoke(match);
+            return true;
+        }
+
+        private static IEnumerable<MenuItem> Items(ItemsControl level)
+        {
+            foreach (var it in level.Items) if (it is MenuItem mi) yield return mi;
+        }
+
+        private static void Invoke(MenuItem mi)
+        {
+            if (mi.HasItems) { mi.IsSubmenuOpen = true; return; }
+            mi.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, mi));
+        }
+
+        private static char KeyChar(System.Windows.Forms.Keys key)
+        {
+            var k = key & System.Windows.Forms.Keys.KeyCode;
+            if (k >= System.Windows.Forms.Keys.A && k <= System.Windows.Forms.Keys.Z) return (char)('a' + (k - System.Windows.Forms.Keys.A));
+            if (k >= System.Windows.Forms.Keys.D0 && k <= System.Windows.Forms.Keys.D9) return (char)('0' + (k - System.Windows.Forms.Keys.D0));
+            if (k >= System.Windows.Forms.Keys.NumPad0 && k <= System.Windows.Forms.Keys.NumPad9) return (char)('0' + (k - System.Windows.Forms.Keys.NumPad0));
+            return '\0';
+        }
+
+        /// <summary>The letter after the first single underscore of a header ("Capture _full screen" gives 'f').</summary>
+        internal static char AccessKey(string header)
+        {
+            if (string.IsNullOrEmpty(header)) return '\0';
+            for (int i = 0; i < header.Length - 1; i++)
+            {
+                if (header[i] != '_') continue;
+                if (header[i + 1] == '_') { i++; continue; }
+                return char.ToLowerInvariant(header[i + 1]);
+            }
+            return '\0';
         }
 
         /// <summary>What happened to the last menus (for the self-test log).</summary>
