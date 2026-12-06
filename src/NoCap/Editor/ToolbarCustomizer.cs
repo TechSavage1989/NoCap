@@ -39,6 +39,7 @@ namespace NoCap.Editor
         {
             _settings = settings;
             _save = save;
+            ToolbarLayout.AddNewButtons(settings);
             (_left, _right) = ToolbarLayout.Normalize(settings.EditorToolbarLeft, settings.EditorToolbarRight);
 
             Title = "Customize the editor toolbar";
@@ -341,6 +342,7 @@ namespace NoCap.Editor
             bool isDefault = ToolbarLayout.IsDefault(_left, _right);
             _settings.EditorToolbarLeft = isDefault ? null : _left.ToList();
             _settings.EditorToolbarRight = isDefault ? null : _right.ToList();
+            _settings.EditorToolbarKnown = isDefault ? null : ToolbarLayout.AllIds(); // what's left off now was taken off on purpose
             _save?.Invoke();
             EditorWindow.ApplyToolbarLayoutEverywhere();
             _selected = null;

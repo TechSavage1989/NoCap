@@ -324,8 +324,25 @@ namespace NoCap.Editor
         private void WireRecentItem(Button b, string path)
         {
             Point? pressAt = null;
-            b.PreviewMouseLeftButtonDown += (s, e) => { pressAt = e.GetPosition(b); _recentPressed = true; };
-            b.PreviewMouseLeftButtonUp += (s, e) => { pressAt = null; RecentReleased(); };
+            bool pickPress = false; // this press was a Ctrl/Shift pick: its release must not also click (open) the capture
+            b.PreviewMouseLeftButtonDown += (s, e) =>
+            {
+                pressAt = e.GetPosition(b); _recentPressed = true; pickPress = false;
+                var mods = CaptureFiles.HeldModifiers();
+                if ((mods & (ModifierKeys.Control | ModifierKeys.Shift)) == 0) return;
+                // Ctrl+click adds or takes one off, Shift+click picks a run from the last one clicked; neither opens it
+                SelectRecent(path, (mods & ModifierKeys.Control) != 0, (mods & ModifierKeys.Shift) != 0);
+                pickPress = true;
+                b.Focus();
+                b.CaptureMouse(); // keeps the moves coming for a drag; a captured button turns "pressed" as the mouse moves
+                e.Handled = true;
+            };
+            b.PreviewMouseLeftButtonUp += (s, e) =>
+            {
+                pressAt = null;
+                if (pickPress) { pickPress = false; e.Handled = true; if (b.IsMouseCaptured) b.ReleaseMouseCapture(); } // no Click for a pick
+                RecentReleased();
+            };
             b.LostMouseCapture += (s, e) => { if (!CaptureFiles.IsDragging) { pressAt = null; RecentReleased(); } };
             b.MouseLeave += (s, e) => { if (e.LeftButton != MouseButtonState.Pressed) { pressAt = null; RecentReleased(); } };
             b.PreviewMouseMove += (s, e) =>
@@ -337,7 +354,10 @@ namespace NoCap.Editor
                     Math.Abs(at.Y - pressAt.Value.Y) < SystemParameters.MinimumVerticalDragDistance) return;
                 pressAt = null;
                 e.Handled = true;
-                try { CaptureFiles.StartDrag(b, new[] { path }); } // releases the button's capture, so the drop doesn't also open the file
+                // a selected thumbnail drags the whole selection, in strip order; any other drags just itself
+                var paths = RecentDragPaths(path);
+                var dim = RecentButtons.Where(x => paths.Contains(RecentPathOf(x), StringComparer.OrdinalIgnoreCase)).Cast<UIElement>().ToList();
+                try { CaptureFiles.StartDrag(b, paths, dim); } // releases the button's capture, so the drop doesn't also open the file
                 finally { RecentReleased(); }
             };
             b.MouseRightButtonUp += (s, e) => { ShowRecentMenu(b, path, keyboard: false); e.Handled = true; };
@@ -359,9 +379,93 @@ namespace NoCap.Editor
             Dispatcher.BeginInvoke(new Action(() => { if (!_closing && !RecentHeld) ShowRecent(items); }), DispatcherPriority.Background);
         }
 
-        /// <summary>The menu for a recent capture (the same one as the library's).</summary>
+        // ---------- recent strip: selecting several ----------
+
+        private readonly HashSet<string> _recentSelected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private string _recentAnchor;
+
+        /// <summary>The recent captures picked with Ctrl+click or Shift+click, in strip order.</summary>
+        internal List<string> RecentSelection => RecentButtons.Select(RecentPathOf).Where(p => p != null && _recentSelected.Contains(p)).ToList();
+
+        internal static string RecentPathOf(Button b)
+        {
+            var tip = (b?.ToolTip as string ?? "").Split('\n');
+            return tip.Length >= 2 ? Path.Combine(tip[1], tip[0]) : null;
+        }
+
+        /// <summary>Ctrl toggles one, Shift picks the run from the last clicked one (Ctrl+Shift adds the run).</summary>
+        internal void SelectRecent(string path, bool ctrl, bool shift)
+        {
+            var order = RecentButtons.Select(RecentPathOf).ToList();
+            int from = _recentAnchor == null ? -1 : order.FindIndex(p => string.Equals(p, _recentAnchor, StringComparison.OrdinalIgnoreCase));
+            int to = order.FindIndex(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+            if (shift && from >= 0 && to >= 0)
+            {
+                if (!ctrl) _recentSelected.Clear();
+                for (int i = Math.Min(from, to); i <= Math.Max(from, to); i++) _recentSelected.Add(order[i]);
+            }
+            else
+            {
+                if (!_recentSelected.Remove(path)) _recentSelected.Add(path);
+                _recentAnchor = path;
+            }
+            ShowRecentSelection();
+            int n = _recentSelected.Count;
+            if (n > 1) Flash(n + " captures selected: drag them out together, or right-click for more");
+        }
+
+        internal void ClearRecentSelection()
+        {
+            if (_recentSelected.Count == 0) return;
+            _recentSelected.Clear();
+            ShowRecentSelection();
+        }
+
+        private void ShowRecentSelection()
+        {
+            foreach (var b in RecentButtons)
+            {
+                if (!(b.Content is Border ring)) continue;
+                bool on = _recentSelected.Contains(RecentPathOf(b) ?? "");
+                if (on) { ring.SetResourceReference(Border.BorderBrushProperty, "Nc.Accent"); ring.SetResourceReference(Border.BackgroundProperty, "Nc.AccentSoft"); }
+                else { ring.BorderBrush = Brushes.Transparent; ring.Background = null; }
+                System.Windows.Automation.AutomationProperties.SetItemStatus(b, on ? "Selected" : "");
+            }
+        }
+
+        /// <summary>What a drag or the menu from this thumbnail takes: the selection when it's part of it, otherwise just it.</summary>
+        private string[] RecentDragPaths(string path)
+        {
+            var sel = RecentSelection;
+            return sel.Count > 0 && sel.Contains(path, StringComparer.OrdinalIgnoreCase) ? sel.Where(File.Exists).ToArray() : new[] { path };
+        }
+
+        /// <summary>The menu for a recent capture (the same one as the library's); on a selected one it covers the whole selection.</summary>
         internal ContextMenu BuildRecentMenu(string path)
         {
+            var paths = RecentDragPaths(path);
+            if (paths.Length > 1)
+                return CaptureFiles.BuildMenu(new CaptureFiles.MenuTarget
+                {
+                    Paths = paths,
+                    Owner = this,
+                    Open = () => { foreach (var p in paths) OpenFileWithErrors(p); },
+                    Copy = () => Flash(CaptureFiles.Copy(paths) ? "Copied " + paths.Length + " files" : "Clipboard busy, try again"),
+                    ShowInFolder = () =>
+                    {
+                        try { LibraryNative.ShowInFolder(paths[0]); }
+                        catch (Exception ex) { NcDialog.Error(this, "Couldn't open the folder", paths[0], ex); }
+                    },
+                    Rename = null,
+                    Delete = () =>
+                    {
+                        if (!CaptureFiles.ConfirmDelete(this, paths)) return;
+                        bool ok = CaptureFiles.Delete(this, paths, null, out var error);
+                        ClearRecentSelection();
+                        RefreshRecent(force: true);
+                        if (!ok) NcDialog.Show(this, "Some files weren't deleted", error ?? "Windows didn't delete every file.", null, "OK", null, false, DialogKind.Warning);
+                    },
+                });
             return CaptureFiles.BuildMenu(new CaptureFiles.MenuTarget
             {
                 Paths = new[] { path },
