@@ -156,7 +156,10 @@ namespace NoCap
                     // a real click activates the window it lands on before Ctrl is read; on the build machine another
                     // process can stay in front (then Windows hides the keyboard from NoCap), so bring the editor forward first
                     editor.Activate(); DoSetForeground(new WindowInteropHelper(editor).Handle);
+                    GetWindowRect(new WindowInteropHelper(editor).Handle, out var er);
+                    RealCtrlClick(new Point((er.Left + er.Right) / 2, er.Top + 12), ctrl: false); // a click on its title bar, as a hand would
                     for (int i = 0; i < 5; i++) { Pump(); Thread.Sleep(20); }
+                    Line("  info before the Ctrl+clicks the editor is " + (editor.IsActive ? "active" : "not active"));
                     RealCtrlClick(ScreenCentre(b1)); RealCtrlClick(ScreenCentre(b2));
                     var sel = editor.RecentSelection;
                     Check(sel.Count == 2 && sel.Contains(p1, StringComparer.OrdinalIgnoreCase) && sel.Contains(p2, StringComparer.OrdinalIgnoreCase) && editor.TabCount == tabsBefore,
@@ -349,7 +352,7 @@ namespace NoCap
         }
 
         /// <summary>A real Ctrl+click at a point (Ctrl held round the press and release).</summary>
-        private static void RealCtrlClick(Point at)
+        private static void RealCtrlClick(Point at, bool ctrl = true)
         {
             bool done = false;
             var t = new Thread(() =>
@@ -358,14 +361,14 @@ namespace NoCap
                 {
                     DoMoveTo(at); Thread.Sleep(100);
                     var down = new DoInput { type = 1 }; down.u.ki = new DoKeyInput { vk = 0x11 };
-                    DoSendInput(1, new[] { down }, Marshal.SizeOf(typeof(DoInput))); Thread.Sleep(60);
+                    if (ctrl) { DoSendInput(1, new[] { down }, Marshal.SizeOf(typeof(DoInput))); Thread.Sleep(60); }
                     DoButton(DoLeftDown); Thread.Sleep(60); DoButton(DoLeftUp); Thread.Sleep(60);
                 }
                 catch (Exception) { }
                 finally
                 {
                     var up = new DoInput { type = 1 }; up.u.ki = new DoKeyInput { vk = 0x11, flags = 2 };
-                    DoSendInput(1, new[] { up }, Marshal.SizeOf(typeof(DoInput)));
+                    if (ctrl) DoSendInput(1, new[] { up }, Marshal.SizeOf(typeof(DoInput)));
                     done = true;
                 }
             }) { IsBackground = true };
