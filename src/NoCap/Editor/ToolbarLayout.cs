@@ -110,6 +110,53 @@ namespace NoCap.Editor
             return (l, r);
         }
 
+        /// <summary>
+        /// The buttons a customised layout from before v0.1.18 knew about (the catalog up to v0.1.10). A layout saved
+        /// then never heard of Library (v0.1.11) or Select area (v0.1.15), so they must be added, not read as removed.
+        /// </summary>
+        internal static readonly IReadOnlyList<string> KnownBeforeV0118 = new[]
+        {
+            "select", "arrow", "line", "rectangle", "ellipse", "pen", "highlight", "text", "callout", "step", "stamp",
+            "blur", "pixelate", "spotlight", "magnify", "crop", "cutout", "image", "effects", "eyedropper", "redact",
+            "grabtext", "undo", "redo", "fit", "actual", "theme", "open", "clipboard", "capture", "send", "copy", "saveas", "save",
+        };
+
+        /// <summary>Every button id in the catalog (what a layout saved now knows about).</summary>
+        public static List<string> AllIds() => Catalog.Select(c => c.Id).ToList();
+
+        /// <summary>
+        /// Adds buttons that are newer than a customised layout (ones it never knew, so the user can't have taken them
+        /// off) at their built-in place: after the nearest built-in neighbour the layout has. Buttons the user took off
+        /// stay off. Updates <see cref="AppSettings.EditorToolbarKnown"/>; true when the settings changed and need saving.
+        /// </summary>
+        public static bool AddNewButtons(AppSettings s)
+        {
+            if (s == null) return false;
+            bool custom = (s.EditorToolbarLeft != null && s.EditorToolbarLeft.Count > 0) || (s.EditorToolbarRight != null && s.EditorToolbarRight.Count > 0);
+            if (!custom) { if (s.EditorToolbarKnown == null) return false; s.EditorToolbarKnown = null; return true; }
+            var known = new HashSet<string>(s.EditorToolbarKnown ?? (IEnumerable<string>)KnownBeforeV0118);
+            var all = AllIds();
+            if (all.All(known.Contains)) return false;
+            var left = (s.EditorToolbarLeft ?? new List<string>()).ToList();
+            var right = (s.EditorToolbarRight ?? new List<string>()).ToList();
+            foreach (var id in all.Where(i => !known.Contains(i)))
+            {
+                if (left.Contains(id) || right.Contains(id)) continue;
+                bool onLeft = DefaultLeft.Contains(id);
+                var side = onLeft ? left : right;
+                var defaults = (onLeft ? DefaultLeft : DefaultRight).Where(d => d != Divider).ToList();
+                int at = defaults.IndexOf(id), place = -1;
+                for (int i = at - 1; i >= 0 && place < 0; i--) { int k = side.IndexOf(defaults[i]); if (k >= 0) place = k + 1; }
+                for (int i = at + 1; i < defaults.Count && place < 0; i++) { int k = side.IndexOf(defaults[i]); if (k >= 0) place = k; }
+                if (place < 0) place = onLeft ? 0 : side.Count;
+                side.Insert(place, id);
+            }
+            s.EditorToolbarLeft = left;
+            s.EditorToolbarRight = right;
+            s.EditorToolbarKnown = all;
+            return true;
+        }
+
         /// <summary>True when the lists are the built-in layout (then nothing is stored).</summary>
         public static bool IsDefault(IList<string> left, IList<string> right) =>
             left.SequenceEqual(DefaultLeft) && right.SequenceEqual(DefaultRight);

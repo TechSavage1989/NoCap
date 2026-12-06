@@ -228,7 +228,7 @@ namespace NoCap.Library
             public bool PreviewShown, PreviewAccepted, PreviewOffPointer, PreviewClosed, SourceDimmed;
             public int PreviewMoves, PreviewCount;
             public double PreviewDistance;
-            public string PreviewTitle;
+            public string PreviewTitle, PreviewError;
         }
 
         /// <summary>How see-through the dragged thumbnails get while they're being dragged out (they're "lifted" onto the card).</summary>
@@ -255,14 +255,37 @@ namespace NoCap.Library
             if (report.Formats.Length == 0) { LastDrag = report; return DragDropEffects.None; }
             IsDragging = true;
             DragPreview preview = null;
+            bool previewTried = false;
+            var cardThumb = thumb ?? FindThumb(source);
+            var cardFiles = report.Files.Length > 0 ? report.Files : paths.ToArray();
+            // The card is made inside the drag (on its first feedback), never before it: the drag starts at once,
+            // and nothing about the card can stop or end a drag. Any error just drops the card.
+            void Card(bool? accepting)
+            {
+                try
+                {
+                    if (!previewTried)
+                    {
+                        previewTried = true;
+                        preview = DragPreview.TryCreate(cardThumb, cardFiles);
+                        preview?.Show();
+                    }
+                    preview?.Follow(accepting);
+                }
+                catch (Exception ex)
+                {
+                    report.PreviewError = ex.Message;
+                    Log.Warn("Drag card dropped: " + ex);
+                    try { preview?.Dispose(); } catch (Exception) { }
+                    preview = null;
+                }
+            }
             var faded = new List<(UIElement Element, object Local)>();
-            GiveFeedbackEventHandler feedback = (s, e) => preview?.Follow(e.Effects != DragDropEffects.None);
-            QueryContinueDragEventHandler follow = (s, e) => preview?.Follow(null);
+            GiveFeedbackEventHandler feedback = (s, e) => Card(e.Effects != DragDropEffects.None);
+            QueryContinueDragEventHandler follow = (s, e) => Card(null);
             try
             {
                 if (Mouse.Captured != null) Mouse.Capture(null); // a pressed button or a captured tile lets go; OLE tracks the mouse from here
-                preview = DragPreview.TryCreate(thumb ?? FindThumb(source), report.Files.Length > 0 ? report.Files : paths.ToArray());
-                preview?.Show();
                 foreach (var el in (dim ?? new[] { source as UIElement }).Where(x => x != null).Distinct())
                 {
                     faded.Add((el, el.ReadLocalValue(UIElement.OpacityProperty)));
@@ -275,7 +298,7 @@ namespace NoCap.Library
                     DragDrop.AddQueryContinueDragHandler(source, follow);
                 }
                 report.Result = DragDrop.DoDragDrop(source, data, DragEffects);
-                Log.Info("Drag out: " + report.Files.Length + " file(s), offered " + string.Join(", ", report.Formats) + "; drop target answered " + report.Result);
+                Log.Info("Drag out: " + report.Files.Length + " file(s), offered " + string.Join(", ", report.Formats) + "; drop target answered " + report.Result + (preview == null ? "; no card" + (report.PreviewError != null ? " (" + report.PreviewError + ")" : "") : "; card moved " + preview.Moves + " times"));
             }
             catch (Exception ex) { report.Error = ex.Message; Log.Warn("Drag out failed: " + ex); }
             finally

@@ -158,6 +158,21 @@ namespace NoCap
             Check(r.SequenceEqual(new[] { "copy", "save" }), "Save comes back if it went missing");
             Check(ToolbarLayout.Unused(l, r).Contains("clipboard") && !ToolbarLayout.Unused(l, r).Contains("arrow"), "buttons not shown are listed as available");
 
+            // v0.1.18: a layout customised before Library (v0.1.11) and Select area (v0.1.15) gets them added in their place
+            var old = new AppSettings
+            {
+                EditorToolbarLeft = new System.Collections.Generic.List<string> { "select", "|", "arrow", "rectangle", "|", "text", "crop" },
+                EditorToolbarRight = new System.Collections.Generic.List<string> { "theme", "open", "clipboard", "capture", "send", "copy", "saveas", "save" },
+            };
+            Check(ToolbarLayout.AddNewButtons(old) && old.EditorToolbarRight.SequenceEqual(new[] { "theme", "open", "clipboard", "library", "capture", "send", "copy", "saveas", "save" })
+                && old.EditorToolbarLeft.Take(3).SequenceEqual(new[] { "select", "area", "|" }),
+                "a toolbar customised before Library and Select area existed gets both, in their usual places (" + string.Join(",", old.EditorToolbarLeft.Take(3)) + " / " + string.Join(",", old.EditorToolbarRight) + ")");
+            Check(!old.EditorToolbarLeft.Contains("blur") && !ToolbarLayout.AddNewButtons(old), "buttons the user took off stay off, and it only happens once");
+            old.EditorToolbarRight.Remove("library");
+            Check(!ToolbarLayout.AddNewButtons(old) && !old.EditorToolbarRight.Contains("library"), "once the layout knows Library, taking it off sticks");
+            var plain = new AppSettings();
+            Check(!ToolbarLayout.AddNewButtons(plain) && plain.EditorToolbarLeft == null, "the built-in toolbar isn't touched");
+
             var a = new System.Collections.Generic.List<string> { "a", "b", "c", "d" };
             ToolbarLayout.Move(a, 0, a, 3);
             Check(a.SequenceEqual(new[] { "b", "c", "a", "d" }), "dropping before a later button lands just before it");

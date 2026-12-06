@@ -46,6 +46,7 @@ namespace NoCap.Editor
         internal void ApplyToolbarLayout()
         {
             if (_toolbarPanel == null) return;
+            if (ToolbarLayout.AddNewButtons(_settings)) _saveSettings?.Invoke(); // a layout from an older version gets the buttons added since
             var (left, right) = ToolbarLayout.Normalize(_settings.EditorToolbarLeft, _settings.EditorToolbarRight);
             foreach (var e in _toolbarItems.Values) if (e.Parent is Panel owner) owner.Children.Remove(e);
             foreach (var old in _toolbarPanel.Children.Cast<UIElement>().Where(c => c != _moreButton).ToList()) _toolbarPanel.Children.Remove(old);
@@ -124,6 +125,7 @@ namespace NoCap.Editor
         {
             settings.EditorToolbarLeft = null;
             settings.EditorToolbarRight = null;
+            settings.EditorToolbarKnown = null;
             save?.Invoke();
             ApplyToolbarLayoutEverywhere();
         }

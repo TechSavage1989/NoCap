@@ -2,6 +2,7 @@
 
 ## Current state
 - Next releases: **v0.1.14** (a card with the thumbnail follows the pointer when dragging captures out of the recent strip or the library, `docs/releases/v0.1.14.md`), then **v0.1.15** (Select area tool in the editor, `docs/releases/v0.1.15.md`).
+- Then **v0.1.18** (drag out fix, several recent captures at once, Library and Select area added to older custom toolbars), `docs/releases/v0.1.18.md`.
 - Latest release: **v0.1.13** (Dec 6 2026, PR #24, squash 54d4236): borders round blur, pixelate, spotlight and highlight areas off by default, with an on/off. Before that **v0.1.12** (Dec 6 2026, PR #21, squash 3939dae): centre-drawn circle tools, more spotlight/magnifier shapes, zoom styles; quick self-test per PR. Before that **v0.1.11** (Dec 6 2026, PR #19, squash 7d9e793): capture right-click menu stays open (+ Cancel capture, access keys), scrolling capture follows your own wheel by default (#22), drag out fixed + library button (#20), Open image from clipboard on editor menus, Windows 11 short-menu entry (#18), Settings page wheel over text boxes. Before that **v0.1.10** (Dec 6 2026, PR #17): guide builder, scrolling capture without repeats + live preview, single-item picking, right-click menus, shortcuts ahead of every app.
 - Release assets: `NoCap.exe` (portable), `NoCap-Setup.exe` (per-user installer), `SHA256SUMS`; both programs signed by Azure Artifact Signing (CN=James Paull).
 - Repository: https://github.com/TechSavage1989/NoCap (public). Update feed: this repo's GitHub Releases.
@@ -123,6 +124,7 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 | v0.1.11 branch: full self-test (1,475 checks), Windows build, installer build, root check. One re-run: the first run at this commit failed only the scrolling "short window" case (nothing moved at all, UIA scroll pattern not found); not reproduced on the re-run, watch for it nightly | f517525 (PR #19) | pass |
 | v0.1.11 and v0.1.12 releases: both EXEs signature Valid, SHA256SUMS matches downloaded assets | 7d9e793, 3939dae | pass |
 | v0.1.13 release: both EXEs signature Valid, SHA256SUMS matches downloaded assets (first run landed on BUILDVM01-2 without the VC++ runtime and stopped early; re-run on SERVER2025-3 passed) | 54d4236 | pass |
+| v0.1.14 release: both EXEs signature Valid, SHA256SUMS matches downloaded assets (re-run after BUILDVM01-2 lacked the VC++ runtime) | 827e808 | pass |
 | Win11 File Explorer menu (PR #18): Windows build and installer on SERVER2025, self-test (all 1422 checks), root check | 5fab577 | pass |
 
 ## v0.1.15 notes (Select area tool)
@@ -131,6 +133,11 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 - Moving or duplicating lifts the pixels into a **piece**: a `Tool.Stamp` item with `StampId = "piece"` and its PNG in `StampData` (`Annotation.IsPiece`), so projects, copy/paste, handles and undo need nothing new. The stamp picker is hidden for pieces. Lifting and the first drag are one undo step.
 - Copy takes the area as it looks (markup included, `RenderFinal`); clear, cut and move change the picture underneath and leave markup where it is. The gap is filled with the most common colour on the ring just outside the area (`PixelArea.Surrounding`) or left see-through (settings `EditorAreaShape` 174, `EditorAreaGap` 175).
 - Self-test: `EditorSelectArea` in `SelfTest.EditorArea.cs` (part of "Editor tools and effects").
+
+## v0.1.18 notes (drag fix, recent multi-select, toolbar migration)
+- James (Dec 6, on v0.1.14/15): drag out stopped working for him, he couldn't select several recent captures, and the editor had no Library button. The drag card is now made inside the drag on its first feedback (never before `DoDragDrop`), and any error in it drops the card instead of the drag (`LastDrag.PreviewError`, logged as "Drag card dropped"). The log line for each drag says whether the card showed. CI machines have Windows animations off, so the self-test now forces the pop-in once (`DragPreview.Animate`).
+- Recent strip: Ctrl+click toggles, Shift+click picks a run; neither opens the capture. A plain click clears the selection and opens. Dragging or right-clicking a selected thumbnail takes the whole selection (in strip order); the menu then has Open, Copy, Send to, Show in folder, Delete (Rename greyed). Selection is per editor window and survives strip reloads.
+- Toolbar: a customised layout saved before v0.1.18 (`EditorToolbarKnown` null) is treated as knowing the v0.1.10 catalog (`ToolbarLayout.KnownBeforeV0118`), so Library and Select area are added at their built-in places once; after that `EditorToolbarKnown` lists every id and a button taken off stays off. A new catalog button needs nothing more: it's added to older layouts automatically.
 
 ## v0.1.14 notes (drag card)
 - James (Dec 6): drag and drop from the recent strip and the library should look nicer. `Library/DragPreview.cs` is a card (thumbnail, name or "N captures" with a fanned stack and a count badge, and a pill: "+ Copy" over a place that takes the drop, "Drop on a folder or app" elsewhere) in a per-pixel-alpha `HwndSource` with WS_EX_TRANSPARENT/NOACTIVATE/TOOLWINDOW/TOPMOST and HTTRANSPARENT, so it never takes the mouse or focus. It sits 14,18 DIPs below-right of the hot spot (flips near a screen edge) and the window never covers the hot spot, so OLE finds the same drop target as without it. It pops in (140 ms) only when Windows animations are on.

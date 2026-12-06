@@ -147,6 +147,25 @@ namespace NoCap
                     Check(!ReferenceEquals(before[0], editor.RecentButtons.FirstOrDefault()), "the reload that came in during the press was shown once the drag ended");
                 }
 
+                // 1b. v0.1.18: Ctrl+click two recent captures (a real mouse), drag one of them: both go
+                if (editor.RecentButtons.Count >= 3 && !DragCovered(ScreenCentre(editor.RecentButtons[1]), editor, "the recent strip"))
+                {
+                    int tabsBefore = editor.TabCount;
+                    var b1 = editor.RecentButtons[1]; var b2 = editor.RecentButtons[2];
+                    string p1 = DragPathOf(b1), p2 = DragPathOf(b2);
+                    RealCtrlClick(ScreenCentre(b1)); RealCtrlClick(ScreenCentre(b2));
+                    var sel = editor.RecentSelection;
+                    Check(sel.Count == 2 && sel.Contains(p1, StringComparer.OrdinalIgnoreCase) && sel.Contains(p2, StringComparer.OrdinalIgnoreCase) && editor.TabCount == tabsBefore,
+                        "Ctrl+click picks two recent captures without opening them (" + sel.Count + " selected, " + (editor.TabCount - tabsBefore) + " opened)");
+                    int dropsBefore = target.Drops.Count;
+                    RealDrag(ScreenCentre(editor.RecentButtons[2]), ScreenCentre(target), null);
+                    var both = target.Drops.Count > dropsBefore ? target.Drops.Last() : default;
+                    Check(both.Files != null && both.Files.Length == 2 && both.Files.Contains(p1, StringComparer.OrdinalIgnoreCase) && both.Files.Contains(p2, StringComparer.OrdinalIgnoreCase),
+                        "dragging one of the two selected recent captures drops both (" + (both.Files == null ? "no drop" : both.Files.Length + " files") + ")");
+                    DragCardChecks("recent strip, two selected", 2, "2 captures");
+                    editor.ClearRecentSelection();
+                }
+
                 // 2. library -> the same window, one capture and then two selected
                 var s = settings.Clone();
                 s.LibraryReadText = false;
@@ -188,7 +207,9 @@ namespace NoCap
                             library.Select(second, true, false);
                             Pump();
                             drops = target.Drops.Count;
-                            RealDrag(ScreenCentre(library.TileFor(second) ?? tile), to, null);
+                            DragPreview.Animate = true; // the build machines have Windows animations off; desktops have them on
+                            try { RealDrag(ScreenCentre(library.TileFor(second) ?? tile), to, null); }
+                            finally { DragPreview.Animate = null; }
                             var two = target.Drops.Count > drops ? target.Drops.Last() : default;
                             Check(two.Files != null && two.Files.Length == 2 && two.Files.Contains(first.Path, StringComparer.OrdinalIgnoreCase) && two.Files.Contains(second.Path, StringComparer.OrdinalIgnoreCase),
                                 "dragging two selected tiles drops both files (" + (two.Files == null ? "no drop" : two.Files.Length + " files") + ")");
@@ -227,6 +248,7 @@ namespace NoCap
         {
             var d = CaptureFiles.LastDrag;
             if (d == null) { Fail(where + ": no drag was recorded"); return; }
+            Check(d.PreviewError == null, where + ": the card came up without an error (" + (d.PreviewError ?? "none") + ")");
             Check(d.PreviewShown && d.PreviewMoves >= 5, where + ": a card with the thumbnail follows the pointer during the drag (" + d.PreviewMoves + " moves)");
             Check(d.PreviewOffPointer && d.PreviewDistance < 80, where + ": the card rides just off the pointer and never under its tip, so the drop lands where the pointer is (" + Math.Round(d.PreviewDistance) + " px)");
             Check(d.PreviewAccepted, where + ": over a window that takes the drop, the card says " + DragPreview.CopyText);
@@ -312,6 +334,33 @@ namespace NoCap
             for (int i = 0; i < 20; i++) { Pump(); Thread.Sleep(10); }
             if (error != null) Line("  info mouse input failed: " + error.Message);
             return done && error == null;
+        }
+
+        /// <summary>A real Ctrl+click at a point (Ctrl held round the press and release).</summary>
+        private static void RealCtrlClick(Point at)
+        {
+            bool done = false;
+            var t = new Thread(() =>
+            {
+                try
+                {
+                    DoMoveTo(at); Thread.Sleep(100);
+                    var down = new DoInput { type = 1 }; down.u.ki = new DoKeyInput { vk = 0x11 };
+                    DoSendInput(1, new[] { down }, Marshal.SizeOf(typeof(DoInput))); Thread.Sleep(60);
+                    DoButton(DoLeftDown); Thread.Sleep(60); DoButton(DoLeftUp); Thread.Sleep(60);
+                }
+                catch (Exception) { }
+                finally
+                {
+                    var up = new DoInput { type = 1 }; up.u.ki = new DoKeyInput { vk = 0x11, flags = 2 };
+                    DoSendInput(1, new[] { up }, Marshal.SizeOf(typeof(DoInput)));
+                    done = true;
+                }
+            }) { IsBackground = true };
+            t.Start();
+            var clock = Stopwatch.StartNew();
+            while (!done && clock.ElapsedMilliseconds < 5000) { Pump(); Thread.Sleep(5); }
+            for (int i = 0; i < 10; i++) { Pump(); Thread.Sleep(10); }
         }
 
         private static void DoMoveTo(Point p)

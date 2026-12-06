@@ -1016,12 +1016,16 @@ namespace NoCap.Editor
             {
                 var img = new Image { Source = thumb, Height = ThumbHeight, MaxWidth = ThumbHeight * 2.3, Stretch = Stretch.Uniform };
                 RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-                var b = new Button { Content = img, Padding = new Thickness(3), Margin = new Thickness(0, 0, 6, 0), MinWidth = 0, MinHeight = 0, ToolTip = Path.GetFileName(path) + "\n" + Path.GetDirectoryName(path), Template = PopupMenu.FlatTemplate() };
+                // the ring round the thumbnail shows it's selected (Ctrl+click or Shift+click picks several)
+                var ring = new Border { Child = img, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(4), Padding = new Thickness(1), BorderBrush = Brushes.Transparent };
+                var b = new Button { Content = ring, Padding = new Thickness(1), Margin = new Thickness(0, 0, 6, 0), MinWidth = 0, MinHeight = 0, ToolTip = Path.GetFileName(path) + "\n" + Path.GetDirectoryName(path), Template = PopupMenu.FlatTemplate() };
                 AutomationName(b, "Open " + Path.GetFileName(path));
-                b.Click += (s, e) => OpenFileWithErrors(path);
+                b.Click += (s, e) => { ClearRecentSelection(); OpenFileWithErrors(path); };
                 WireRecentItem(b, path);
                 _recentPanel.Children.Add(b);
             }
+            _recentSelected.IntersectWith(items.Select(i => i.Path));
+            ShowRecentSelection();
         }
 
         // ---------- output ----------

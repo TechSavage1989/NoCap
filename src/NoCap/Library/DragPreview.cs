@@ -28,6 +28,9 @@ namespace NoCap.Library
         /// <summary>Room round the card inside the window for the shadow and the count badge. Left and top are small so the window never covers the hot spot.</summary>
         private static readonly Thickness Room = new Thickness(4, 10, 20, 22);
 
+        /// <summary>Self-test: pop the card in even where Windows animations are off (the build machines have them off).</summary>
+        internal static bool? Animate;
+
         public const string CopyText = "Copy", NotHereText = "Drop on a folder or app";
 
         private const int WS_POPUP = unchecked((int)0x80000000);
@@ -188,7 +191,7 @@ namespace NoCap.Library
             Follow(false);
             if (Shown) return;
             Shown = true;
-            if (SystemParameters.ClientAreaAnimation)
+            if (Animate ?? SystemParameters.ClientAreaAnimation)
             {
                 var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
                 var scale = new ScaleTransform(0.9, 0.9);
