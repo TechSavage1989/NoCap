@@ -98,6 +98,7 @@ Process and tutorial documents (James: "process and tutorial building features .
 
 - Release (build, sign, installer, publish) and the Checks build job run on SERVER2025 (self-hosted, label `server2025`) since Dec 5, when GitHub's hosted queue stalled. Fork pull requests are routed to `windows-latest`. The self-test job stays on `windows-latest` (it needs a desktop session).
 - Signing there uses the job's OIDC token with workload identity (`AZURE_FEDERATED_TOKEN_FILE`), the same federated credential as before; `azure/login` is used only where the Azure CLI exists.
+- BUILDVM01-1..4 (label `buildvm`) also take `server2025` jobs but have no VC++ runtime and no admin rights; `scripts/ci/vcruntime-local.ps1` gives the release job a job-local copy (Dec 6 2026). Installing the runtime on BUILDVM01 as an admin makes the script a no-op.
 
 ## Commands
 ```bash
@@ -124,6 +125,7 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 | v0.1.11 and v0.1.12 releases: both EXEs signature Valid, SHA256SUMS matches downloaded assets | 7d9e793, 3939dae | pass |
 | v0.1.13 release: both EXEs signature Valid, SHA256SUMS matches downloaded assets (first run landed on BUILDVM01-2 without the VC++ runtime and stopped early; re-run on SERVER2025-3 passed) | 54d4236 | pass |
 | v0.1.14 and v0.1.15 releases: both EXEs signature Valid, SHA256SUMS matches downloaded assets (each first run landed on a BUILDVM01 runner without the VC++ runtime; re-runs on SERVER2025-2 passed) | 827e808, a208be6 | pass |
+| `scripts/ci/vcruntime-local.ps1` on BUILDVM01-3 (no VC++ runtime, not admin): extracts the six x64 runtime DLLs (14.44.35211.0, Microsoft-signed) in ~3 min, a second call reuses the tool-cache copy in ~1 s, and every native DLL of the signing tool (NavSip.dll failed before) then loads | b3d6b78 (branch) | pass |
 | Win11 File Explorer menu (PR #18): Windows build and installer on SERVER2025, self-test (all 1422 checks), root check | 5fab577 | pass |
 
 ## v0.1.18 notes (effect options)
