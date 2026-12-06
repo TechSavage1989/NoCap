@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/logo.png" width="112" alt="NoCap logo: capture corners around a blue box with an orange arrow">
+  <img src="docs/images/logo.png" width="112" alt="NoCap logo: white capture corners around a blue square on a dark tile">
 </p>
 
 <h1 align="center">NoCap</h1>
