@@ -210,6 +210,7 @@ namespace NoCap
                     Line("       (" + (elevated ? "HKLM" : "HKCU") + " registration; server log: " + (File.Exists(log) ? File.ReadAllText(log).Trim().Replace(Environment.NewLine, " | ") : "none") + ")");
                     string real = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NoCap", "logs", "nocap.log");
                     if (File.Exists(real)) foreach (var l in File.ReadAllLines(real).Where(l => l.Contains("Explorer menu")).Reverse().Take(5)) Line("       " + l);
+                    ExplorerServerDiagnostics(log);
                     return;
                 }
                 obj = Marshal.GetObjectForIUnknown(ptr);
@@ -241,6 +242,44 @@ namespace NoCap
                 var started = after.Split('\n').FirstOrDefault(l => l.StartsWith("started "));
                 if (started != null && int.TryParse(started.Substring(8).Trim(), out int pid)) try { Process.GetProcessById(pid).Kill(); } catch (Exception) { }
             }
+        }
+
+        /// <summary>When COM couldn't start the server: the same server started by hand, asked step by step, to show where it breaks.</summary>
+        private static void ExplorerServerDiagnostics(string log)
+        {
+            string log2 = log + ".manual";
+            try { File.Delete(log2); } catch (IOException) { }
+            Process p = null;
+            try
+            {
+                p = Process.Start(new ProcessStartInfo(AppPaths.ExecutablePath, ExplorerCommandServer.Argument + " " + ExplorerCommandServer.TestArgument + " \"" + log2 + "\"") { UseShellExecute = false });
+                var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < 15000 && !(File.Exists(log2) && File.ReadAllText(log2).Contains("registered"))) Thread.Sleep(100);
+                Guid clsid = new Guid(ExplorerCommand.ClassId), cf = new Guid("00000001-0000-0000-C000-000000000046"), unk = new Guid("00000000-0000-0000-C000-000000000046"), iid = typeof(IExplorerCommand).GUID;
+                int hr = CoGetClassObject(ref clsid, 4, IntPtr.Zero, ref cf, out IntPtr factory);
+                Line("       diagnostics: server started by hand; CoGetClassObject 0x" + hr.ToString("X8"));
+                if (hr == 0)
+                {
+                    var f = (IExplorerClassFactory)Marshal.GetObjectForIUnknown(factory);
+                    Marshal.Release(factory);
+                    int h1 = f.CreateInstance(IntPtr.Zero, ref unk, out IntPtr u);
+                    Line("       diagnostics: CreateInstance(IUnknown) 0x" + h1.ToString("X8"));
+                    if (h1 == 0)
+                    {
+                        int h2 = Marshal.QueryInterface(u, ref iid, out IntPtr c);
+                        Line("       diagnostics: QueryInterface(IExplorerCommand) 0x" + h2.ToString("X8"));
+                        if (c != IntPtr.Zero) Marshal.Release(c);
+                        Marshal.Release(u);
+                    }
+                    int h3 = f.CreateInstance(IntPtr.Zero, ref iid, out IntPtr c2);
+                    Line("       diagnostics: CreateInstance(IExplorerCommand) 0x" + h3.ToString("X8"));
+                    if (c2 != IntPtr.Zero) Marshal.Release(c2);
+                    Marshal.FinalReleaseComObject(f);
+                }
+                Line("       diagnostics: server log: " + (File.Exists(log2) ? File.ReadAllText(log2).Trim().Replace(Environment.NewLine, " | ") : "none"));
+            }
+            catch (Exception ex) { Line("       diagnostics failed: " + ex.Message); }
+            finally { try { if (p != null && !p.WaitForExit(15000)) p.Kill(); } catch (Exception) { } }
         }
 
         /// <summary><c>NoCap.exe --explorer-package register</c> as the installer runs it: never fails setup.</summary>
@@ -311,6 +350,7 @@ namespace NoCap
         [DllImport("shell32.dll")] private static extern int SHCreateShellItemArrayFromIDLists(uint cidl, IntPtr[] rgpidl, out IExplorerShellItemArray array);
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CommandLineToArgvW(string cmdLine, out int numArgs);
         [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr mem);
+        [DllImport("ole32.dll")] private static extern int CoGetClassObject(ref Guid clsid, uint context, IntPtr serverInfo, ref Guid iid, out IntPtr ppv);
         [DllImport("ole32.dll")] private static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint context, ref Guid iid, out IntPtr ppv);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string name);
         [DllImport("kernel32.dll")] private static extern IntPtr FindResource(IntPtr module, IntPtr name, IntPtr type);

@@ -206,11 +206,19 @@ namespace NoCap.Editor
             if (outer != IntPtr.Zero) return CLASS_E_NOAGGREGATION;
             ExplorerCommand.Touched?.Invoke();
             IntPtr unk = Marshal.GetIUnknownForObject(new ExplorerCommand());
-            try { return Marshal.QueryInterface(unk, ref riid, out ppv); }
+            try
+            {
+                int hr = Marshal.QueryInterface(unk, ref riid, out ppv);
+                Created?.Invoke(riid, hr);
+                return hr;
+            }
             finally { Marshal.Release(unk); }
         }
 
         public int LockServer(bool fLock) => S_OK;
+
+        /// <summary>Self-test hook: each CreateInstance with the interface asked for and the result.</summary>
+        internal static Action<Guid, int> Created;
     }
 
     /// <summary>
@@ -255,6 +263,7 @@ namespace NoCap.Editor
                     idle = 4000;
                     ExplorerCommand.Launch = (exe, a) => File.AppendAllText(testLog, "launch " + exe + " " + a + Environment.NewLine);
                     File.AppendAllText(testLog, "started " + Process.GetCurrentProcess().Id + Environment.NewLine);
+                    ExplorerCommandFactory.Created = (iid, hr) => File.AppendAllText(testLog, "create " + iid + " 0x" + hr.ToString("X8") + Environment.NewLine);
                 }
                 int last = Environment.TickCount;
                 ExplorerCommand.Touched = () => last = Environment.TickCount;
