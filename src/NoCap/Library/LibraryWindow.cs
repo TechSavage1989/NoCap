@@ -124,7 +124,7 @@ namespace NoCap.Library
 
             Title = "NoCap library";
             Style = (Style)Application.Current.Resources["NcWindow"];
-            Icon = AppIcons.WindowIcon;
+            Icon = AppIcons.LibraryIcon ?? AppIcons.WindowIcon; // its own icon, like the editor
             Width = 1180; Height = 760; MinWidth = 880; MinHeight = 480;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             WindowPlacementHelper.Restore(this, settings, "Library");
@@ -146,7 +146,7 @@ namespace NoCap.Library
             PreviewKeyDown += OnKey;
             _index.Changed += OnIndexChanged;
             ThemeManager.Changed += OnThemeChanged;
-            SourceInitialized += (s, e) => ThemeManager.ApplyTitleBar(this);
+            SourceInitialized += (s, e) => { ThemeManager.ApplyTitleBar(this); Editor.EditorIdentity.AttachLibrary(this); }; // its own taskbar group
         }
 
         // ---------------- layout ----------------
@@ -438,9 +438,21 @@ namespace NoCap.Library
             RefreshNow();
         }
 
+        // a tile that is pressed or being dragged out keeps its row: refreshes wait until it is let go
+        private bool _tilePressed, _refreshWaiting;
+
+        internal void TilePressed() => _tilePressed = true;
+
+        internal void TileReleased()
+        {
+            _tilePressed = false;
+            if (_refreshWaiting && !CaptureFiles.IsDragging) { _refreshWaiting = false; ScheduleRefresh(); }
+        }
+
         public void RefreshNow()
         {
             _refreshTimer.Stop();
+            if (_tilePressed || CaptureFiles.IsDragging) { _refreshWaiting = true; return; }
             _results = _index.Query(CurrentQuery(), DateTime.Now);
             var shown = new HashSet<LibraryItem>(_results);
             _selected.RemoveWhere(i => !shown.Contains(i));
@@ -536,6 +548,9 @@ namespace NoCap.Library
         }
 
         internal void RegisterTile(LibraryTile tile) => _tiles.Add(tile);
+
+        /// <summary>The visible tile showing an item, or null (self-test).</summary>
+        internal LibraryTile TileFor(LibraryItem item) => _tiles.FirstOrDefault(t => ReferenceEquals(t.Item, item) && t.IsVisible);
 
         private void RefreshTiles()
         {

@@ -1,5 +1,6 @@
 """Draws the NoCap icons (flat, no gradients): the capture icon (assets/NoCap.png, assets/NoCap.ico) and the
-NoCap Editor icon (assets/NoCapEditor.png, assets/NoCapEditor.ico): same tile, a picture with an orange pencil.
+NoCap Editor icon (assets/NoCapEditor.png, assets/NoCapEditor.ico): same tile, a picture with an orange pencil, and
+the NoCap Library icon (assets/NoCapLibrary.png, assets/NoCapLibrary.ico): same tile, a grid of four thumbnails.
 
 Usage: python3 scripts/generate_icon.py
 Needs Pillow. Each size is drawn at 8x and downsampled; 16-24 px use a simpler drawing.
@@ -91,6 +92,39 @@ def draw_editor(size: int) -> Image.Image:
     return im.resize((size, size), Image.LANCZOS)
 
 
+def draw_library(size: int) -> Image.Image:
+    """The NoCap Library icon: the same tile, a 2 x 2 grid of white thumbnails (cyan hills), the newest one orange-edged."""
+    s = 8 * size
+    u = s / 256.0
+    im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    simple = size <= 24
+    border = (14 if simple else 9) * u
+    d.rounded_rectangle([4 * u, 4 * u, 252 * u, 252 * u], radius=40 * u, fill=CYAN)
+    d.rounded_rectangle([4 * u + border, 4 * u + border, 252 * u - border, 252 * u - border],
+                        radius=40 * u - border * 0.7, fill=NAVY)
+    gap = 16 if not simple else 20
+    lo, hi = (50, 206) if not simple else (44, 212)
+    cell = (hi - lo - gap) / 2
+    for row in range(2):
+        for col in range(2):
+            x0 = lo + col * (cell + gap)
+            y0 = lo + row * (cell + gap)
+            x1, y1 = x0 + cell, y0 + cell
+            newest = row == 0 and col == 0
+            if newest and not simple:
+                o = 7
+                d.rounded_rectangle([(x0 - o) * u, (y0 - o) * u, (x1 + o) * u, (y1 + o) * u], radius=12 * u, fill=ORANGE)
+            d.rounded_rectangle([x0 * u, y0 * u, x1 * u, y1 * u], radius=(8 if not simple else 6) * u,
+                                fill=ORANGE if (newest and simple) else WHITE)
+            if not simple:
+                m = 9
+                d.polygon([((x0 + m) * u, (y1 - m) * u), ((x0 + cell * 0.38) * u, (y0 + cell * 0.45) * u),
+                           ((x0 + cell * 0.62) * u, (y0 + cell * 0.68) * u), ((x0 + cell * 0.74) * u, (y0 + cell * 0.56) * u),
+                           ((x1 - m) * u, (y1 - m) * u)], fill=CYAN)
+    return im.resize((size, size), Image.LANCZOS)
+
+
 SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 
 
@@ -105,6 +139,7 @@ def write(name: str, painter) -> None:
 def main() -> None:
     write("NoCap", draw)
     write("NoCapEditor", draw_editor)
+    write("NoCapLibrary", draw_library)
 
 
 if __name__ == "__main__":

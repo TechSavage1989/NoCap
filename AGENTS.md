@@ -38,3 +38,5 @@ NoCap is a free Windows screenshot and screen-recording tool in the spirit of Sn
 - Preset previews are cached by look (`ToolPreset.LookKey`); a change to how a tool renders needs no cache work, but a new look field must be added to `LookKey`.
 - Never read NoCap's own windows through UI Automation from the UI thread (it deadlocks); use `Capture/OwnWindowParts.cs`, which walks the WPF visual tree.
 - Anything that changes the editor's picture must go through `MarkDirty`, which also drives copy after every change.
+- Windows 11 File Explorer menu: `installer/sparse/AppxManifest.xml` and the `msix` element in `src/NoCap/app.manifest` must name the same package, and their Publisher must be the signing certificate's subject exactly (release.yml checks the real signatures). `--explorer-command` and `--explorer-package` are handled before the single-instance lock; keep them that way.
+- Releases are gated on a quick core self-test set plus the changed area (James, Dec 6 2026); the full suite runs nightly. Ship small releases as each batch is ready. See DEVELOPMENT_HANDOFF.md "Hand-over, Dec 6 2026".

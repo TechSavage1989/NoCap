@@ -12,13 +12,14 @@ namespace NoCap.Capture
             var fixedRegion = Item("Capture fixed-size region", () => app.Capture(CaptureAction.FixedRegion));
             var multi = Item("Capture several areas", () => app.Capture(CaptureAction.MultiRegion));
             var scrolling = Item("Scrolling capture", () => app.Capture(CaptureAction.Scrolling));
-            var manual = Item("Scrolling capture: scroll it yourself", () => app.Capture(CaptureAction.ScrollingManual));
+            // "Scrolling capture" runs the mode chosen in Settings; this item offers the other one
+            var other = Item(OtherScrollText(false), () => app.Capture(OtherScrollAction(app.Settings)));
             var openFile = Item("Open image file...", () => app.Capture(CaptureAction.OpenFile));
             var openClip = Item("Open image from clipboard", () => app.Capture(CaptureAction.OpenClipboard));
             var presets = new ToolStripMenuItem("Presets");
             presets.DropDownItems.Add(new ToolStripMenuItem("No presets yet") { Enabled = false }); // filled on open
 
-            var items = new ToolStripItem[] { fixedRegion, multi, scrolling, manual, presets, new ToolStripSeparator(), openFile, openClip };
+            var items = new ToolStripItem[] { fixedRegion, multi, scrolling, other, presets, new ToolStripSeparator(), openFile, openClip };
             for (int i = 0; i < items.Length; i++) menu.Items.Insert(index + i, items[i]);
 
             menu.Opening += (s, e) =>
@@ -28,12 +29,19 @@ namespace NoCap.Capture
                 fixedRegion.ShortcutKeyDisplayString = Display(st.GetHotkey(CaptureAction.FixedRegion));
                 multi.ShortcutKeyDisplayString = Display(st.GetHotkey(CaptureAction.MultiRegion));
                 scrolling.ShortcutKeyDisplayString = Display(st.GetHotkey(CaptureAction.Scrolling));
-                manual.ShortcutKeyDisplayString = Display(st.GetHotkey(CaptureAction.ScrollingManual));
+                other.Text = OtherScrollText(st.ScrollsItself);
+                other.ShortcutKeyDisplayString = Display(st.GetHotkey(OtherScrollAction(st)));
                 openFile.ShortcutKeyDisplayString = Display(st.GetHotkey(CaptureAction.OpenFile));
                 openClip.ShortcutKeyDisplayString = Display(st.GetHotkey(CaptureAction.OpenClipboard));
                 FillPresets(presets, app);
             };
         }
+
+        /// <summary>The scrolling capture that isn't the chosen mode: NoCap scrolls when you scroll yourself by default, and the reverse.</summary>
+        internal static CaptureAction OtherScrollAction(AppSettings s) =>
+            s != null && s.ScrollsItself ? CaptureAction.ScrollingManual : CaptureAction.ScrollingAuto;
+
+        internal static string OtherScrollText(bool scrollsItself) => HotkeyManager.Describe(scrollsItself ? CaptureAction.ScrollingManual : CaptureAction.ScrollingAuto);
 
         private static void FillPresets(ToolStripMenuItem parent, NoCapApp app)
         {

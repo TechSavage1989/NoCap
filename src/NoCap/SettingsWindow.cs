@@ -28,6 +28,25 @@ namespace NoCap
         private readonly Grid _root = new Grid();
         private readonly WrapPanel _navItems = new WrapPanel();
         private readonly DockPanel _nav = new DockPanel();
+        /// <summary>
+        /// The wheel over a single-line text box (hotkey boxes, folder paths, numbers) scrolls the page: the box's
+        /// own scroll viewer took the wheel and the page didn't move (also what stopped scrolling capture on the
+        /// Hotkeys page, which has a box on every row). 48 px a notch, WPF's own three lines.
+        /// </summary>
+        private void OnPageWheel(object sender, MouseWheelEventArgs e)
+        {
+            for (var d = e.OriginalSource as DependencyObject; d != null && d != _scroller; d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+            {
+                if (d is TextBox tb)
+                {
+                    if (tb.AcceptsReturn) return;
+                    _scroller.ScrollToVerticalOffset(_scroller.VerticalOffset - e.Delta * 48.0 / 120);
+                    e.Handled = true;
+                    return;
+                }
+            }
+        }
+
         private readonly ScrollViewer _scroller = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
         private readonly Dictionary<string, ToggleButton> _navButtons = new Dictionary<string, ToggleButton>();
         private readonly Dictionary<string, Func<FrameworkElement>> _pages = new Dictionary<string, Func<FrameworkElement>>();
@@ -136,6 +155,7 @@ namespace NoCap
             navHost.SetResourceReference(Border.BorderBrushProperty, "Nc.Line");
             _root.Children.Add(navHost);
             _root.Children.Add(_scroller);
+            _scroller.PreviewMouseWheel += OnPageWheel;
             UpdateThemeToggle();
         }
 

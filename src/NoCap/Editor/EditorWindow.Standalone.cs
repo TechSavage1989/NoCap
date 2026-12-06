@@ -19,6 +19,8 @@ namespace NoCap.Editor
     {
         /// <summary>Starts a capture (set by NoCapApp). Null in the self-test, where the Capture button stays hidden.</summary>
         public static Action<CaptureAction> StartCapture { get; set; }
+        /// <summary>Opens (or brings forward) the Library window (set by NoCapApp; the toolbar's Library button).</summary>
+        public static Action OpenLibrary { get; set; }
         /// <summary>True while a capture is being taken (set by NoCapApp).</summary>
         public static Func<bool> CaptureBusy { get; set; }
 
@@ -126,7 +128,8 @@ namespace NoCap.Editor
             m.Item("Full screen", () => CaptureFromHere(CaptureAction.FullScreen));
             m.Item("Region after a delay", () => CaptureFromHere(CaptureAction.DelayedRegion));
             m.Item("Scrolling capture", () => CaptureFromHere(CaptureAction.Scrolling));
-            m.Item("Scrolling capture: scroll it yourself", () => CaptureFromHere(CaptureAction.ScrollingManual));
+            var other = NoCap.Capture.CaptureModesTray.OtherScrollAction(_settings);
+            m.Item(HotkeyManager.Describe(other), () => CaptureFromHere(other));
             m.Show();
         }
 
