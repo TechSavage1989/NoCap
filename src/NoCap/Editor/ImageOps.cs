@@ -340,40 +340,198 @@ namespace NoCap.Editor
         // ---------- effects ----------
 
         public static BitmapSource Border(BitmapSource image, Color colour, int width)
+            => Border(image, new BorderOptions { Width = width, Colour = Hex(colour) }, colour);
+
+        /// <summary>Where the picture's top-left corner lands in <see cref="Border(BitmapSource, BorderOptions, Color)"/>'s result.</summary>
+        public static Point BorderShift(BorderOptions o)
         {
-            width = Math.Max(0, width);
+            if (o.Where == BorderPlacement.Inside) return new Point(0, 0);
+            int band = Math.Max(0, o.Width) + Math.Max(0, o.Padding);
+            var sides = o.SideSet;
+            return new Point((sides & Sides.Left) != 0 ? band : 0, (sides & Sides.Top) != 0 ? band : 0);
+        }
+
+        /// <summary>
+        /// A border on the chosen sides. Outside: the picture grows by width + padding on each chosen side (the padding is filled with
+        /// its own colour). Inside: the size stays and the band is drawn over the picture's edge. Rounded corners make what lies beyond
+        /// the curve transparent, smoothed over one pixel.
+        /// </summary>
+        public static BitmapSource Border(BitmapSource image, BorderOptions o, Color fallbackColour)
+        {
             var s = Pixels.From(image);
-            var d = new Pixels(s.Width + 2 * width, s.Height + 2 * width);
-            d.FillColour(colour);
-            d.Composite(s, width, width);
+            var sides = o.SideSet;
+            int width = Math.Max(0, Math.Min(BorderOptions.MaxWidth, o.Width));
+            bool inside = o.Where == BorderPlacement.Inside;
+            int pad = inside ? 0 : Math.Max(0, Math.Min(BorderOptions.MaxPadding, o.Padding));
+            int band = width + pad;
+            int l = !inside && (sides & Sides.Left) != 0 ? band : 0, t = !inside && (sides & Sides.Top) != 0 ? band : 0;
+            int r = !inside && (sides & Sides.Right) != 0 ? band : 0, b = !inside && (sides & Sides.Bottom) != 0 ? band : 0;
+            var d = new Pixels(s.Width + l + r, s.Height + t + b);
+            int W = d.Width, H = d.Height;
+            if (pad > 0)
+            {
+                // the padded rectangle: picture plus the gap on each bordered side
+                var gap = new Pixels(s.Width + (l > 0 ? pad : 0) + (r > 0 ? pad : 0), s.Height + (t > 0 ? pad : 0) + (b > 0 ? pad : 0));
+                gap.FillColour(o.PaddingColourValue);
+                d.Composite(gap, l > 0 ? width : 0, t > 0 ? width : 0);
+            }
+            d.Composite(s, l, t);
+
+            var colour = o.ColourOr(fallbackColour);
+            double radius = Math.Max(0, Math.Min(Math.Min(W, H) / 2.0, Math.Min(BorderOptions.MaxRadius, o.Radius)));
+            bool L = (sides & Sides.Left) != 0, T = (sides & Sides.Top) != 0, R = (sides & Sides.Right) != 0, B = (sides & Sides.Bottom) != 0;
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++)
+                {
+                    double px = x + 0.5, py = y + 0.5;
+                    double cover = CornerCover(px, py, W, H, radius, out double cornerDepth, out int corner);
+                    // how far inside the shape from its nearest bordered edge
+                    double e = double.MaxValue;
+                    bool cornerBordered = corner == 1 ? L && T : corner == 2 ? R && T : corner == 3 ? L && B : corner == 4 ? R && B : false;
+                    if (corner != 0 && cornerBordered) e = cornerDepth;
+                    else
+                    {
+                        if (L) e = Math.Min(e, px);
+                        if (T) e = Math.Min(e, py);
+                        if (R) e = Math.Min(e, W - px);
+                        if (B) e = Math.Min(e, H - py);
+                    }
+                    int i = d.Index(x, y);
+                    if (width > 0 && e < width + 0.5)
+                    {
+                        double k = Math.Max(0, Math.Min(1, width - e + 0.5)) * colour.A / 255.0;
+                        if (k > 0)
+                        {
+                            d.Data[i] = (byte)Math.Round(d.Data[i] * (1 - k) + colour.B * k);
+                            d.Data[i + 1] = (byte)Math.Round(d.Data[i + 1] * (1 - k) + colour.G * k);
+                            d.Data[i + 2] = (byte)Math.Round(d.Data[i + 2] * (1 - k) + colour.R * k);
+                            d.Data[i + 3] = (byte)Math.Round(d.Data[i + 3] * (1 - k) + 255 * k);
+                        }
+                    }
+                    if (cover < 1) for (int c = 0; c < 4; c++) d.Data[i + c] = (byte)Math.Round(d.Data[i + c] * cover);
+                }
             return d.ToBitmap();
+        }
+
+        /// <summary>
+        /// How much of the pixel centred at (px, py) lies inside a W x H rectangle with corners of the given radius (0..1), how deep it is
+        /// inside the curve (radius minus the distance to the corner's centre) and which corner square it is in (1 top-left, 2 top-right,
+        /// 3 bottom-left, 4 bottom-right, 0 none).
+        /// </summary>
+        private static double CornerCover(double px, double py, int W, int H, double radius, out double depth, out int corner)
+        {
+            depth = 0; corner = 0;
+            if (radius <= 0) return 1;
+            bool left = px < radius, right = px > W - radius, top = py < radius, bottom = py > H - radius;
+            if (!(left || right) || !(top || bottom)) return 1;
+            double cx = left ? radius : W - radius, cy = top ? radius : H - radius;
+            corner = top ? (left ? 1 : 2) : (left ? 3 : 4);
+            double dist = Math.Sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
+            depth = radius - dist;
+            return Math.Max(0, Math.Min(1, depth + 0.5));
+        }
+
+        /// <summary>The picture with its corners rounded (transparent beyond the curve).</summary>
+        public static BitmapSource RoundCorners(BitmapSource image, int radius) => RoundCorners(Pixels.From(image), radius).ToBitmap();
+
+        private static Pixels RoundCorners(Pixels p, int radius)
+        {
+            double r = Math.Max(0, Math.Min(Math.Min(p.Width, p.Height) / 2.0, radius));
+            if (r <= 0) return p;
+            int span = (int)Math.Ceiling(r) + 1;
+            for (int y = 0; y < p.Height; y++)
+            {
+                if (y > span && y < p.Height - span - 1) continue;
+                for (int x = 0; x < p.Width; x++)
+                {
+                    double cover = CornerCover(x + 0.5, y + 0.5, p.Width, p.Height, r, out _, out _);
+                    if (cover >= 1) continue;
+                    int i = p.Index(x, y);
+                    for (int c = 0; c < 4; c++) p.Data[i + c] = (byte)Math.Round(p.Data[i + c] * cover);
+                }
+            }
+            return p;
         }
 
         /// <summary>Adds a soft shadow below-right. The result is width + offset + 2*blur wide (and the same for height); the image sits at (blur, blur).</summary>
         public static BitmapSource DropShadow(BitmapSource image, int offset, int blur, double opacity)
+            => DropShadow(image, new ShadowOptions { Distance = offset, Blur = blur, Strength = (int)Math.Round(opacity * 100) });
+
+        /// <summary>Where the picture's top-left corner lands in <see cref="DropShadow(BitmapSource, ShadowOptions)"/>'s result.</summary>
+        public static Point ShadowShift(ShadowOptions o)
         {
-            offset = Math.Max(0, offset); blur = Math.Max(0, blur);
-            var s = Pixels.From(image);
-            var d = new Pixels(s.Width + offset + 2 * blur, s.Height + offset + 2 * blur);
+            o.Offset(out int dx, out int dy);
+            int blur = Math.Max(0, Math.Min(ShadowOptions.MaxBlur, o.Blur));
+            return new Point(blur + Math.Max(0, -dx), blur + Math.Max(0, -dy));
+        }
+
+        /// <summary>
+        /// A soft shadow in any direction (or a glow all round), in any colour and strength. The picture can have its corners rounded
+        /// first, and a fill colour can go behind everything (for JPEG and other formats without transparency).
+        /// </summary>
+        public static BitmapSource DropShadow(BitmapSource image, ShadowOptions o)
+        {
+            o.Offset(out int dx, out int dy);
+            dx = Math.Max(-ShadowOptions.MaxDistance, Math.Min(ShadowOptions.MaxDistance, dx));
+            dy = Math.Max(-ShadowOptions.MaxDistance, Math.Min(ShadowOptions.MaxDistance, dy));
+            int blur = Math.Max(0, Math.Min(ShadowOptions.MaxBlur, o.Blur));
+            double opacity = o.Opacity;
+            var colour = o.ColourValue;
+            var s = RoundCorners(Pixels.From(image), Math.Min(ShadowOptions.MaxRadius, o.Radius));
+            int ml = blur + Math.Max(0, -dx), mt = blur + Math.Max(0, -dy), mr = blur + Math.Max(0, dx), mb = blur + Math.Max(0, dy);
+            var d = new Pixels(s.Width + ml + mr, s.Height + mt + mb);
             var shadow = new Pixels(d.Width, d.Height);
             for (int y = 0; y < s.Height; y++)
                 for (int x = 0; x < s.Width; x++)
-                    shadow.Data[shadow.Index(x + blur + offset, y + blur + offset) + 3] = (byte)(s.Data[s.Index(x, y) + 3] * opacity);
+                    shadow.Data[shadow.Index(x + ml + dx, y + mt + dy) + 3] = (byte)(s.Data[s.Index(x, y) + 3] * opacity);
             int r = Math.Max(1, blur / 3);
             if (blur > 0) for (int pass = 0; pass < 3; pass++) BoxBlur(shadow, r);
-            d.Composite(shadow, 0, 0); // black: premultiplied colour stays 0
-            d.Composite(s, blur, blur);
+            if (colour.R != 0 || colour.G != 0 || colour.B != 0)
+                for (int i = 0; i < shadow.Data.Length; i += 4)
+                {
+                    int a = shadow.Data[i + 3];
+                    shadow.Data[i] = (byte)(colour.B * a / 255); shadow.Data[i + 1] = (byte)(colour.G * a / 255); shadow.Data[i + 2] = (byte)(colour.R * a / 255);
+                }
+            var back = o.BackgroundValue;
+            if (back.A > 0) d.FillColour(back);
+            d.Composite(shadow, 0, 0); // premultiplied
+            d.Composite(s, ml, mt);
             return d.ToBitmap();
         }
 
         /// <summary>Makes the chosen edges look torn: pixels beyond a jagged line become transparent.</summary>
         public static BitmapSource TornEdges(BitmapSource image, Sides sides, int depth = 14)
+            => TornEdges(image, new TornOptions { Sides = (int)sides, Depth = depth });
+
+        /// <summary>
+        /// Tears, waves, zigzags or fades the chosen edges: pixels beyond the edge become transparent, the paper along it can be shaded,
+        /// and a soft shadow can go under the result (which then grows like a drop shadow, picture at <see cref="TornShift"/>).
+        /// </summary>
+        public static BitmapSource TornEdges(BitmapSource image, TornOptions o)
         {
             var p = Pixels.From(image);
-            depth = Math.Max(4, Math.Min(depth, Math.Min(p.Width, p.Height) / 3));
+            var sides = o.SideSet;
+            var style = o.StyleValue;
+            int depth = Math.Max(TornOptions.MinDepth, Math.Min(Math.Min(TornOptions.MaxDepth, o.Depth), Math.Min(p.Width, p.Height) / 3));
+            int size = Math.Max(TornOptions.MinSize, Math.Min(TornOptions.MaxSize, o.Size));
+            int salt = o.Seed * 101;
             void Tear(Pixels q, bool far, int seed)
             {
-                var prof = SeamProfile(q.Width, depth / 2, SeamStyle.Torn, seed);
+                if (style == TearStyle.Fade)
+                {
+                    for (int k = 0; k < depth && k < q.Height; k++)
+                    {
+                        double keep = (k + 0.5) / depth;
+                        int y = far ? q.Height - 1 - k : k;
+                        for (int x = 0; x < q.Width; x++)
+                        {
+                            int i = q.Index(x, y);
+                            for (int c = 0; c < 4; c++) q.Data[i + c] = (byte)Math.Round(q.Data[i + c] * keep);
+                        }
+                    }
+                    return;
+                }
+                var prof = EdgeProfile(q.Width, depth / 2, style, seed + salt, size);
                 for (int x = 0; x < q.Width; x++)
                 {
                     int cut = depth / 2 + 1 + prof[x]; // 1 .. depth+1 rows cleared
@@ -383,6 +541,7 @@ namespace NoCap.Editor
                         int i = q.Index(x, y);
                         q.Data[i] = q.Data[i + 1] = q.Data[i + 2] = q.Data[i + 3] = 0;
                     }
+                    if (!o.Shade) continue;
                     // shade the paper edge a little
                     int ey = far ? q.Height - 1 - cut : cut;
                     if (ey >= 0 && ey < q.Height) { int i = q.Index(x, ey); for (int c = 0; c < 3; c++) q.Data[i + c] = (byte)(q.Data[i + c] * 0.8); }
@@ -397,7 +556,30 @@ namespace NoCap.Editor
                 if ((sides & Sides.Right) != 0) Tear(t, true, 11);
                 p = t.Transpose();
             }
-            return p.ToBitmap();
+            var torn = p.ToBitmap();
+            return o.Shadow ? DropShadow(torn, TornShadow) : torn;
+        }
+
+        /// <summary>The soft shadow Torn edges adds when asked.</summary>
+        internal static ShadowOptions TornShadow => new ShadowOptions { Distance = 5, Blur = 10, Strength = 45 };
+
+        /// <summary>Where the picture's top-left corner lands in <see cref="TornEdges(BitmapSource, TornOptions)"/>'s result.</summary>
+        public static Point TornShift(TornOptions o) => o.Shadow ? ShadowShift(TornShadow) : new Point(0, 0);
+
+        /// <summary>A torn or wavy profile from <see cref="SeamProfile"/>, or a zigzag of straight teeth size px wide.</summary>
+        private static int[] EdgeProfile(int length, int amp, TearStyle style, int seed, int size)
+        {
+            if (style == TearStyle.Wave) return SeamProfile(length, amp, SeamStyle.Wave, seed, size);
+            if (style != TearStyle.Zigzag) return SeamProfile(length, amp, SeamStyle.Torn, seed, size);
+            var o = new int[length];
+            int half = Math.Max(2, size / 2);
+            for (int i = 0; i < length; i++)
+            {
+                int ph = i % (2 * half);
+                double tri = ph < half ? (double)ph / half : 2 - (double)ph / half;   // 0..1..0
+                o[i] = (int)Math.Round(amp * (2 * tri - 1));
+            }
+            return o;
         }
 
         // ---------- helpers ----------

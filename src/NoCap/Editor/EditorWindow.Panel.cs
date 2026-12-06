@@ -9,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using NoCap.Ui;
 
 namespace NoCap.Editor
@@ -744,42 +745,245 @@ namespace NoCap.Editor
             if (d.ShowDialog() == true) ResizeImage(nw, nh);
         }
 
-        private void PromptBorder()
+        // ---------- border, drop shadow and torn edges ----------
+
+        /// <summary>The last choices in the effect dialogs (created with defaults the first time).</summary>
+        internal EffectSettings Effects
         {
-            var d = new OptionsDialog(this, "Border", "Add border", "A solid border around the whole image.");
-            var width = d.AddText("Width", "8", 80, "px");
-            var colour = d.AddText("Colour", ImageOps.Hex(_colour), 120);
-            int w = 0; Color c = _colour;
+            get
+            {
+                var e = _settings.EditorEffects ?? (_settings.EditorEffects = new EffectSettings());
+                if (e.Border == null) e.Border = new BorderOptions();
+                if (e.Shadow == null) e.Shadow = new ShadowOptions();
+                if (e.Torn == null) e.Torn = new TornOptions();
+                return e;
+            }
+        }
+
+        private List<string> SavedColours => _settings.EditorSavedColours ?? (_settings.EditorSavedColours = new List<string>());
+
+        private void SaveSettings() => _saveSettings?.Invoke();
+
+        /// <summary>The finished picture (markup included) scaled to fit the effect dialogs' preview, and the scale used.</summary>
+        private BitmapSource EffectPreviewSource(out double scale)
+        {
+            var full = RenderFinal();
+            scale = Math.Min(1.0, Math.Min(340.0 / full.PixelWidth, 150.0 / full.PixelHeight));
+            if (scale >= 1) return full;
+            var small = new TransformedBitmap(full, new ScaleTransform(scale, scale));
+            small.Freeze();
+            return small;
+        }
+
+        /// <summary>A pixel amount at preview scale: zero stays zero, anything else at least one pixel.</summary>
+        private static int AtScale(int px, double scale) => px <= 0 ? 0 : Math.Max(1, (int)Math.Round(px * scale));
+
+        /// <summary>A whole number from a box for the live preview: the fallback while the box holds something else.</summary>
+        private static int Num(TextBox box, int min, int max, int fallback)
+        {
+            var t = (box.Text ?? "").Trim().TrimEnd('%', 'p', 'x', ' ');
+            return int.TryParse(t, out var v) ? Math.Max(min, Math.Min(max, v)) : fallback;
+        }
+
+        private static string Text(int v) => v.ToString(CultureInfo.InvariantCulture);
+
+        private static readonly string[] SideNames = { "Top", "Bottom", "Left", "Right" };
+        private static readonly Sides[] SideFlags = { Sides.Top, Sides.Bottom, Sides.Left, Sides.Right };
+
+        private static Sides ReadSides(CheckBox[] boxes)
+        {
+            var s = Sides.None;
+            for (int i = 0; i < boxes.Length; i++) if (boxes[i].IsChecked == true) s |= SideFlags[i];
+            return s;
+        }
+
+        private static void SetSides(CheckBox[] boxes, Sides s)
+        {
+            for (int i = 0; i < boxes.Length; i++) boxes[i].IsChecked = (s & SideFlags[i]) != 0;
+        }
+
+        private static readonly string[] BorderPlacements = { "Outside (the picture grows)", "Inside (over the edge)" };
+
+        internal void PromptBorder() => PromptBorder(null);
+
+        /// <summary>The Border dialog. <paramref name="drive"/> (self-test) gets the open dialog and closes it.</summary>
+        internal void PromptBorder(Action<OptionsDialog> drive)
+        {
+            var start = Effects.Border.Copy();
+            var d = new OptionsDialog(this, "Border", "Add border", "A border round the picture. Rounded corners are transparent beyond the curve (PNG keeps them).");
+            var preview = d.AddPreview();
+            var width = d.AddText("Width", Text(start.Width), 80, "px");
+            var colour = d.AddColour("Colour", start.ColourOr(_colour), SavedColours, SaveSettings);
+            var place = d.AddChoice("Placement", BorderPlacements, start.Where == BorderPlacement.Inside ? 1 : 0, 220);
+            var sides = d.AddChecks("Sides", SideNames, SideFlags.Select(f => (start.SideSet & f) != 0).ToArray());
+            var radius = d.AddText("Round corners", Text(start.Radius), 80, "px");
+            var padding = d.AddText("Gap inside", Text(start.Padding), 80, "px");
+            var gapColour = d.AddColour("Gap colour", start.PaddingColourValue, SavedColours, SaveSettings, allowNone: true);
+            void Fill(BorderOptions o)
+            {
+                width.Text = Text(o.Width); colour.Set(o.ColourOr(_colour)); place.SelectedIndex = o.Where == BorderPlacement.Inside ? 1 : 0;
+                SetSides(sides, o.SideSet); radius.Text = Text(o.Radius); padding.Text = Text(o.Padding); gapColour.Set(o.PaddingColourValue);
+            }
+            d.AddFooterButton("Defaults", () => Fill(new BorderOptions { Colour = ImageOps.Hex(_colour) }));
+            var last = start.Copy();
+            BorderOptions Read() => last = new BorderOptions
+            {
+                Width = Num(width, 0, BorderOptions.MaxWidth, last.Width),
+                Colour = ImageOps.Hex(colour.Colour),
+                Placement = place.SelectedIndex == 1 ? "Inside" : "Outside",
+                Sides = (int)ReadSides(sides),
+                Radius = Num(radius, 0, BorderOptions.MaxRadius, last.Radius),
+                Padding = Num(padding, 0, BorderOptions.MaxPadding, last.Padding),
+                PaddingColour = gapColour.Hex,
+            };
+            var small = EffectPreviewSource(out double f);
+            d.Changed += () =>
+            {
+                bool outside = place.SelectedIndex != 1;
+                OptionsDialog.ShowRow(padding, outside); OptionsDialog.ShowRow(gapColour, outside);
+                var o = Read().Copy();
+                o.Width = AtScale(o.Width, f); o.Radius = AtScale(o.Radius, f); o.Padding = AtScale(o.Padding, f);
+                preview.Source = ImageOps.Border(small, o, _colour);
+            };
+            BorderOptions chosen = null;
             d.Validate = () =>
             {
-                c = ImageOps.ParseColour(colour.Text, Colors.Transparent);
-                if (c.A == 0) { colour.Focus(); colour.SelectAll(); return false; }
-                return OptionsDialog.TryInt(width, 1, 400, out w);
+                if (colour.Invalid) { colour.FocusHex(); return false; }
+                if (gapColour.Invalid) { gapColour.FocusHex(); return false; }
+                if (!OptionsDialog.TryInt(width, 0, BorderOptions.MaxWidth, out _) || !OptionsDialog.TryInt(radius, 0, BorderOptions.MaxRadius, out _)
+                    || !OptionsDialog.TryInt(padding, 0, BorderOptions.MaxPadding, out _)) return false;
+                chosen = Read();
+                return true;
             };
-            if (d.ShowDialog() == true) ApplyBorder(c, w);
+            if (!RunEffectDialog(d, drive) || chosen == null) return;
+            _settings.EditorEffects.Border = chosen.Copy();
+            SaveSettings();
+            ApplyBorder(chosen);
         }
 
-        private void PromptShadow()
+        private static readonly string[] ShadowDirections = { "Bottom right", "Bottom", "Bottom left", "Left", "Top left", "Top", "Top right", "Right", "All round (glow)" };
+
+        internal void PromptShadow() => PromptShadow(null);
+
+        internal void PromptShadow(Action<OptionsDialog> drive)
         {
-            var d = new OptionsDialog(this, "Drop shadow", "Add shadow", "A soft shadow below and to the right. The image gets a transparent margin (PNG keeps it).");
-            var offset = d.AddText("Offset", "8", 80, "px");
-            var blur = d.AddText("Softness", "14", 80, "px");
-            var strength = d.AddChoice("Strength", new[] { "Light", "Medium", "Strong" }, 1, 120);
-            int o = 0, b = 0;
-            d.Validate = () => OptionsDialog.TryInt(offset, 0, 200, out o) && OptionsDialog.TryInt(blur, 0, 200, out b);
-            if (d.ShowDialog() == true) ApplyShadow(o, b, strength.SelectedIndex == 0 ? 0.3 : strength.SelectedIndex == 1 ? 0.5 : 0.75);
+            var start = Effects.Shadow.Copy();
+            var d = new OptionsDialog(this, "Drop shadow", "Add shadow", "A soft shadow behind the picture. The picture gets a transparent margin unless you fill it (PNG keeps transparency, JPEG doesn't).");
+            var preview = d.AddPreview();
+            var direction = d.AddChoice("Direction", ShadowDirections, (int)start.Dir, 180);
+            var distance = d.AddText("Distance", Text(start.Distance), 80, "px");
+            var blur = d.AddText("Softness", Text(start.Blur), 80, "px");
+            var strength = d.AddText("Strength", Text(start.Strength), 80, "%");
+            var colour = d.AddColour("Shadow colour", start.ColourValue, SavedColours, SaveSettings);
+            var radius = d.AddText("Round corners", Text(start.Radius), 80, "px");
+            var back = d.AddColour("Fill behind", start.BackgroundValue, SavedColours, SaveSettings, allowNone: true);
+            void Fill(ShadowOptions o)
+            {
+                direction.SelectedIndex = (int)o.Dir; distance.Text = Text(o.Distance); blur.Text = Text(o.Blur); strength.Text = Text(o.Strength);
+                colour.Set(o.ColourValue); radius.Text = Text(o.Radius); back.Set(o.BackgroundValue);
+            }
+            d.AddFooterButton("Defaults", () => Fill(new ShadowOptions()));
+            var last = start.Copy();
+            ShadowOptions Read() => last = new ShadowOptions
+            {
+                Direction = ((ShadowDirection)Math.Max(0, direction.SelectedIndex)).ToString(),
+                Distance = Num(distance, 0, ShadowOptions.MaxDistance, last.Distance),
+                Blur = Num(blur, 0, ShadowOptions.MaxBlur, last.Blur),
+                Strength = Num(strength, 0, 100, last.Strength),
+                Colour = ImageOps.Hex(colour.Colour),
+                Radius = Num(radius, 0, ShadowOptions.MaxRadius, last.Radius),
+                Background = back.Hex,
+            };
+            var small = EffectPreviewSource(out double f);
+            d.Changed += () =>
+            {
+                OptionsDialog.ShowRow(distance, direction.SelectedIndex != (int)ShadowDirection.Glow);
+                var o = Read().Copy();
+                o.Distance = AtScale(o.Distance, f); o.Blur = AtScale(o.Blur, f); o.Radius = AtScale(o.Radius, f);
+                preview.Source = ImageOps.DropShadow(small, o);
+            };
+            ShadowOptions chosen = null;
+            d.Validate = () =>
+            {
+                if (colour.Invalid) { colour.FocusHex(); return false; }
+                if (back.Invalid) { back.FocusHex(); return false; }
+                if (!OptionsDialog.TryInt(distance, 0, ShadowOptions.MaxDistance, out _) || !OptionsDialog.TryInt(blur, 0, ShadowOptions.MaxBlur, out _)
+                    || !OptionsDialog.TryInt(strength, 1, 100, out _) || !OptionsDialog.TryInt(radius, 0, ShadowOptions.MaxRadius, out _)) return false;
+                chosen = Read();
+                return true;
+            };
+            if (!RunEffectDialog(d, drive) || chosen == null) return;
+            _settings.EditorEffects.Shadow = chosen.Copy();
+            SaveSettings();
+            ApplyShadow(chosen);
         }
 
-        private void PromptTorn()
+        private static readonly string[] TearStyles = { "Torn paper", "Wave", "Zigzag", "Fade out" };
+
+        internal void PromptTorn() => PromptTorn(null);
+
+        internal void PromptTorn(Action<OptionsDialog> drive)
         {
+            var start = Effects.Torn.Copy();
             var d = new OptionsDialog(this, "Torn edges", "Tear", "Makes the chosen edges look torn. Torn parts are transparent (PNG keeps them).");
-            var top = d.AddCheck("Top", false);
-            var bottom = d.AddCheck("Bottom", true);
-            var left = d.AddCheck("Left", false);
-            var right = d.AddCheck("Right", false);
-            if (d.ShowDialog() != true) return;
-            var sides = (top.IsChecked == true ? Sides.Top : 0) | (bottom.IsChecked == true ? Sides.Bottom : 0) | (left.IsChecked == true ? Sides.Left : 0) | (right.IsChecked == true ? Sides.Right : 0);
-            ApplyTornEdges(sides);
+            var preview = d.AddPreview();
+            var sides = d.AddChecks("Edges", SideNames, SideFlags.Select(fl => (start.SideSet & fl) != 0).ToArray());
+            var style = d.AddChoice("Edge style", TearStyles, (int)start.StyleValue, 160);
+            var depth = d.AddText("Depth", Text(start.Depth), 80, "px");
+            var size = d.AddText("Tooth size", Text(start.Size), 80, "px");
+            var shade = d.AddCheck("Shade the torn edge", start.Shade);
+            var shadow = d.AddCheck("Add a soft shadow", start.Shadow);
+            int seed = start.Seed;
+            void Fill(TornOptions o)
+            {
+                SetSides(sides, o.SideSet); style.SelectedIndex = (int)o.StyleValue; depth.Text = Text(o.Depth); size.Text = Text(o.Size);
+                shade.IsChecked = o.Shade; shadow.IsChecked = o.Shadow; seed = o.Seed; d.RaiseChanged();
+            }
+            d.AddFooterButton("Tear again", () => { seed++; d.RaiseChanged(); });
+            d.AddFooterButton("Defaults", () => Fill(new TornOptions()));
+            var last = start.Copy();
+            TornOptions Read() => last = new TornOptions
+            {
+                Sides = (int)ReadSides(sides),
+                Style = ((TearStyle)Math.Max(0, style.SelectedIndex)).ToString(),
+                Depth = Num(depth, TornOptions.MinDepth, TornOptions.MaxDepth, last.Depth),
+                Size = Num(size, TornOptions.MinSize, TornOptions.MaxSize, last.Size),
+                Shade = shade.IsChecked == true,
+                Shadow = shadow.IsChecked == true,
+                Seed = seed,
+            };
+            var small = EffectPreviewSource(out double f);
+            d.Changed += () =>
+            {
+                var st = (TearStyle)Math.Max(0, style.SelectedIndex);
+                OptionsDialog.ShowRow(size, st != TearStyle.Fade);
+                shade.Visibility = st == TearStyle.Fade ? Visibility.Collapsed : Visibility.Visible;
+                var o = Read().Copy();
+                o.Depth = Math.Max(TornOptions.MinDepth, AtScale(o.Depth, f)); o.Size = Math.Max(TornOptions.MinSize, AtScale(o.Size, f));
+                preview.Source = o.SideSet == Sides.None && !o.Shadow ? small : ImageOps.TornEdges(small, o);
+            };
+            TornOptions chosen = null;
+            d.Validate = () =>
+            {
+                if (!OptionsDialog.TryInt(depth, TornOptions.MinDepth, TornOptions.MaxDepth, out _) || !OptionsDialog.TryInt(size, TornOptions.MinSize, TornOptions.MaxSize, out _)) return false;
+                chosen = Read();
+                if (chosen.SideSet == Sides.None) { sides[1].Focus(); return false; }
+                return true;
+            };
+            if (!RunEffectDialog(d, drive) || chosen == null) return;
+            _settings.EditorEffects.Torn = chosen.Copy();
+            SaveSettings();
+            ApplyTornEdges(chosen);
+        }
+
+        /// <summary>Shows an effect dialog modally, or (self-test) shows it, lets <paramref name="drive"/> work it and close it.</summary>
+        private static bool RunEffectDialog(OptionsDialog d, Action<OptionsDialog> drive)
+        {
+            if (drive == null) return d.ShowDialog() == true;
+            bool? result = null;
+            d.Closed += (s, e) => result = d.DialogResult;
+            d.Loaded += (s, e) => d.Dispatcher.BeginInvoke(new Action(() => drive(d)), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            return d.ShowDialog() == true || result == true;
         }
 
         private void ShowSendTo(UIElement anchor)

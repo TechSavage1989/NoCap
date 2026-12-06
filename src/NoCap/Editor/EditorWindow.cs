@@ -714,19 +714,40 @@ namespace NoCap.Editor
         public void ApplyBorder(Color colour, int width)
         {
             if (width < 1) return;
-            ReplaceImage(ImageOps.Border(_doc.Image, colour, width), p => new Point(p.X + width, p.Y + width));
+            ApplyBorder(new BorderOptions { Width = width, Colour = ImageOps.Hex(colour) });
         }
 
-        public void ApplyShadow(int offset, int blur, double opacity)
+        public void ApplyBorder(BorderOptions o)
         {
-            ReplaceImage(ImageOps.DropShadow(_doc.Image, offset, blur, opacity), p => new Point(p.X + blur, p.Y + blur));
+            if (o == null || o.Width < 1 && (o.Padding < 1 || o.Where == BorderPlacement.Inside) && o.Radius < 1) return;
+            if (o.SideSet == Sides.None && o.Radius < 1) return;
+            var shift = ImageOps.BorderShift(o);
+            ReplaceImage(ImageOps.Border(_doc.Image, o, _colour), Shifted(shift));
+        }
+
+        public void ApplyShadow(int offset, int blur, double opacity) =>
+            ApplyShadow(new ShadowOptions { Distance = offset, Blur = blur, Strength = (int)Math.Round(opacity * 100) });
+
+        public void ApplyShadow(ShadowOptions o)
+        {
+            if (o == null) return;
+            ReplaceImage(ImageOps.DropShadow(_doc.Image, o), Shifted(ImageOps.ShadowShift(o)));
         }
 
         public void ApplyTornEdges(Sides sides)
         {
             if (sides == Sides.None) return;
-            ReplaceImage(ImageOps.TornEdges(_doc.Image, sides), null);
+            ApplyTornEdges(new TornOptions { Sides = (int)sides });
         }
+
+        public void ApplyTornEdges(TornOptions o)
+        {
+            if (o == null || o.SideSet == Sides.None) return;
+            ReplaceImage(ImageOps.TornEdges(_doc.Image, o), Shifted(ImageOps.TornShift(o)));
+        }
+
+        private static Func<Point, Point> Shifted(Point shift) =>
+            shift.X == 0 && shift.Y == 0 ? (Func<Point, Point>)null : p => new Point(p.X + shift.X, p.Y + shift.Y);
 
         // ---------- tabs ----------
 
