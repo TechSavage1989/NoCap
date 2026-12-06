@@ -41,6 +41,16 @@ Update the README in the same pull request whenever features, workflows, require
 - Keep capture scripts and scratch files out of the repository unless the project already keeps them under `scripts/` or `tests/`.
 - If a source-audit or binary allowlist check exists, it must allow `docs/images/*.png`.
 
+### One look for every window
+
+Every window and dialog of an app uses the same modern look as its main window. This is a standing rule from the owner (2026-12-03), not a preference:
+
+- Build dialogs from the app's shared theme and components, never from bare default controls.
+- Show plain words, never internal field names. The field name may go in a tooltip.
+- On/off choices are chips or styled tick boxes; one-of-a-few choices are segmented buttons.
+- The main buttons sit in a footer that is always visible. Nothing is cut off, and a window does not scroll as a whole page.
+- A change to a window updates its screenshot and its window test in the same pull request.
+
 ## 3. Layout and root
 
 - Keep the root compact: `README.md`, `AGENTS.md`, `DEVELOPMENT_HANDOFF.md`, `CLAUDE.md`, required manifests and build configuration, the license, and small build-entry wrappers only where the workflow needs them. Hidden configuration such as `.github/` stays where it conventionally lives.
@@ -54,6 +64,8 @@ Update the README in the same pull request whenever features, workflows, require
 - Never commit straight to `main`. Use a short-lived branch named for its purpose: `feat/…`, `fix/…`, `docs/…`, `chore/…`, `release/…`.
 - One focused change per pull request. Say what changed and, for visible changes, what to look at.
 - Merge only when the required checks are green; a pending or failed check is not success. **Delete the branch once it is merged**, and don't leave abandoned branches behind. Don't rewrite shared history or force-push.
+- **Never re-run tests that already passed on the same code, data or files.** Reuse the earlier passing result when nothing it covered has changed (for example, a release built from a commit whose tree already passed CI skips the test suite). Re-test only what changed, plus the minimum checks on bytes that signing or packaging changed.
+- **Ship releases, signed ones included, as fast as possible:** build, sign and publish in one pass, without waiting on checks that already passed for the same tree.
 - Follow the project's own versioning and release rules in `AGENTS.md`. Unless those rules say otherwise, **documentation-only or organization-only changes don't bump the version, tag, rebuild or publish anything**. Never overwrite a published release.
 
 ## 5. Agent instruction files
