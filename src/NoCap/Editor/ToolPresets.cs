@@ -22,11 +22,14 @@ namespace NoCap.Editor
         [DataMember(Order = 9)] public string Shape { get; set; }
         [DataMember(Order = 10)] public double Zoom { get; set; }
         [DataMember(Order = 11)] public double Amount { get; set; }   // spotlight dim / highlight strength in %, 0 = the usual
+        [DataMember(Order = 12)] public string Mode { get; set; }     // magnifier: "InPlace"; "" or missing = Callout (v0.1.10 and earlier)
         public ExtensionDataObject ExtensionData { get; set; }
 
         public ToolPreset Copy() => (ToolPreset)MemberwiseClone();
 
         internal Tool Kind => Enum.TryParse(Tool, out Tool t) ? t : Editor.Tool.Select;
+
+        internal MagnifyMode ModeValue => !string.IsNullOrEmpty(Mode) && Enum.TryParse(Mode, out MagnifyMode m) ? m : MagnifyMode.Callout;
 
         internal ShapeKind ShapeValue => Enum.TryParse(Shape, out ShapeKind s) ? s : Kind == Editor.Tool.Callout ? ShapeKind.Rounded : ShapeKind.Ellipse;
 
@@ -41,6 +44,7 @@ namespace NoCap.Editor
             if (a.SupportsShadow) a.Shadow = Shadow;
             if (ToolPresets.UsesShape(k)) a.Shape = ShapeValue;
             if (k == Editor.Tool.Magnify && Zoom > 0) a.Zoom = Zoom;
+            if (k == Editor.Tool.Magnify) a.Mode = ModeValue;
             if (ToolPresets.UsesAmount(k)) a.Amount = Math.Max(0, Amount);
         }
 
@@ -60,6 +64,7 @@ namespace NoCap.Editor
                 Shape = ToolPresets.UsesShape(k) ? a.Shape.ToString() : "",
                 Zoom = k == Editor.Tool.Magnify ? a.Zoom : 0,
                 Amount = ToolPresets.UsesAmount(k) ? a.Amount : 0,
+                Mode = k == Editor.Tool.Magnify && a.Mode != MagnifyMode.Callout ? a.Mode.ToString() : "",
             };
         }
 
@@ -71,7 +76,7 @@ namespace NoCap.Editor
             var p = From(probe);
             return string.Join("|", p.Tool, (p.Colour ?? "").ToUpperInvariant(), p.Stroke.ToString("0.##", CultureInfo.InvariantCulture), (p.Fill ?? "").ToUpperInvariant(),
                 (p.Font ?? "").ToUpperInvariant(), p.FontSize.ToString("0.##", CultureInfo.InvariantCulture), p.Shadow, p.Shape, p.Zoom.ToString("0.##", CultureInfo.InvariantCulture),
-                p.Amount.ToString("0.##", CultureInfo.InvariantCulture));
+                p.Amount.ToString("0.##", CultureInfo.InvariantCulture), p.Mode ?? "");
         }
     }
 
@@ -89,8 +94,9 @@ namespace NoCap.Editor
         public static bool UsesAmount(Tool k) => k == Tool.Spotlight || k == Tool.Highlight;
 
         private static ToolPreset P(Tool t, string name, string colour = "", double stroke = 0, string fill = "", bool shadow = false,
-                                    double fontSize = 0, ShapeKind? shape = null, double zoom = 0, double amount = 0) =>
-            new ToolPreset { Tool = t.ToString(), Name = name, Colour = colour, Stroke = stroke, Fill = fill, Font = "", FontSize = fontSize, Shadow = shadow, Shape = shape?.ToString() ?? "", Zoom = zoom, Amount = amount };
+                                    double fontSize = 0, ShapeKind? shape = null, double zoom = 0, double amount = 0, MagnifyMode mode = MagnifyMode.Callout) =>
+            new ToolPreset { Tool = t.ToString(), Name = name, Colour = colour, Stroke = stroke, Fill = fill, Font = "", FontSize = fontSize, Shadow = shadow, Shape = shape?.ToString() ?? "", Zoom = zoom, Amount = amount,
+                             Mode = mode == MagnifyMode.Callout ? "" : mode.ToString() };
 
         private static readonly Dictionary<Tool, ToolPreset[]> Defaults = new Dictionary<Tool, ToolPreset[]>
         {
@@ -152,11 +158,13 @@ namespace NoCap.Editor
             {
                 P(Tool.Spotlight, "Soft oval", shape: ShapeKind.Ellipse, amount: 40), P(Tool.Spotlight, "Oval", shape: ShapeKind.Ellipse, amount: 60),
                 P(Tool.Spotlight, "Box", shape: ShapeKind.Rectangle, amount: 60), P(Tool.Spotlight, "Dark box", shape: ShapeKind.Rectangle, amount: 80),
+                P(Tool.Spotlight, "Rounded", shape: ShapeKind.Rounded, amount: 60),
             },
             [Tool.Magnify] = new[]
             {
                 P(Tool.Magnify, "2× round", "#E53935", 4, shadow: true, shape: ShapeKind.Ellipse, zoom: 2), P(Tool.Magnify, "3× round", "#E53935", 4, shadow: true, shape: ShapeKind.Ellipse, zoom: 3),
                 P(Tool.Magnify, "2× square", "#1E88E5", 4, shadow: true, shape: ShapeKind.Rectangle, zoom: 2), P(Tool.Magnify, "4× dark", "#212121", 3, shadow: true, shape: ShapeKind.Ellipse, zoom: 4),
+                P(Tool.Magnify, "2× in place", "#FFFFFF", 3, shadow: true, shape: ShapeKind.Ellipse, zoom: 2, mode: MagnifyMode.InPlace),
             },
         };
 
