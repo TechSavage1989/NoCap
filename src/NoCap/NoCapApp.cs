@@ -37,7 +37,7 @@ namespace NoCap
             try
             {
                 if (args.Length >= 3 && args[0] == "--apply-update") return PortableUpdater.ApplyFromHelper(args[1], args[2], args.Skip(3).FirstOrDefault());
-                if (args.Length >= 2 && args[0] == "--self-test") return SelfTest.Run(args[1]);
+                if (args.Length >= 2 && args[0] == "--self-test") return SelfTest.Run(args[1], args.Skip(2).ToArray());
                 // Windows 11 File Explorer menu (Editor/ExplorerCommand.cs, ExplorerPackage.cs): no single-instance lock, no windows
                 if (args.Contains(NoCap.Editor.ExplorerCommandServer.Argument)) return NoCap.Editor.ExplorerCommandServer.Run(args);
                 if (args.Length >= 2 && args[0] == NoCap.Editor.ExplorerPackage.Argument) return NoCap.Editor.ExplorerPackage.RunCommand(args[1]);

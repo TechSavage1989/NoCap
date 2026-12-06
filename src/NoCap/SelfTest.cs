@@ -32,6 +32,42 @@ namespace NoCap
         private static int _passed, _failed;
         private static string _dir;
 
+        /// <summary>
+        /// The core sections every release must pass (James, Dec 6: "Quick set per release"): launch, settings,
+        /// hotkeys, captures, the editor and its basic tools, and the update path. <c>--quick</c> runs these plus any
+        /// sections named with <c>--sections</c>; the full suite runs nightly.
+        /// </summary>
+        internal static readonly string[] QuickSections =
+        {
+            "Settings", "Hotkeys", "Image files", "Editor", "Theme contrast", "Release notes and versions",
+            "Update checks", "Download verification", "Portable update swap", "Capture modes", "Capture overlay",
+            "Editor tools and effects",
+        };
+
+        /// <summary>Null runs every section; otherwise only sections whose name is in the set.</summary>
+        private static HashSet<string> _only;
+
+        /// <summary>
+        /// Arguments after <c>--self-test &lt;dir&gt;</c>: <c>--quick</c> (the core set) and <c>--sections "A;B"</c>
+        /// (exact section names, added to the quick set or run alone).
+        /// </summary>
+        public static int Run(string dir, string[] options)
+        {
+            options = options ?? new string[0];
+            bool quick = options.Contains("--quick");
+            var named = new List<string>();
+            int i = Array.IndexOf(options, "--sections");
+            if (i >= 0 && i + 1 < options.Length)
+                named.AddRange(options[i + 1].Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x.Length > 0));
+            if (quick || named.Count > 0)
+            {
+                _only = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (quick) foreach (var x in QuickSections) _only.Add(x);
+                foreach (var x in named) _only.Add(x);
+            }
+            return Run(dir);
+        }
+
         public static int Run(string dir)
         {
             _dir = Path.GetFullPath(dir);
@@ -40,6 +76,7 @@ namespace NoCap
             try { if (Directory.Exists(profile)) Directory.Delete(profile, true); } catch { }
             AppPaths.RoamingOverride = Path.Combine(profile, "roaming");
             AppPaths.LocalOverride = Path.Combine(profile, "local");
+            if (_only != null) Line("Sections: " + string.Join("; ", _only.OrderBy(x => x)));
             Line("NoCap " + AppPaths.CurrentVersionText + " self-test on " + Environment.OSVersion + ", .NET " + Environment.Version + ", " + DateTime.Now.ToString("u"));
 
             var app = new NoCapApp { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -87,8 +124,12 @@ namespace NoCap
             Section("Round tools from the centre, more shapes, zoom styles", () => TestFocusTools(settings));
             Section("Windows and screenshots", () => TestWindows(app, settings, updates));
 
+            if (_only != null)
+                foreach (var x in _only.Where(x => !SeenSections.Contains(x, StringComparer.OrdinalIgnoreCase)))
+                    Fail("--sections names \"" + x + "\", which isn't a self-test section (names must match exactly)");
             Line("");
             Line(_failed == 0 ? $"PASSED: all {_passed} checks" : $"FAILED: {_failed} of {_passed + _failed} checks");
+            if (_only != null) Line($"({_skippedSections} sections not run: quick set; the full suite runs nightly)");
             File.WriteAllText(Path.Combine(_dir, "self-test.txt"), Report.ToString());
             try { updates.Dispose(); } catch { }
             return _failed == 0 ? 0 : 1;
@@ -108,8 +149,13 @@ namespace NoCap
 
         private static void Line(string s) { Report.AppendLine(s); }
 
+        private static int _skippedSections;
+        private static readonly List<string> SeenSections = new List<string>();
+
         private static void Section(string name, Action body)
         {
+            SeenSections.Add(name);
+            if (_only != null && !_only.Contains(name)) { _skippedSections++; return; }
             Line("");
             Line("== " + name);
             try { body(); }
