@@ -332,7 +332,9 @@ namespace NoCap
             bool wasTopmost = source.Topmost;
             try
             {
-                source.Topmost = true; // above the other test windows; Explorer then goes above it, off to one side
+                // the source must not be topmost: pressing on it activates it, and an active topmost window would jump
+                // above Explorer (the first CI run dropped onto the editor itself). Explorer is made topmost instead.
+                source.Topmost = false;
                 source.Activate();
                 for (int i = 0; i < 5; i++) { Pump(); Thread.Sleep(20); }
                 try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + folder + "\"") { UseShellExecute = false }); }
