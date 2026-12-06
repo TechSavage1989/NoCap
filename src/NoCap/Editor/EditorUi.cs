@@ -184,14 +184,28 @@ namespace NoCap.Editor
     internal sealed class OptionsDialog : Window
     {
         private readonly StackPanel _rows = new StackPanel();
+        private readonly StackPanel _extra = new StackPanel { Orientation = Orientation.Horizontal };
         private readonly Button _ok;
+        private readonly System.Windows.Threading.DispatcherTimer _changeTimer;
+
+        /// <summary>Raised a moment after any field changes (text, choice, tick box, colour), for a live preview.</summary>
+        public event Action Changed;
+
+        /// <summary>Asks for <see cref="Changed"/> soon (several changes close together raise it once).</summary>
+        public void RaiseChanged() { _changeTimer.Stop(); _changeTimer.Start(); }
+
+        /// <summary>Raises <see cref="Changed"/> now (the self-test reads the preview straight after a change).</summary>
+        internal void FlushChanged() { if (!_changeTimer.IsEnabled) return; _changeTimer.Stop(); Changed?.Invoke(); }
+
+        /// <summary>The dialog most recently shown (for the self-test).</summary>
+        internal static OptionsDialog LastOpened { get; private set; }
 
         public OptionsDialog(Window owner, string title, string okText, string summary = null)
         {
             Title = title;
             Style = (Style)Application.Current.Resources["NcWindow"];
             Icon = AppIcons.WindowIcon;
-            Width = 380; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
+            Width = 420; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
             if (owner != null && owner.IsVisible) { Owner = owner; WindowStartupLocation = WindowStartupLocation.CenterOwner; }
             else WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
@@ -204,17 +218,25 @@ namespace NoCap.Editor
                 root.Children.Add(s);
             }
             root.Children.Add(_rows);
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+            var footer = new DockPanel { Margin = new Thickness(0, 16, 0, 0), LastChildFill = false };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+            DockPanel.SetDock(buttons, Dock.Right);
+            DockPanel.SetDock(_extra, Dock.Left);
             var cancel = new Button { Content = "Cancel", IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
             cancel.Click += (s, e) => { DialogResult = false; };
             _ok = new Button { Content = okText, IsDefault = true, Style = (Style)Application.Current.Resources["Nc.Primary"] };
-            _ok.Click += (s, e) => { if (Validate == null || Validate()) DialogResult = true; };
+            _ok.Click += (s, e) => Accept();
             buttons.Children.Add(cancel); buttons.Children.Add(_ok);
-            root.Children.Add(buttons);
+            footer.Children.Add(buttons); footer.Children.Add(_extra);
+            root.Children.Add(footer);
+            _changeTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _changeTimer.Tick += (s, e) => { _changeTimer.Stop(); Changed?.Invoke(); };
             Content = root;
             SourceInitialized += (s, e) => ThemeManager.ApplyTitleBar(this);
+            LastOpened = this;
             Loaded += (s, e) =>
             {
+                Changed?.Invoke();
                 var first = FirstInput(_rows);
                 (first ?? (UIElement)_ok).Focus();
                 if (first is TextBox tb) tb.SelectAll();
@@ -222,6 +244,21 @@ namespace NoCap.Editor
         }
 
         public Func<bool> Validate { get; set; }
+
+        /// <summary>What the OK button does: checks the fields and closes with true when they're good.</summary>
+        internal bool Accept()
+        {
+            if (Validate != null && !Validate()) return false;
+            DialogResult = true;
+            return true;
+        }
+
+        /// <summary>Every field by its label (tick boxes in a row as "Label Name"), for the self-test.</summary>
+        internal readonly Dictionary<string, FrameworkElement> Fields = new Dictionary<string, FrameworkElement>();
+
+        internal Image Preview { get; private set; }
+
+        internal T Field<T>(string label) where T : FrameworkElement => Fields.TryGetValue(label, out var f) ? f as T : null;
 
         private static UIElement FirstInput(DependencyObject d)
         {
@@ -254,8 +291,88 @@ namespace NoCap.Editor
             Grid.SetColumn(host, 1);
             grid.Children.Add(host);
             AutomationProperties.SetName(control, label);
+            Fields[label] = control;
+            Watch(control);
             _rows.Children.Add(grid);
             return control;
+        }
+
+        private void Watch(FrameworkElement control)
+        {
+            if (control is TextBox tb) tb.TextChanged += (s, e) => RaiseChanged();
+            else if (control is ComboBox cb) cb.SelectionChanged += (s, e) => RaiseChanged();
+            else if (control is ToggleButton t) { t.Checked += (s, e) => RaiseChanged(); t.Unchecked += (s, e) => RaiseChanged(); }
+        }
+
+        /// <summary>Any control on a labelled row.</summary>
+        public T AddRow<T>(string label, T control, string suffix = null) where T : FrameworkElement => Row(label, control, suffix);
+
+        /// <summary>A live preview at the top of the form, on a checkerboard so transparent parts show.</summary>
+        public Image AddPreview(double width = 360, double height = 170)
+        {
+            var img = new Image { Stretch = Stretch.Uniform, MaxWidth = width, MaxHeight = height, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, SnapsToDevicePixels = true };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            AutomationProperties.SetName(img, "Preview");
+            var frame = new Border { Height = height + 16, Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 8), Background = Checkerboard(), Child = img, CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1) };
+            frame.SetResourceReference(Border.BorderBrushProperty, "Nc.Line");
+            _rows.Children.Insert(0, frame);
+            Preview = img;
+            return img;
+        }
+
+        private static Brush Checkerboard()
+        {
+            var light = new SolidColorBrush(Color.FromRgb(0xF2, 0xF2, 0xF2)); var dark = new SolidColorBrush(Color.FromRgb(0xD9, 0xD9, 0xD9));
+            var g = new DrawingGroup();
+            g.Children.Add(new GeometryDrawing(light, null, new RectangleGeometry(new Rect(0, 0, 16, 16))));
+            g.Children.Add(new GeometryDrawing(dark, null, new RectangleGeometry(new Rect(0, 0, 8, 8))));
+            g.Children.Add(new GeometryDrawing(dark, null, new RectangleGeometry(new Rect(8, 8, 8, 8))));
+            var b = new DrawingBrush(g) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, 16, 16), ViewportUnits = BrushMappingMode.Absolute, Stretch = Stretch.None };
+            b.Freeze();
+            return b;
+        }
+
+        /// <summary>Tick boxes side by side on one labelled row (e.g. Top, Bottom, Left, Right).</summary>
+        public CheckBox[] AddChecks(string label, string[] names, bool[] values)
+        {
+            var panel = new WrapPanel();
+            var boxes = new CheckBox[names.Length];
+            for (int i = 0; i < names.Length; i++)
+            {
+                boxes[i] = new CheckBox { Content = names[i], IsChecked = values[i], Margin = new Thickness(0, 2, 14, 2), VerticalAlignment = VerticalAlignment.Center };
+                AutomationProperties.SetName(boxes[i], label + " " + names[i]);
+                Fields[label + " " + names[i]] = boxes[i];
+                Watch(boxes[i]);
+                panel.Children.Add(boxes[i]);
+            }
+            Row(label, panel);
+            return boxes;
+        }
+
+        /// <summary>A colour swatch button with its hex value; the button opens NoCap's colour picker. allowNone adds a "None" choice (transparent).</summary>
+        public ColourField AddColour(string label, Color value, List<string> saved, Action savedChanged, bool allowNone = false)
+        {
+            var field = new ColourField(this, label, value, saved, savedChanged, allowNone);
+            Row(label, field);
+            return field;
+        }
+
+        /// <summary>A plain button at the left of the footer (e.g. "Tear again", "Defaults").</summary>
+        public Button AddFooterButton(string text, Action click)
+        {
+            var b = new Button { Content = text, Margin = new Thickness(0, 0, 8, 0) };
+            b.Click += (s, e) => click();
+            AutomationProperties.SetName(b, text);
+            _extra.Children.Add(b);
+            return b;
+        }
+
+        /// <summary>Shows or hides the row that holds a control.</summary>
+        public static void ShowRow(FrameworkElement control, bool visible)
+        {
+            DependencyObject d = control;
+            while (d != null && !(d is Grid g && g.ColumnDefinitions.Count == 2)) d = VisualTreeHelper.GetParent(d) ?? (d as FrameworkElement)?.Parent;
+            if (d is Grid row) row.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         }
 
         public TextBox AddText(string label, string value, double width = 200, string suffix = null) =>
@@ -273,6 +390,8 @@ namespace NoCap.Editor
         {
             var c = new CheckBox { Content = text, IsChecked = value, Margin = new Thickness(0, 6, 0, 2) };
             AutomationProperties.SetName(c, text);
+            Fields[text] = c;
+            Watch(c);
             _rows.Children.Add(c);
             return c;
         }
@@ -294,6 +413,89 @@ namespace NoCap.Editor
                 return false;
             }
             return true;
+        }
+    }
+
+    /// <summary>A swatch button plus a hex box. The button opens <see cref="ColourPickerPopup"/>; typing a hex value works too.</summary>
+    internal sealed class ColourField : StackPanel
+    {
+        private readonly OptionsDialog _dialog;
+        private readonly Border _chip = new Border { Width = 26, Height = 18, CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1) };
+        private readonly TextBox _hex = new TextBox { Width = 96, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        private readonly bool _allowNone;
+        private bool _syncing;
+        private Color _colour;
+
+        public ColourField(OptionsDialog dialog, string label, Color value, List<string> saved, Action savedChanged, bool allowNone)
+        {
+            _dialog = dialog; _allowNone = allowNone;
+            Orientation = Orientation.Horizontal;
+            _chip.SetResourceReference(Border.BorderBrushProperty, "Nc.Line");
+            Button = new Button { Content = _chip, Padding = new Thickness(6, 3, 6, 3), ToolTip = "Choose a colour" };
+            AutomationProperties.SetName(Button, "Choose " + label.ToLowerInvariant());
+            AutomationProperties.SetName(_hex, label + " hex value");
+            Button.Click += (s, e) =>
+            {
+                ColourPickerPopup.Show(Button, _colour.A == 0 ? Colors.White : _colour, saved ?? new List<string>(), savedChanged, c => Set(c), c => Set(c));
+            };
+            _hex.TextChanged += (s, e) =>
+            {
+                if (_syncing) return;
+                var text = _hex.Text.Trim();
+                if (_allowNone && (text.Length == 0 || text.Equals("None", StringComparison.OrdinalIgnoreCase))) { SetCore(Colors.Transparent, false); return; }
+                if (TryParse(text, out var c)) SetCore(c, false);
+            };
+            Children.Add(Button); Children.Add(_hex);
+            if (allowNone)
+            {
+                var none = new Button { Content = "None", Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(8, 3, 8, 3) };
+                AutomationProperties.SetName(none, label + ": none");
+                none.Click += (s, e) => Set(Colors.Transparent);
+                Children.Add(none);
+            }
+            Set(value);
+        }
+
+        public Button Button { get; }
+
+        public Color Colour => _colour;
+
+        /// <summary>The colour as settings keep it: "#RRGGBB" (or "#AARRGGBB"), "" for none.</summary>
+        public string Hex => _colour.A == 0 ? "" : ImageOps.Hex(_colour);
+
+        /// <summary>True when the hex box holds something that isn't a colour.</summary>
+        public bool Invalid
+        {
+            get
+            {
+                var text = _hex.Text.Trim();
+                if (_allowNone && (text.Length == 0 || text.Equals("None", StringComparison.OrdinalIgnoreCase))) return false;
+                return !TryParse(text, out _);
+            }
+        }
+
+        private static bool TryParse(string text, out Color c)
+        {
+            c = Colors.Transparent;
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            try { c = (Color)ColorConverter.ConvertFromString(text.Trim()); return true; } catch { return false; }
+        }
+
+        public void FocusHex() { _hex.Focus(); _hex.SelectAll(); }
+
+        public void Set(Color c) => SetCore(c, true);
+
+        private void SetCore(Color c, bool updateText)
+        {
+            _colour = c;
+            _chip.Background = c.A == 0 ? (Brush)Brushes.Transparent : new SolidColorBrush(c);
+            if (updateText)
+            {
+                _syncing = true;
+                _hex.Text = c.A == 0 && _allowNone ? "None" : ImageOps.Hex(c);
+                _syncing = false;
+            }
+            _dialog.RaiseChanged();
         }
     }
 }
