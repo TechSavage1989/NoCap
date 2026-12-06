@@ -126,7 +126,8 @@ namespace NoCap.Editor
             m.Item("Full screen", () => CaptureFromHere(CaptureAction.FullScreen));
             m.Item("Region after a delay", () => CaptureFromHere(CaptureAction.DelayedRegion));
             m.Item("Scrolling capture", () => CaptureFromHere(CaptureAction.Scrolling));
-            m.Item("Scrolling capture: scroll it yourself", () => CaptureFromHere(CaptureAction.ScrollingManual));
+            var other = NoCap.Capture.CaptureModesTray.OtherScrollAction(_settings);
+            m.Item(HotkeyManager.Describe(other), () => CaptureFromHere(other));
             m.Show();
         }
 

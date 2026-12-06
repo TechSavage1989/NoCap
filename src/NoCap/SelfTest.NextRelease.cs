@@ -93,6 +93,24 @@ namespace NoCap
             Check(CaptureModes.Handles(CaptureAction.ScrollingManual) && HotkeyManager.Describe(CaptureAction.ScrollingManual) != CaptureAction.ScrollingManual.ToString(),
                 "the scroll-it-yourself capture is routed and described");
             Check(CapturePresets.Actions.Contains(CaptureAction.ScrollingManual), "a preset can run it");
+            // v0.1.11: "Scrolling capture" follows your own mouse wheel by default; NoCap scrolling it is a choice
+            var fresh = new AppSettings();
+            Check(!fresh.ScrollsItself && fresh.IsManualScroll(CaptureAction.Scrolling), "scrolling capture is scroll-it-yourself by default");
+            var older = AppSettings.FromJson("{\"Theme\":\"Dark\"}");
+            Check(older != null && !older.ScrollsItself, "settings from an older NoCap get the mouse-wheel default");
+            fresh.ScrollMode = "Auto";
+            Check(fresh.Clone().ScrollsItself && !fresh.IsManualScroll(CaptureAction.Scrolling), "NoCap scrolling it can be chosen and is kept");
+            Check(fresh.IsManualScroll(CaptureAction.ScrollingManual) && !new AppSettings().IsManualScroll(CaptureAction.ScrollingAuto),
+                "the explicit scroll-it-yourself and NoCap-scrolls captures ignore the setting");
+            fresh.ScrollMode = "Sideways";
+            Check(!fresh.ScrollsItself, "an unknown mode means you scroll");
+            Check(CaptureModes.Handles(CaptureAction.ScrollingAuto) && HotkeyManager.Describe(CaptureAction.ScrollingAuto) != CaptureAction.ScrollingAuto.ToString()
+                && CapturePresets.Actions.Contains(CaptureAction.ScrollingAuto) && AppSettings.HoldChoices.Contains(CaptureAction.ScrollingAuto),
+                "the NoCap-scrolls capture is routed, described, and can be a preset or the hold action");
+            Check(CaptureModesTray.OtherScrollAction(new AppSettings()) == CaptureAction.ScrollingAuto && CaptureModesTray.OtherScrollAction(fresh.Clone()) == CaptureAction.ScrollingAuto,
+                "menus offer NoCap scrolling as the other way by default");
+            fresh.ScrollMode = "Auto";
+            Check(CaptureModesTray.OtherScrollAction(fresh) == CaptureAction.ScrollingManual, "and scroll-it-yourself when NoCap scrolls by default");
         }
 
         private static void OutlineAndDim()
