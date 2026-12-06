@@ -280,7 +280,55 @@ namespace NoCap
             }
             catch (Exception ex) { Line("       diagnostics failed: " + ex.Message); }
             finally { try { if (p != null && !p.WaitForExit(15000)) p.Kill(); } catch (Exception) { } }
+            ExplorerServerWithoutIdentity(log);
         }
+
+        /// <summary>Diagnostics: the same COM launch with a copy of NoCap.exe whose manifest has no msix element.</summary>
+        private static void ExplorerServerWithoutIdentity(string log)
+        {
+            string log3 = log + ".plain";
+            bool elevated = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+            var root = elevated ? Registry.LocalMachine : Registry.CurrentUser;
+            string key = @"Software\Classes\CLSID\{" + ExplorerCommand.ClassId + "}";
+            try
+            {
+                string dir = Path.Combine(WorkDir("explorer-menu"), "plain");
+                Directory.CreateDirectory(dir);
+                string copy = Path.Combine(dir, "NoCap.exe");
+                File.Copy(AppPaths.ExecutablePath, copy, true);
+                IntPtr module = GetModuleHandle(null);
+                IntPtr res = FindResource(module, (IntPtr)1, (IntPtr)24);
+                int size = (int)SizeofResource(module, res);
+                var bytes = new byte[size];
+                Marshal.Copy(LockResource(LoadResource(module, res)), bytes, 0, size);
+                string text = System.Text.RegularExpressions.Regex.Replace(Encoding.UTF8.GetString(bytes), "<msix [^>]*/>", "");
+                var plain = Encoding.UTF8.GetBytes(text);
+                ushort lang = 0;
+                EnumResourceLanguages(module, (IntPtr)24, (IntPtr)1, (m, t, n, l, p) => { lang = l; return false; }, IntPtr.Zero);
+                IntPtr h = BeginUpdateResource(copy, false);
+                bool ok = h != IntPtr.Zero && UpdateResource(h, (IntPtr)24, (IntPtr)1, lang, plain, (uint)plain.Length);
+                ok = EndUpdateResource(h, !ok) && ok;
+                Line("       diagnostics: copy without the msix element written: " + ok + " (language " + lang + ")");
+                if (!ok) return;
+                using (var k = root.CreateSubKey(key + @"\LocalServer32"))
+                    k.SetValue("", "\"" + copy + "\" " + ExplorerCommandServer.Argument + " " + ExplorerCommandServer.TestArgument + " \"" + log3 + "\"");
+                Guid clsid = new Guid(ExplorerCommand.ClassId), iid = typeof(IExplorerCommand).GUID;
+                var sw = Stopwatch.StartNew();
+                int hr = CoCreateInstance(ref clsid, IntPtr.Zero, 4, ref iid, out IntPtr ptr);
+                Line("       diagnostics: COM launch of the copy without msix: 0x" + hr.ToString("X8") + " in " + sw.ElapsedMilliseconds + " ms");
+                if (ptr != IntPtr.Zero) Marshal.Release(ptr);
+                Thread.Sleep(500);
+                Line("       diagnostics: its log: " + (File.Exists(log3) ? File.ReadAllText(log3).Trim().Replace(Environment.NewLine, " | ") : "none"));
+            }
+            catch (Exception ex) { Line("       diagnostics (copy) failed: " + ex.Message); }
+            finally { try { root.DeleteSubKeyTree(key, false); } catch (Exception) { } }
+        }
+
+        private delegate bool EnumLangProc(IntPtr module, IntPtr type, IntPtr name, ushort lang, IntPtr param);
+        [DllImport("kernel32.dll")] private static extern bool EnumResourceLanguages(IntPtr module, IntPtr type, IntPtr name, EnumLangProc proc, IntPtr param);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr BeginUpdateResource(string file, bool deleteExisting);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool UpdateResource(IntPtr update, IntPtr type, IntPtr name, ushort lang, byte[] data, uint size);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool EndUpdateResource(IntPtr update, bool discard);
 
         /// <summary><c>NoCap.exe --explorer-package register</c> as the installer runs it: never fails setup.</summary>
         private static void ExplorerMenuInstallerCommand()
