@@ -740,9 +740,13 @@ namespace NoCap.Library
         {
             if (tile.Item == null) return;
             if (!IsSelected(tile.Item)) Select(tile.Item, false, false);
-            var paths = SelectedItems().Select(i => i.Path).Where(File.Exists).ToArray();
-            if (paths.Length == 0) return;
-            CaptureFiles.StartDrag(tile, paths);
+            var items = SelectedItems().Where(i => File.Exists(i.Path)).ToList();
+            if (items.Count == 0) return;
+            // the pressed tile's capture leads (its thumbnail is on the card), and every selected tile fades while it's dragged
+            var lead = items.FirstOrDefault(i => ReferenceEquals(i, tile.Item));
+            if (lead != null) { items.Remove(lead); items.Insert(0, lead); }
+            var dim = items.Select(TileFor).Where(t => t != null).Cast<UIElement>().ToList();
+            CaptureFiles.StartDrag(tile, items.Select(i => i.Path).ToArray(), dim);
         }
 
         private void DeleteSelected()

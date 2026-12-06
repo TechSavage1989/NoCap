@@ -138,6 +138,8 @@ namespace NoCap
                     Check(ran && target.Drops.Count == 1, "a real mouse drag from the recent strip reaches the window (drops: " + target.Drops.Count + ", enters: " + target.Enters + DragSummary() + ")");
                     if (drop.Formats != null) DragFormatChecks(drop, new[] { expected }, "recent strip");
                     Check(CaptureFiles.LastDrag?.Result == DragDropEffects.Copy, "the drag reports a copy (" + CaptureFiles.LastDrag?.Result + ")");
+                    DragCardChecks("recent strip", 1, Path.GetFileName(expected));
+                    Check(Math.Abs(button.Opacity - 1) < 0.001, "the recent capture is back to full strength after the drag (" + button.Opacity + ")");
                     Check(editor.TabCount == tabs, "pressing to drag didn't also open the capture in the editor");
                     Check(File.Exists(expected), "the capture stays where it was (copy, not move)");
                     sw.Restart();
@@ -175,6 +177,8 @@ namespace NoCap
                         Check(ran && target.Drops.Count == drops + 1, "a real mouse drag from a library tile reaches the window (drops: " + (target.Drops.Count - drops) + DragSummary() + ")");
                         if (drop.Formats != null) DragFormatChecks(drop, new[] { first.Path }, "library");
                         Check(CaptureFiles.LastDrag?.Result == DragDropEffects.Copy && File.Exists(first.Path), "the library drag copies and leaves the capture in place");
+                        DragCardChecks("library", 1, Path.GetFileName(first.Path));
+                        Check(Math.Abs(tile.Opacity - 1) < 0.001, "the library tile is back to full strength after the drag (" + tile.Opacity + ")");
 
                         // two selected: both files go
                         var second = library.Results.Skip(1).FirstOrDefault();
@@ -188,6 +192,7 @@ namespace NoCap
                             var two = target.Drops.Count > drops ? target.Drops.Last() : default;
                             Check(two.Files != null && two.Files.Length == 2 && two.Files.Contains(first.Path, StringComparer.OrdinalIgnoreCase) && two.Files.Contains(second.Path, StringComparer.OrdinalIgnoreCase),
                                 "dragging two selected tiles drops both files (" + (two.Files == null ? "no drop" : two.Files.Length + " files") + ")");
+                            DragCardChecks("library, two selected", 2, "2 captures");
                         }
                     }
                 }
@@ -215,6 +220,19 @@ namespace NoCap
                 settings.EditorShowRecent = oldRecent;
                 settings.EditorRecentHeight = oldHeight;
             }
+        }
+
+        /// <summary>v0.1.14: the card that follows the pointer during a real drag, and the faded source.</summary>
+        private static void DragCardChecks(string where, int count, string title)
+        {
+            var d = CaptureFiles.LastDrag;
+            if (d == null) { Fail(where + ": no drag was recorded"); return; }
+            Check(d.PreviewShown && d.PreviewMoves >= 5, where + ": a card with the thumbnail follows the pointer during the drag (" + d.PreviewMoves + " moves)");
+            Check(d.PreviewOffPointer && d.PreviewDistance < 80, where + ": the card rides just off the pointer and never under its tip, so the drop lands where the pointer is (" + Math.Round(d.PreviewDistance) + " px)");
+            Check(d.PreviewAccepted, where + ": over a window that takes the drop, the card says " + DragPreview.CopyText);
+            Check(d.PreviewCount == count && string.Equals(d.PreviewTitle, title, StringComparison.OrdinalIgnoreCase), where + ": the card names what's dragged (\"" + d.PreviewTitle + "\", " + d.PreviewCount + ")");
+            Check(d.PreviewClosed, where + ": the card is gone once the drop is done");
+            Check(d.SourceDimmed, where + ": the dragged thumbnail fades while it's out");
         }
 
         private static string DragPathOf(Button b)
