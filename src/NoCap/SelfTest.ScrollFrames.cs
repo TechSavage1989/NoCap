@@ -228,6 +228,69 @@ namespace NoCap
             small.Add(frames[0]);
             var one = small.SampleTail(240, 400, out int ow, out int oh);
             Check(ow == SfW && oh == SfH && one.SequenceEqual(frames[0]), "scroll frames: a preview never enlarges; one frame shows as it is");
+
+            TestScrollHoverUnderPointer();
+        }
+
+        private const int HvW = 400, HvH = 500, HvItem = 24;
+
+        /// <summary>
+        /// A list whose items are 24 rows tall, each with its own text; the item under the pointer (a screen row) gets a
+        /// blue hover background, as in File Explorer, Outlook or a web page. -1 = no pointer over the list.
+        /// </summary>
+        private static int[] HvFrame(int offset, int pointer)
+        {
+            var px = new int[HvW * HvH];
+            for (int y = 0; y < HvH; y++)
+            {
+                int py = y + offset, item = py / HvItem, r = py % HvItem;
+                bool hover = pointer >= 0 && (pointer + offset) / HvItem == item;
+                for (int x = 0; x < HvW; x++)
+                {
+                    int v = hover ? unchecked((int)0xFFCCE8FF) : SfWhite;
+                    if (r == HvItem - 1) v = SfEdge;
+                    else if (r >= 8 && r < 16 && x >= 20 && x < 120 + item * 37 % 200 && (x + r) % 3 != 0) v = SfUnique(x / 2, py);
+                    px[y * HvW + x] = v;
+                }
+            }
+            return px;
+        }
+
+        /// <summary>v0.1.17: scrolling yourself, the item under the still pointer is highlighted in both views; one wheel notch used to be "jumped too far".</summary>
+        private static void TestScrollHoverUnderPointer()
+        {
+            StitchOptions O() => new StitchOptions { IgnoreRight = 24, AppendWithoutOverlap = false };
+            foreach (int d in new[] { 50, 100, 150 })
+            {
+                var old = new ScrollStitcher(HvW, HvH, O());
+                old.Add(HvFrame(0, 250));
+                var without = old.Add(HvFrame(d, 250));
+                var s = new ScrollStitcher(HvW, HvH, O());
+                s.Add(HvFrame(0, 250), 250);
+                var step = s.Add(HvFrame(d, 250), 250);
+                Check(without.Rejected && !step.Rejected && step.Shift == d,
+                    "scroll hover: a " + d + "-row scroll under a hover highlight lines up once the pointer's rows are left out (shift " + step.Shift + "; without the pointer: " + (without.Rejected ? "rejected" : "shift " + without.Shift) + ")");
+                var r = s.Finish();
+                bool rowsOk = r.Height == HvH + d;
+                var plain = HvFrame(0, -1);
+                for (int y = 0; rowsOk && y < 200; y++)          // well above the pointer: the page as it is
+                    for (int x = 0; x < HvW - 24; x++)
+                        if (r.Pixels[y * HvW + x] != plain[y * HvW + x]) { rowsOk = false; break; }
+                var further = HvFrame(d, -1);
+                for (int y = 300; rowsOk && y < HvH; y++)        // below it: the scrolled view's rows, in place
+                    for (int x = 0; x < HvW - 24; x++)
+                        if (r.Pixels[(y + d) * HvW + x] != further[y * HvW + x]) { rowsOk = false; break; }
+                Check(rowsOk, "scroll hover: after a " + d + "-row scroll the joined picture is the page in order (" + r.Height + " rows)");
+            }
+            var h = new ScrollStitcher(HvW, HvH, O());
+            h.Add(HvFrame(0, 100), 100);
+            Check(h.ChangedOnlyNearPointer(HvFrame(0, 250), 250) && !h.ChangedOnlyNearPointer(HvFrame(48, 250), 250),
+                "scroll hover: moving the pointer to another item is a hover, not a scroll; a scroll is a scroll");
+            var moved = h.Add(HvFrame(48, 250), 250);
+            Check(!moved.Rejected && moved.Shift == 48, "scroll hover: a scroll after the pointer moved still lines up (shift " + moved.Shift + ")");
+            var far = new ScrollStitcher(HvW, HvH, O());
+            far.Add(HvFrame(0, 250), 250);
+            Check(far.Add(HvFrame(1000, 250), 250).Rejected, "scroll hover: a real jump with no overlap is still refused, pointer or not");
         }
     }
 }
