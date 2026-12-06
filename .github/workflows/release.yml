@@ -85,14 +85,6 @@ jobs:
               core.setFailed(`Release ${process.env.TAG} already exists; it is never replaced.`);
             } catch (e) { if (e.status !== 404) throw e; }
 
-      - name: Build
-        run: |
-          $version = '${{ steps.ver.outputs.version }}'
-          dotnet build "$env:PROJECT" -c Release -nologo -warnaserror -p:Version=$version
-          if ($LASTEXITCODE -ne 0) { throw "build failed" }
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item src/NoCap/bin/Release/net48/NoCap.exe dist/
-
       - name: Sign in to Azure with the Azure CLI (where it's installed)
         if: steps.ver.outputs.az == 'true'
         uses: azure/login@v2
@@ -101,14 +93,48 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      # Windows 11 File Explorer menu: NoCap's sparse package, signed with the same certificate as NoCap.exe and
+      # built into it (not a release asset). Its Publisher must be the certificate's subject exactly, so the
+      # signatures are checked against installer/sparse/AppxManifest.xml and src/NoCap/app.manifest and the run
+      # stops on any difference.
+      - name: Pack the File Explorer package
+        id: sparse
+        run: |
+          . scripts/ci/tools.ps1
+          $id = New-SparsePackage '${{ steps.ver.outputs.version }}' "$env:RUNNER_TEMP\sparse\NoCap.ExplorerMenu.msix"
+          Add-Content -Path $env:GITHUB_OUTPUT -Encoding ascii -Value "publisher=$($id.Publisher)"
+
+      - name: Sign the File Explorer package
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          NOCAP_AZ_LOGGED_IN: ${{ steps.ver.outputs.az }}
+          PUBLISHER: ${{ steps.sparse.outputs.publisher }}
+        run: |
+          . scripts/ci/tools.ps1
+          $msix = "$env:RUNNER_TEMP\sparse\NoCap.ExplorerMenu.msix"
+          Invoke-Sign $msix
+          Assert-Signer $msix $env:PUBLISHER
+          Assert-PackagePublisher $msix $env:PUBLISHER
+
+      - name: Build
+        run: |
+          $version = '${{ steps.ver.outputs.version }}'
+          dotnet build "$env:PROJECT" -c Release -nologo -warnaserror -p:Version=$version "-p:SparsePackage=$env:RUNNER_TEMP\sparse\NoCap.ExplorerMenu.msix"
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item src/NoCap/bin/Release/net48/NoCap.exe dist/
+
       - name: Sign NoCap.exe
         env:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           NOCAP_AZ_LOGGED_IN: ${{ steps.ver.outputs.az }}
+          PUBLISHER: ${{ steps.sparse.outputs.publisher }}
         run: |
           . scripts/ci/tools.ps1
           Invoke-Sign dist/NoCap.exe
+          Assert-Signer dist/NoCap.exe $env:PUBLISHER   # Windows gives NoCap.exe the package identity only when they match
 
       - name: Build the installer around the signed NoCap.exe
         run: |

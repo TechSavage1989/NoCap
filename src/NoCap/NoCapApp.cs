@@ -38,6 +38,9 @@ namespace NoCap
             {
                 if (args.Length >= 3 && args[0] == "--apply-update") return PortableUpdater.ApplyFromHelper(args[1], args[2], args.Skip(3).FirstOrDefault());
                 if (args.Length >= 2 && args[0] == "--self-test") return SelfTest.Run(args[1]);
+                // Windows 11 File Explorer menu (Editor/ExplorerCommand.cs, ExplorerPackage.cs): no single-instance lock, no windows
+                if (args.Contains(NoCap.Editor.ExplorerCommandServer.Argument)) return NoCap.Editor.ExplorerCommandServer.Run(args);
+                if (args.Length >= 2 && args[0] == NoCap.Editor.ExplorerPackage.Argument) return NoCap.Editor.ExplorerPackage.RunCommand(args[1]);
                 // self-test hook: a "new version" that dies on startup, to prove the helper rolls back
                 if (args.Contains("--updated") && Environment.GetEnvironmentVariable("NOCAP_SELFTEST_FAIL_START") == "1") return 3;
 
@@ -96,6 +99,8 @@ namespace NoCap
             StartHoldKeys();
             StartupRegistration.Sync(Settings.StartWithWindows);
             NoCap.Editor.ExplorerVerb.RefreshIcon(AppPaths.ExecutablePath); // an entry from an earlier NoCap gets the editor icon
+            NoCap.Editor.ExplorerPackage.SyncAtStart(AppPaths.ExecutablePath); // Windows 11: the short-menu entry follows the classic one
+            Exit += (s, e) => NoCap.Editor.ExplorerPackage.FinishAtExit();
 
             // second launches ask this instance to show its settings
             var listener = new Thread(() =>
