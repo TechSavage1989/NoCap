@@ -25,7 +25,58 @@ namespace NoCap
             TestPickerListView(View: "LargeIcon");
             TestPickerListView(View: "Details");
             TestPickerDesktopIcons();
+            TestPickerSeveral();
             TestPickerMenu(settings);
+        }
+
+        // ---------- v0.1.26: Ctrl or Shift picks several items in the ordinary region picker ----------
+
+        private static void TestPickerSeveral()
+        {
+            try
+            {
+                using (var frozen = ScreenCapture.CaptureVirtualScreen(out var vb))
+                using (var picker = new RegionSelector(frozen, vb, false))
+                {
+                    picker.Show();
+                    Pump();
+                    int w = Math.Min(vb.Width, 900), h = Math.Min(vb.Height, 600);
+                    var a = new Rectangle(w / 10, h / 10, w / 5, h / 5);
+                    var b = new Rectangle(w / 2, h / 10, w / 5, h / 5);
+                    var c = new Rectangle(w / 10, h / 2, w / 5, h / 5);
+                    void Drag(Rectangle r, bool add) => picker.TestDrag(r.Location, new Point(r.Right - 1, r.Bottom - 1), add);   // the end pixel is inside
+                    Drag(a, true);
+                    Check(picker.Picked.Count == 1 && picker.Picked[0] == a && picker.Visible && picker.DialogResult == System.Windows.Forms.DialogResult.None,
+                        "a Ctrl or Shift drag adds the area and keeps the picker open (" + picker.Picked.Count + " picked)");
+                    Drag(b, true);
+                    Check(picker.Picked.Count == 2, "a second Ctrl or Shift drag adds another (" + picker.Picked.Count + ")");
+                    Drag(a, true);
+                    Check(picker.Picked.Count == 1 && picker.Picked[0] == b, "Ctrl or Shift on an item already picked drops it again, like File Explorer");
+                    Drag(a, true);
+                    Drag(c, false);
+                    var bounds = Rectangle.Union(Rectangle.Union(a, b), c);
+                    Check(picker.DialogResult == System.Windows.Forms.DialogResult.OK && picker.SelectedRegions.Count == 3,
+                        "a plain drag adds the last one and takes all three (" + picker.SelectedRegions.Count + " areas)");
+                    Check(picker.SelectedImage != null && picker.SelectedImage.Width == bounds.Width && picker.SelectedImage.Height == bounds.Height,
+                        "the picture spans every picked area (" + picker.SelectedImage?.Width + " × " + picker.SelectedImage?.Height + ", want " + bounds.Width + " × " + bounds.Height + ")");
+                    if (picker.SelectedImage != null)
+                    {
+                        var gap = new Point(b.X + 2 - bounds.X, c.Y + 2 - bounds.Y);   // inside the box, outside every area
+                        var px = picker.SelectedImage.GetPixel(gap.X, gap.Y);
+                        Check(px.R == 255 && px.G == 255 && px.B == 255, "the space between picked items is plain white (" + px + ")");
+                    }
+                }
+                using (var frozen = ScreenCapture.CaptureVirtualScreen(out var vb))
+                using (var picker = new RegionSelector(frozen, vb, false) { AllowMulti = false })
+                {
+                    picker.Show();
+                    Pump();
+                    picker.TestDrag(new Point(20, 20), new Point(119, 89), add: true);
+                    Check(picker.DialogResult == System.Windows.Forms.DialogResult.OK && picker.SelectedRegions.Count == 1 && picker.SelectedImage?.Width == 100,
+                        "where only one area makes sense (scrolling, recording) Ctrl or Shift doesn't collect: the drag is taken at once");
+                }
+            }
+            catch (Exception ex) { Fail("picking several items: " + ex); }
         }
 
         // ---------- the picture's own shapes ----------
@@ -399,6 +450,12 @@ $f.Add_Shown({
                     picker.TestWheel(+1);
                     Check(picker.Highlighted != null && picker.Highlighted.IsScreen, "one wheel turn up takes the whole screen");
                     picker.TestWheel(-1);
+                    var iconClient = new Rectangle(free.Bounds.X - vb.X, free.Bounds.Y - vb.Y, free.Bounds.Width, free.Bounds.Height);
+                    picker.TestClick(centre, add: true);
+                    Check(picker.Picked.Count == 1 && picker.Picked[0] == Rectangle.Intersect(iconClient, new Rectangle(0, 0, frozen.Width, frozen.Height)) && picker.Visible,
+                        "Ctrl+click on a desktop icon picks it and keeps the picker open for more (" + picker.Picked.Count + ")");
+                    picker.TestClick(centre, add: true);
+                    Check(picker.Picked.Count == 0, "a second Ctrl+click on the same icon drops it");
                     picker.TestClick(centre);
                     Check(picker.SelectedRegion == free.Bounds, "a click captures the icon with its label (" + picker.SelectedRegion + ")");
                 }

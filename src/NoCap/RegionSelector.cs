@@ -19,7 +19,9 @@ namespace NoCap
     /// parent element, Shift+Tab or wheel down back toward the child; Space or W switches to whole windows only. Arrow
     /// keys nudge the pointer by a pixel (Shift: 10), Enter starts or ends a selection, Esc cancels, right-click (or
     /// the menu key) opens a menu of other captures.
-    /// Ctrl+drag (or <see cref="PickerMode.Multi"/>) collects several areas: Enter finishes, Backspace removes the last.
+    /// Ctrl or Shift with a click or drag (or <see cref="PickerMode.Multi"/>) collects several items and areas: a second
+    /// Ctrl/Shift+click on a picked item drops it again, a plain click or drag adds one more and finishes, Enter finishes,
+    /// Backspace removes the last.
     /// <see cref="PickerMode.Fixed"/> shows a frame of <see cref="FixedSize"/> that follows the pointer; click to take it.
     /// Works in physical pixels, so mixed-DPI monitors line up.
     /// </summary>
@@ -43,7 +45,7 @@ namespace NoCap
         private readonly bool _magnifier;
         private bool _windowMode;
         private bool _dragging;
-        private bool _dragCtrl;
+        private bool _dragAdd;   // Ctrl or Shift was down when this click or drag began: add to the picked set
         private Point _dragStart;
         private Point _cursor;
 
@@ -86,7 +88,7 @@ namespace NoCap
         public Size FixedSize { get; set; } = new Size(1280, 720);
         /// <summary>Multi-area result: gaps transparent (true) or white (false).</summary>
         public bool MultiTransparent { get; set; }
-        /// <summary>Ctrl+drag in region mode collects several areas.</summary>
+        /// <summary>Ctrl/Shift+click or drag in region mode collects several items and areas.</summary>
         public bool AllowMulti { get; set; } = true;
         /// <summary>Look inside windows with UI Automation (falls back to child windows when that finds nothing).</summary>
         public bool UseAutomation { get; set; } = true;
@@ -281,7 +283,7 @@ namespace NoCap
                     if (Mode == PickerMode.Fixed) FinishFixed();
                     else if (!_dragging && _multi.Count > 0 && !e.Control) FinishMulti();
                     else if (_dragging) EndDrag(_cursor);
-                    else { _dragCtrl = e.Control; BeginDrag(_cursor, keepCtrl: true); }
+                    else { _dragAdd = e.Control || e.Shift; BeginDrag(_cursor, keepAdd: true); }
                     break;
                 default: return;
             }
@@ -297,15 +299,26 @@ namespace NoCap
             UpdateCursor(p);
         }
 
-        private void BeginDrag(Point p, bool keepCtrl = false)
+        private void BeginDrag(Point p, bool keepAdd = false)
         {
-            if (!keepCtrl) _dragCtrl = (ModifierKeys & Keys.Control) != 0;
+            if (!keepAdd) _dragAdd = AddKeyHeld();
             _dragging = true;
             _dragStart = p;
             UpdateCursor(p, force: true);
         }
 
-        private bool Collecting => Mode == PickerMode.Multi || (Mode == PickerMode.Region && AllowMulti && (_dragCtrl || _multi.Count > 0));
+        private bool Collecting => Mode == PickerMode.Multi || (Mode == PickerMode.Region && AllowMulti && (_dragAdd || _multi.Count > 0));
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vk);
+
+        /// <summary>Ctrl or Shift is down now. The keyboard as it is, not only as this window saw it: Ctrl pressed before
+        /// the picker took the focus still counts.</summary>
+        private static bool AddKeyHeld()
+        {
+            if ((ModifierKeys & (Keys.Control | Keys.Shift)) != 0) return true;
+            try { return (GetAsyncKeyState(0x11) & 0x8000) != 0 || (GetAsyncKeyState(0x10) & 0x8000) != 0; }
+            catch (Exception) { return false; }
+        }
 
         private void EndDrag(Point p)
         {
@@ -324,7 +337,14 @@ namespace NoCap
             rect.Intersect(new Rectangle(0, 0, _frozen.Width, _frozen.Height));
             if (Collecting)
             {
-                if (rect.Width >= 1 && rect.Height >= 1) _multi.Add(rect);
+                if (rect.Width >= 1 && rect.Height >= 1)
+                {
+                    int at = _multi.IndexOf(rect);
+                    if (at < 0) _multi.Add(rect);
+                    else if (_dragAdd || Mode == PickerMode.Multi) _multi.RemoveAt(at);   // picked again: drop it, like Ctrl+click in File Explorer
+                }
+                // In region mode a click or drag without Ctrl or Shift is the last one: take everything picked so far.
+                if (Mode == PickerMode.Region && !_dragAdd && _multi.Count > 0) { FinishMulti(); return; }
                 UpdateCursor(p, force: true);
                 Invalidate();
                 return;
@@ -960,9 +980,11 @@ namespace NoCap
                 return $"{FixedSize.Width} × {FixedSize.Height} · click to capture · Tab changes the size · arrows nudge";
             if (sel.IsEmpty)
             {
-                if (Collecting) return _multi.Count == 0 ? "Drag areas to add them · Enter finishes" : $"{_multi.Count} area{(_multi.Count == 1 ? "" : "s")} · drag to add · Enter finishes · Backspace removes the last";
+                if (Collecting) return _multi.Count == 0 ? "Click items or drag areas to add them · Enter finishes" : Mode == PickerMode.Region
+                    ? $"{_multi.Count} picked · Ctrl+click adds or removes · a plain click adds the last · Enter finishes"
+                    : $"{_multi.Count} area{(_multi.Count == 1 ? "" : "s")} · click or drag to add · Enter finishes · Backspace removes the last";
                 if (!string.IsNullOrEmpty(Prompt)) return Prompt;
-                return _windowMode ? "Window mode · Space for elements" : "Drag a region · title bar takes the window, inside takes its content · wheel or Tab for bigger or smaller parts · Space for windows";
+                return _windowMode ? "Window mode · Space for elements" : "Drag a region or click what's highlighted · wheel for bigger or smaller parts · Space for windows · Ctrl+click picks several";
             }
             string size = $"{sel.Width} × {sel.Height}";
             if (_dragging) return size;
@@ -970,7 +992,7 @@ namespace NoCap
             string what = h == null ? "" : !string.IsNullOrEmpty(h.Label) ? h.Label : (h.Title ?? "");
             if (h != null && h.IsTopLevel && !string.IsNullOrEmpty(h.Title)) what = "Window: " + h.Title;
             string level = _chain.Count > 1 ? $"  ({_chainIndex + 1}/{_chain.Count})" : "";
-            string more = Collecting ? $" · {_multi.Count} picked, Enter finishes" : "";
+            string more = Collecting ? (_multi.Contains(sel) ? $" · picked ({_multi.Count}), Ctrl+click removes" : $" · {_multi.Count} picked, Enter finishes") : "";
             return size + (what.Length == 0 ? "" : "  " + Trim(what, 44)) + level + more;
         }
 
@@ -1018,6 +1040,11 @@ namespace NoCap
         internal void TestMove(Point client) => UpdateCursor(client);
         internal void TestWheel(int delta) => WalkChain(delta > 0 ? -1 : 1);
         internal void TestClick(Point client) { BeginDrag(client); EndDrag(client); }
+        /// <summary>A click with Ctrl or Shift held (add: true) or without (add: false), whatever the keyboard says.</summary>
+        internal void TestClick(Point client, bool add) { _dragAdd = add; BeginDrag(client, keepAdd: true); EndDrag(client); }
+        internal IReadOnlyList<Rectangle> Picked => _multi;
+        /// <summary>A drag from a to b (client coordinates) with Ctrl or Shift held (add: true) or without.</summary>
+        internal void TestDrag(Point a, Point b, bool add) { _dragAdd = add; BeginDrag(a, keepAdd: true); EndDrag(b); }
         internal Color BackPixel(int x, int y) => _back.Pixel(x, y);
         internal ElementTree ProbeTree => _probe?.Tree;
         internal Point ChainPoint => _chainPoint;
