@@ -1,7 +1,7 @@
 name: Install VC++ runtime on BUILDVM01
 
-# One-off: installs the Microsoft Visual C++ x64 runtime that the signing tool
-# needs on BUILDVM01 (runners carry the buildvm label). Runs only from this branch.
+# One-off diagnostic: can the signing tool's native parts load on BUILDVM01
+# (no admin, no VC++ runtime) from an app-local copy of the runtime?
 on:
   push:
     branches: ['claude/project-thread-iy5e8g']
@@ -11,31 +11,61 @@ on:
 permissions:
   contents: read
 
+env:
+  SIGN_TOOL_VERSION: '0.9.1-beta.25278.1'
+
 jobs:
-  install:
+  probe:
     runs-on: [self-hosted, buildvm]
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         shell: powershell
     steps:
-      - name: Install and verify
+      - uses: actions/setup-dotnet@v4
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}\dotnet
+        with:
+          dotnet-version: '8.0.x'
+      - name: Extract runtime without admin
         run: |
           $ErrorActionPreference = 'Stop'
-          $dll = Join-Path $env:WINDIR 'System32\vcruntime140_1.dll'
-          $id = [Security.Principal.WindowsIdentity]::GetCurrent()
-          $admin = (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-          Write-Host "Runner $env:RUNNER_NAME on $env:COMPUTERNAME as $($id.Name), admin=$admin"
-          if (Test-Path $dll) { Write-Host "Already installed: $((Get-Item $dll).VersionInfo.FileVersion)"; exit 0 }
+          Write-Host "System32 vcruntime140_1: $(Test-Path "$env:WINDIR\System32\vcruntime140_1.dll")"
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
           $exe = Join-Path $env:RUNNER_TEMP 'vc_redist.x64.exe'
           Invoke-WebRequest 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $exe -UseBasicParsing
           $sig = Get-AuthenticodeSignature $exe
-          Write-Host "Signed by: $($sig.SignerCertificate.Subject) ($($sig.Status))"
-          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "Download isn't signed by Microsoft" }
-          $log = Join-Path $env:RUNNER_TEMP 'vcredist.log'
-          $p = Start-Process $exe -ArgumentList '/install', '/quiet', '/norestart', '/log', "`"$log`"" -Wait -PassThru
-          Write-Host "Installer exit code: $($p.ExitCode)"
-          if (Test-Path $log) { Get-Content $log -Tail 40 | Out-Host }
-          if (Test-Path $dll) { Write-Host "Installed: $((Get-Item $dll).VersionInfo.FileVersion)" }
-          else { throw "Not installed (exit $($p.ExitCode), admin=$admin)" }
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "not Microsoft-signed" }
+          $lay = Join-Path $env:RUNNER_TEMP 'vclayout'
+          $p = Start-Process $exe -ArgumentList '/layout', "`"$lay`"", '/quiet', '/norestart' -Wait -PassThru
+          Write-Host "layout exit $($p.ExitCode)"
+          Get-ChildItem $lay -Recurse | ForEach-Object { Write-Host "  $($_.FullName) $($_.Length)" }
+          $out = Join-Path $env:RUNNER_TEMP 'vcadmin'
+          foreach ($msi in Get-ChildItem $lay -Recurse -Filter *.msi) {
+            $p = Start-Process msiexec.exe -ArgumentList '/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$out`"" -Wait -PassThru
+            Write-Host "admin extract $($msi.Name): $($p.ExitCode)"
+          }
+          $rt = Join-Path $env:RUNNER_TEMP 'vcrt'
+          New-Item -ItemType Directory -Force $rt | Out-Null
+          Get-ChildItem $out -Recurse -Include vcruntime140*.dll, msvcp140*.dll, concrt140.dll | ForEach-Object { Write-Host "  found $($_.FullName)"; if ($_.FullName -notmatch 'SysWOW64|\\x86\\') { Copy-Item $_.FullName $rt -Force } }
+          Get-ChildItem $rt | ForEach-Object { Write-Host "  vcrt: $($_.Name) $($_.VersionInfo.FileVersion)" }
+      - name: Probe signing tool native DLLs
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'sign-tool'
+          dotnet tool install sign --tool-path $dir --version $env:SIGN_TOOL_VERSION | Out-Host
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string p);'
+          $natives = Get-ChildItem $dir -Recurse -Filter *.dll | Where-Object { $_.FullName -match '\\(x64|win-x64|native)\\' -or -not (& { try { [Reflection.AssemblyName]::GetAssemblyName($_.FullName) | Out-Null; $true } catch { $false } }) }
+          $script = Join-Path $env:RUNNER_TEMP 'probe.ps1'
+          @'
+          param($list)
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string p);'
+          foreach ($f in Get-Content $list) { $h = [W.K]::LoadLibraryW($f); $e = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); Write-Host ("  {0} {1}" -f $(if ($h -ne [IntPtr]::Zero) {'OK  '} else {"FAIL($e)"}), $f) }
+          '@ | Set-Content $script
+          $list = Join-Path $env:RUNNER_TEMP 'natives.txt'
+          $natives | Where-Object { $_.FullName -notmatch '\\x86\\|arm64' } | ForEach-Object { $_.FullName } | Set-Content $list
+          Write-Host "--- without app-local runtime"
+          powershell -NoProfile -File $script $list
+          Write-Host "--- with app-local runtime on PATH"
+          $env:PATH = (Join-Path $env:RUNNER_TEMP 'vcrt') + ';' + $env:PATH
+          powershell -NoProfile -File $script $list
