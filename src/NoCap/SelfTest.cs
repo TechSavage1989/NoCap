@@ -82,6 +82,7 @@ namespace NoCap
             Section("Scrolling capture: fixed parts once, live preview", () => TestScrolling(settings));
             Section("Shortcuts ahead of every app, hotkey notes, tray order, shortcut icons", () => TestShortcutFixes(settings));
             Section("Windows 11 File Explorer menu", () => TestExplorerMenu(settings));
+            Section("Round tools from the centre, more shapes, zoom styles", () => TestFocusTools(settings));
             Section("Windows and screenshots", () => TestWindows(app, settings, updates));
 
             Line("");

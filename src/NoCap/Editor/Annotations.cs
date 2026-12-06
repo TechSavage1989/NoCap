@@ -13,8 +13,12 @@ namespace NoCap.Editor
     // Values are stored by name in project files; append new tools at the end.
     internal enum Tool { Select, Arrow, Line, Rectangle, Ellipse, Highlight, Text, Step, Pixelate, Crop, Pen, Callout, Blur, Spotlight, Magnify, Stamp, Eyedropper, CutOut }
 
-    /// <summary>Outline of a callout, spotlight or magnifier.</summary>
-    internal enum ShapeKind { Rounded, Rectangle, Ellipse }
+    /// <summary>Outline of a callout, spotlight or magnifier. Stored by name; append new shapes at the end.</summary>
+    internal enum ShapeKind { Rounded, Rectangle, Ellipse, Freeform }
+
+    /// <summary>How a magnifier shows its area. Callout (the look before v0.1.11, and the default for older projects): an outline on the area
+    /// joined to a loupe beside it. In place: the area is enlarged where it sits, with no connector.</summary>
+    internal enum MagnifyMode { Callout, InPlace }
 
     /// <summary>One markup item, stored in image pixel coordinates so export is exact at any zoom.</summary>
     internal sealed class Annotation
@@ -34,6 +38,8 @@ namespace NoCap.Editor
         public Point Tail;                        // callout tail tip
         public ShapeKind Shape;                   // callout, spotlight and magnifier outline
         public Point Source;                      // magnifier: centre of the area that is enlarged
+        public MagnifyMode Mode;                  // magnifier: callout (default, as before v0.1.11) or in place
+        public List<Point> Outline;               // freeform spotlight / magnifier: the lasso, 0..1 inside the shape's box (null = none)
         public double Zoom = 2;                   // magnifier zoom
         public double Amount;                     // spotlight dim / highlight strength in %, 0 = the usual
         public string StampId = "";
@@ -49,6 +55,7 @@ namespace NoCap.Editor
         {
             var c = (Annotation)MemberwiseClone();
             if (Points != null) c.Points = new List<Point>(Points);
+            if (Outline != null) c.Outline = new List<Point>(Outline);
             return c;
         }
 
@@ -64,7 +71,7 @@ namespace NoCap.Editor
         {
             var s = Source;
             Offset(v);
-            if (Kind == Tool.Magnify) Source = s;
+            if (Kind == Tool.Magnify && Mode == MagnifyMode.Callout) Source = s;
         }
 
         /// <summary>Maps every point through f (rotate, flip, resize the image).</summary>
@@ -78,9 +85,12 @@ namespace NoCap.Editor
                 A += shift; B += shift;
                 return;
             }
+            // a freeform outline is kept relative to the box: map it through the old box and measure it again in the new one (rotate and flip turn it too)
+            var outline = Outline != null && Outline.Count > 2 ? MapOutline(Outline, Box).Select(f).ToList() : null;
             A = f(A); B = f(B); Tail = f(Tail); Source = f(Source);
             if (Points != null) for (int i = 0; i < Points.Count; i++) Points[i] = f(Points[i]);
             if (IsBoxed) { var r = new Rect(A, B); A = r.TopLeft; B = r.BottomRight; }
+            if (outline != null) Outline = NormaliseOutline(outline, out _);
         }
 
         public bool IsBoxed => Kind != Tool.Arrow && Kind != Tool.Line && Kind != Tool.Text && Kind != Tool.Step && Kind != Tool.Pen;
@@ -195,7 +205,8 @@ namespace NoCap.Editor
             {
                 double z = Math.Max(1, Zoom);
                 var b = Box;
-                return new Rect(Source.X - b.Width / z / 2, Source.Y - b.Height / z / 2, b.Width / z, b.Height / z);
+                var c = Mode == MagnifyMode.InPlace ? Centre(b) : Source; // in place: the area under the loupe's own centre
+                return new Rect(c.X - b.Width / z / 2, c.Y - b.Height / z / 2, b.Width / z, b.Height / z);
             }
         }
 
@@ -264,7 +275,7 @@ namespace NoCap.Editor
                     return new Path
                     {
                         Fill = Frozen(Color.FromArgb(Percent(Amount, 0x99), 0, 0, 0)), IsHitTestVisible = false,
-                        Data = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0, 0, baseImage.PixelWidth, baseImage.PixelHeight)), ShapeGeometry(Box, Shape)),
+                        Data = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0, 0, baseImage.PixelWidth, baseImage.PixelHeight)), ShapeIn(Box)),
                     };
                 case Tool.Magnify:
                     return RenderMagnifier(baseImage, brush);
@@ -325,21 +336,26 @@ namespace NoCap.Editor
             var box = Box; var src = SourceRect;
             double t = Math.Max(1, Stroke / 2);
 
-            // connector from the magnified area to the loupe, then the area's outline
-            var c1 = Centre(src); var c2 = Centre(box);
-            var dir = c2 - c1;
-            if (dir.Length > 1)
+            if (Mode == MagnifyMode.Callout)
             {
-                var p1 = EdgePoint(src, dir); var p2 = EdgePoint(box, -dir);
-                if ((p2 - c1).Length > (p1 - c1).Length)
-                    host.Children.Add(new Line { X1 = p1.X, Y1 = p1.Y, X2 = p2.X, Y2 = p2.Y, Stroke = brush, StrokeThickness = t, StrokeDashArray = new DoubleCollection { 3, 2 } });
+                // connector from the magnified area to the loupe, then the area's outline
+                var c1 = Centre(src); var c2 = Centre(box);
+                var dir = c2 - c1;
+                if (dir.Length > 1)
+                {
+                    var p1 = EdgePoint(src, dir); var p2 = EdgePoint(box, -dir);
+                    if ((p2 - c1).Length > (p1 - c1).Length)
+                        host.Children.Add(new Line { X1 = p1.X, Y1 = p1.Y, X2 = p2.X, Y2 = p2.Y, Stroke = brush, StrokeThickness = t, StrokeDashArray = new DoubleCollection { 3, 2 }, Tag = "connector" });
+                }
+                host.Children.Add(new Path { Data = ShapeIn(src), Stroke = brush, StrokeThickness = t, Tag = "source" });
             }
-            host.Children.Add(new Path { Data = ShapeGeometry(src, Shape), Stroke = brush, StrokeThickness = t });
 
             var viewbox = new Rect(src.X / baseImage.PixelWidth, src.Y / baseImage.PixelHeight, src.Width / baseImage.PixelWidth, src.Height / baseImage.PixelHeight);
             var fill = new ImageBrush(baseImage) { Viewbox = viewbox, ViewboxUnits = BrushMappingMode.RelativeToBoundingBox, Stretch = Stretch.Fill };
             RenderOptions.SetBitmapScalingMode(fill, BitmapScalingMode.HighQuality);
-            var loupe = new Path { Data = ShapeGeometry(box, Shape), Fill = fill, Stroke = brush, StrokeThickness = Math.Max(2, Stroke) };
+            // a lasso's own bounds can sit inside the box; the enlarged picture is laid out on the box, as for the other shapes
+            if (Shape == ShapeKind.Freeform) { fill.ViewportUnits = BrushMappingMode.Absolute; fill.Viewport = box; }
+            var loupe = new Path { Data = ShapeIn(box), Fill = fill, Stroke = brush, StrokeThickness = Math.Max(2, Stroke) };
             if (Shadow) loupe.Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 3, Direction = 315, Opacity = 0.5 };
             host.Children.Add(loupe);
             return host;
@@ -399,16 +415,51 @@ namespace NoCap.Editor
             return new CombinedGeometry(GeometryCombineMode.Union, shape, tri);
         }
 
-        public static Geometry ShapeGeometry(Rect r, ShapeKind shape)
+        /// <summary>This item's shape (its freeform outline too) drawn in r.</summary>
+        public Geometry ShapeIn(Rect r) => ShapeGeometry(r, Shape, Outline);
+
+        public static Geometry ShapeGeometry(Rect r, ShapeKind shape, IList<Point> outline = null)
         {
             switch (shape)
             {
+                case ShapeKind.Freeform:
+                    var pts = MapOutline(outline != null && outline.Count > 2 ? outline : DefaultOutline, r);
+                    var g = new StreamGeometry { FillRule = FillRule.Nonzero }; // a lasso that crosses itself still covers everything inside
+                    using (var ctx = g.Open())
+                    {
+                        ctx.BeginFigure(pts[0], true, true);
+                        ctx.PolyLineTo(pts.Skip(1).ToList(), true, true);
+                    }
+                    g.Freeze();
+                    return g;
                 case ShapeKind.Ellipse: return new EllipseGeometry(r);
                 case ShapeKind.Rounded:
                     double rad = Math.Min(12, Math.Min(r.Width, r.Height) / 4);
                     return new RectangleGeometry(r, rad, rad);
                 default: return new RectangleGeometry(r);
             }
+        }
+
+        /// <summary>A soft blob, used by freeform previews and a freeform item with no lasso of its own.</summary>
+        internal static readonly IList<Point> DefaultOutline = Enumerable.Range(0, 24).Select(i =>
+        {
+            double t = i * Math.PI * 2 / 24, k = 1 + 0.08 * Math.Sin(3 * t);
+            return new Point(0.5 + 0.5 * k / 1.08 * Math.Cos(t), 0.5 + 0.5 * k / 1.08 * Math.Sin(t));
+        }).ToList().AsReadOnly();
+
+        /// <summary>Outline points (0..1) placed in a box.</summary>
+        internal static List<Point> MapOutline(IList<Point> outline, Rect r) => outline.Select(p => new Point(r.X + p.X * r.Width, r.Y + p.Y * r.Height)).ToList();
+
+        /// <summary>Points in image pixels as an outline (0..1 inside their own box, which is returned). Null for fewer than three points or no area.</summary>
+        internal static List<Point> NormaliseOutline(IList<Point> points, out Rect box)
+        {
+            box = Rect.Empty;
+            if (points == null || points.Count < 3) return null;
+            double x0 = points.Min(p => p.X), y0 = points.Min(p => p.Y), x1 = points.Max(p => p.X), y1 = points.Max(p => p.Y);
+            box = new Rect(x0, y0, x1 - x0, y1 - y0);
+            if (box.Width < 1 || box.Height < 1) return null;
+            var b = box;
+            return points.Select(p => new Point(Math.Round((p.X - b.X) / b.Width, 5), Math.Round((p.Y - b.Y) / b.Height, 5))).ToList();
         }
 
         /// <summary>A strength in % as an alpha byte; 0 keeps the usual value.</summary>

@@ -136,6 +136,9 @@ namespace NoCap.Editor
             Fill = a.HasFill ? ImageOps.Hex(a.Fill) : "", Font = a.Font ?? "", FontPx = a.FontPx, Shadow = a.Shadow,
             Points = a.Points?.SelectMany(p => P(p)).ToArray(), Tail = P(a.Tail), Shape = a.Shape.ToString(), Source = P(a.Source), Zoom = a.Zoom, Amount = a.Amount,
             StampId = a.StampId ?? "", StampData = a.StampData != null ? Convert.ToBase64String(a.StampData) : null,
+            // v0.1.11: written only when not the default, so a project without them opens exactly as before
+            Mode = a.Kind == Tool.Magnify && a.Mode != MagnifyMode.Callout ? a.Mode.ToString() : null,
+            Outline = a.Outline?.SelectMany(p => new[] { Math.Round(p.X, 5), Math.Round(p.Y, 5) }).ToArray(),
         };
 
         private static Annotation FromDto(ItemDto d)
@@ -148,6 +151,12 @@ namespace NoCap.Editor
                 Tail = P(d.Tail), Source = P(d.Source), Zoom = d.Zoom > 0 ? d.Zoom : 2, StampId = d.StampId ?? "", Amount = Math.Max(0, d.Amount),
             };
             if (Enum.TryParse(d.Shape, out ShapeKind shape)) a.Shape = shape;
+            if (!string.IsNullOrEmpty(d.Mode) && Enum.TryParse(d.Mode, out MagnifyMode mode)) a.Mode = mode;
+            if (d.Outline != null && d.Outline.Length >= 6)
+            {
+                a.Outline = new List<Point>();
+                for (int i = 0; i + 1 < d.Outline.Length; i += 2) a.Outline.Add(new Point(d.Outline[i], d.Outline[i + 1]));
+            }
             if (d.Points != null)
             {
                 a.Points = new List<Point>();
@@ -204,6 +213,8 @@ namespace NoCap.Editor
         [DataMember(Name = "stamp", Order = 17, EmitDefaultValue = false)] public string StampId { get; set; }
         [DataMember(Name = "stampPng", Order = 18, EmitDefaultValue = false)] public string StampData { get; set; }
         [DataMember(Name = "amount", Order = 19, EmitDefaultValue = false)] public double Amount { get; set; }
+        [DataMember(Name = "mode", Order = 20, EmitDefaultValue = false)] public string Mode { get; set; }        // magnifier: "InPlace"; missing = Callout
+        [DataMember(Name = "outline", Order = 21, EmitDefaultValue = false)] public double[] Outline { get; set; } // freeform lasso, x,y pairs 0..1 in the item's box
     }
 
     [DataContract]
