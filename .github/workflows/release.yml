@@ -15,6 +15,10 @@ on:
         description: 'Version to publish, e.g. 0.1.0 (empty = build and sign only)'
         required: false
         default: ''
+      explorer_package:
+        description: 'Build in the signed Windows 11 File Explorer package (off ships without the short-menu entry; the classic entry still works)'
+        type: boolean
+        default: true
 
 concurrency:
   group: release
@@ -54,6 +58,14 @@ jobs:
           DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}\dotnet   # no admin rights needed
         with:
           dotnet-version: '8.0.x'
+
+      # The signing tool needs the Visual C++ 14 runtime. BUILDVM01's runners also carry the server2025 label but
+      # had no runtime on Dec 6 2026 ("Signing failed with error -2146762749"), so stop at once with the reason.
+      - name: Check this runner can sign
+        run: |
+          $dll = Join-Path $env:WINDIR 'System32\vcruntime140_1.dll'
+          if (-not (Test-Path $dll)) { throw "$env:RUNNER_NAME has no Visual C++ x64 runtime ($dll), which the signing tool needs. Install https://aka.ms/vs/17/release/vc_redist.x64.exe on it, or take the server2025 label off it." }
+          Write-Host "$env:RUNNER_NAME has the Visual C++ runtime"
 
       - name: Work out the version
         id: ver
@@ -99,12 +111,14 @@ jobs:
       # stops on any difference.
       - name: Pack the File Explorer package
         id: sparse
+        if: github.event_name != 'workflow_dispatch' || inputs.explorer_package
         run: |
           . scripts/ci/tools.ps1
           $id = New-SparsePackage '${{ steps.ver.outputs.version }}' "$env:RUNNER_TEMP\sparse\NoCap.ExplorerMenu.msix"
           Add-Content -Path $env:GITHUB_OUTPUT -Encoding ascii -Value "publisher=$($id.Publisher)"
 
       - name: Sign the File Explorer package
+        if: github.event_name != 'workflow_dispatch' || inputs.explorer_package
         env:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
@@ -120,7 +134,9 @@ jobs:
       - name: Build
         run: |
           $version = '${{ steps.ver.outputs.version }}'
-          dotnet build "$env:PROJECT" -c Release -nologo -warnaserror -p:Version=$version "-p:SparsePackage=$env:RUNNER_TEMP\sparse\NoCap.ExplorerMenu.msix"
+          $msix = "$env:RUNNER_TEMP\sparse\NoCap.ExplorerMenu.msix"
+          if (Test-Path $msix) { dotnet build "$env:PROJECT" -c Release -nologo -warnaserror -p:Version=$version "-p:SparsePackage=$msix" }
+          else { Write-Host '::warning::No File Explorer package in this build: the Windows 11 short-menu entry is left out (the classic entry still works).'; dotnet build "$env:PROJECT" -c Release -nologo -warnaserror -p:Version=$version }
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item src/NoCap/bin/Release/net48/NoCap.exe dist/
@@ -134,7 +150,8 @@ jobs:
         run: |
           . scripts/ci/tools.ps1
           Invoke-Sign dist/NoCap.exe
-          Assert-Signer dist/NoCap.exe $env:PUBLISHER   # Windows gives NoCap.exe the package identity only when they match
+          $publisher = if ($env:PUBLISHER) { $env:PUBLISHER } else { (Get-SparseIdentity).Publisher }
+          Assert-Signer dist/NoCap.exe $publisher   # Windows gives NoCap.exe the package identity only when they match
 
       - name: Build the installer around the signed NoCap.exe
         run: |
