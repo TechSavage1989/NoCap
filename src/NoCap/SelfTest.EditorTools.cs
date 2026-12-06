@@ -42,6 +42,7 @@ namespace NoCap
                 EditorResize(editor, settings);
                 EditorMagnifierStays(editor);
                 EditorCutOutSeams(editor, settings);
+                EditorSelectArea(editor, settings);
             }
             finally { editor.DiscardAndClose(); }
             EditorArgs(dir);
@@ -451,7 +452,7 @@ namespace NoCap
                 editor.SelectTool(t);
                 Pump();
             }
-            Check(editor.CurrentTool == Tool.CutOut, "every tool can be selected and its panel built");
+            Check(editor.CurrentTool == Tool.Area, "every tool can be selected and its panel built");
             var items = new[]
             {
                 new Annotation { Kind = Tool.Callout, A = new Point(40, 300), B = new Point(220, 380), Tail = new Point(300, 470), Text = "Hi", Colour = Colors.Black, Stroke = 2 },

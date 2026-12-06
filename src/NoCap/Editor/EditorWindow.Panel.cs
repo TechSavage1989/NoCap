@@ -45,11 +45,11 @@ namespace NoCap.Editor
 
         private Annotation First => _selection.FirstOrDefault();
 
-        private static bool HasColour(Tool k) => k != Tool.Blur && k != Tool.Pixelate && k != Tool.Spotlight && k != Tool.Crop && k != Tool.CutOut && k != Tool.Stamp;
+        private static bool HasColour(Tool k) => k != Tool.Blur && k != Tool.Pixelate && k != Tool.Spotlight && k != Tool.Crop && k != Tool.CutOut && k != Tool.Stamp && k != Tool.Area;
         private static bool HasStroke(Tool k) => k == Tool.Arrow || k == Tool.Line || k == Tool.Rectangle || k == Tool.Ellipse || k == Tool.Pen || k == Tool.Callout
                                                   || k == Tool.Magnify || k == Tool.Step || k == Tool.Text || k == Tool.Blur || k == Tool.Pixelate;
         private static bool HasFont(Tool k) => k == Tool.Text || k == Tool.Callout;
-        private static bool HasShadow(Tool k) => new Annotation { Kind = k }.SupportsShadow && k != Tool.Select && k != Tool.Eyedropper && k != Tool.CutOut;
+        private static bool HasShadow(Tool k) => new Annotation { Kind = k }.SupportsShadow && k != Tool.Select && k != Tool.Eyedropper && k != Tool.CutOut && k != Tool.Area;
 
         private static string ToolName(Tool t)
         {
@@ -64,6 +64,7 @@ namespace NoCap.Editor
                 case Tool.Magnify: return "Magnifier";
                 case Tool.Eyedropper: return "Colour picker";
                 case Tool.CutOut: return "Cut out";
+                case Tool.Area: return "Select area";
                 default: return t.ToString();
             }
         }
@@ -88,7 +89,7 @@ namespace NoCap.Editor
             var kinds = PanelKinds;
             var first = First;
 
-            string heading = _selection.Count > 1 ? _selection.Count + " items selected" : _selection.Count == 1 ? ToolName(first.Kind) : ToolName(_tool);
+            string heading = _selection.Count > 1 ? _selection.Count + " items selected" : _selection.Count == 1 ? (first.IsPiece ? "Moved piece" : ToolName(first.Kind)) : ToolName(_tool);
             var h = new TextBlock { Text = heading, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 2) };
             h.SetResourceReference(TextBlock.ForegroundProperty, "Nc.Text");
             _props.Children.Add(h);
@@ -111,12 +112,13 @@ namespace NoCap.Editor
             if (kinds.Contains(Tool.Magnify)) { ModeSection(first); ZoomSection(first); }
             if (presetKind != null) AmountSection(first, presetKind.Value);
             if (kinds.Any(IsEffectArea)) BorderSection();
-            if (kinds.Contains(Tool.Stamp)) StampSection(first);
+            if (kinds.Contains(Tool.Stamp) && !(_selection.Count > 0 && _selection.All(a => a.IsPiece))) StampSection(first);
+            if (_tool == Tool.Area && _selection.Count == 0) AreaSection();
             if (_tool == Tool.CutOut) CutOutSection();
             if (_tool == Tool.Crop) CropSection();
             if (_selection.Count > 0) ArrangeSection();
             // quick styles restyle a mix of kinds at once; a single kind uses its presets above
-            if (kinds.Count > 1 && !kinds.All(k => k == Tool.Crop || k == Tool.CutOut || k == Tool.Eyedropper)) StylesSection();
+            if (kinds.Count > 1 && !kinds.All(k => k == Tool.Crop || k == Tool.CutOut || k == Tool.Eyedropper || k == Tool.Area)) StylesSection();
             InsertSection();
         }
 

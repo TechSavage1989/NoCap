@@ -11,7 +11,7 @@ using System.Windows.Shapes;
 namespace NoCap.Editor
 {
     // Values are stored by name in project files; append new tools at the end.
-    internal enum Tool { Select, Arrow, Line, Rectangle, Ellipse, Highlight, Text, Step, Pixelate, Crop, Pen, Callout, Blur, Spotlight, Magnify, Stamp, Eyedropper, CutOut }
+    internal enum Tool { Select, Arrow, Line, Rectangle, Ellipse, Highlight, Text, Step, Pixelate, Crop, Pen, Callout, Blur, Spotlight, Magnify, Stamp, Eyedropper, CutOut, Area }
 
     /// <summary>Outline of a callout, spotlight or magnifier. Stored by name; append new shapes at the end.</summary>
     internal enum ShapeKind { Rounded, Rectangle, Ellipse, Freeform }
@@ -97,6 +97,8 @@ namespace NoCap.Editor
         public bool IsResizable => IsBoxed || Kind == Tool.Pen;
         public bool HasText => Kind == Tool.Text || Kind == Tool.Callout;
         public bool HasFill => Fill.A > 0;
+        /// <summary>Pixels lifted out of the picture with the Select area tool (a stamp carrying its own PNG).</summary>
+        public bool IsPiece => Kind == Tool.Stamp && StampId == EditorWindow.PieceId && StampData != null;
 
         /// <summary>Resizes the item to a new box (handles on the selection).</summary>
         public void SetBox(Rect r)

@@ -203,6 +203,7 @@ namespace NoCap.Editor
 
             var items = _toolbarItems;
             items["select"] = AddTool(Tool.Select, Icons.Select, "Select, move and resize (V)");
+            items["area"] = AddTool(Tool.Area, EditorIcons.SelectArea, "Select area: part of the picture to move, copy, cut or crop (Q)");
             items["arrow"] = AddTool(Tool.Arrow, Icons.Arrow, "Arrow (A)");
             items["line"] = AddTool(Tool.Line, Icons.Line, "Line (L)");
             items["rectangle"] = AddTool(Tool.Rectangle, Icons.Rectangle, "Rectangle (R)");
@@ -516,6 +517,7 @@ namespace NoCap.Editor
 
         private void LoadImage()
         {
+            _area = null; _areaDraft = null; _areaPath = null; // a marked area belongs to the picture it was drawn on
             var img = _doc.Image;
             _imageView.Source = img;
             _imageView.Width = img.PixelWidth; _imageView.Height = img.PixelHeight;

@@ -1,7 +1,7 @@
 # Development handoff
 
 ## Current state
-- Next release: **v0.1.14** (a card with the thumbnail follows the pointer when dragging captures out of the recent strip or the library). See `docs/releases/v0.1.14.md`.
+- Next releases: **v0.1.14** (a card with the thumbnail follows the pointer when dragging captures out of the recent strip or the library, `docs/releases/v0.1.14.md`), then **v0.1.15** (Select area tool in the editor, `docs/releases/v0.1.15.md`).
 - Latest release: **v0.1.13** (Dec 6 2026, PR #24, squash 54d4236): borders round blur, pixelate, spotlight and highlight areas off by default, with an on/off. Before that **v0.1.12** (Dec 6 2026, PR #21, squash 3939dae): centre-drawn circle tools, more spotlight/magnifier shapes, zoom styles; quick self-test per PR. Before that **v0.1.11** (Dec 6 2026, PR #19, squash 7d9e793): capture right-click menu stays open (+ Cancel capture, access keys), scrolling capture follows your own wheel by default (#22), drag out fixed + library button (#20), Open image from clipboard on editor menus, Windows 11 short-menu entry (#18), Settings page wheel over text boxes. Before that **v0.1.10** (Dec 6 2026, PR #17): guide builder, scrolling capture without repeats + live preview, single-item picking, right-click menus, shortcuts ahead of every app.
 - Release assets: `NoCap.exe` (portable), `NoCap-Setup.exe` (per-user installer), `SHA256SUMS`; both programs signed by Azure Artifact Signing (CN=James Paull).
 - Repository: https://github.com/TechSavage1989/NoCap (public). Update feed: this repo's GitHub Releases.
@@ -14,7 +14,7 @@ Everything planned for phase 1 (the owner moved all of phase 2 in on Dec 5 2026)
 | --- | --- | --- | --- |
 | Core | root, `Capture/`, `Editor/`, `Updates/`, `Themes/`, `Ui/` | 1–99 | Tray app, single instance, hotkeys, region/last/window/full screen, editor basics, auto-save and copy, updater |
 | Capture modes | `Capture/` | 100–149 (100–120 used) | Fixed, delayed, multi-region, scrolling capture, window child elements, open file or clipboard, presets, capture info |
-| Editor tools | `Editor/` | 150–199 (150–173 used) | Pen, callouts, blur, spotlight, magnifier, stamps, cut out, border/shadow/torn edge, rotate/resize/auto-crop, colour picker, per-tool presets (`ToolPresets.cs`, `EditorWindow.Presets.cs`), effect outlines, quick styles for mixed selections, smart redact button, tabs, `.nocap` projects |
+| Editor tools | `Editor/` | 150–199 (150–175 used) | Pen, callouts, blur, spotlight, magnifier, stamps, cut out, border/shadow/torn edge, rotate/resize/auto-crop, colour picker, per-tool presets (`ToolPresets.cs`, `EditorWindow.Presets.cs`), effect outlines, quick styles for mixed selections, smart redact button, tabs, `.nocap` projects |
 | Outputs | `Output/` | 200–249 | TIFF, GIF, WebP (lossless), PDF; Send to print, Outlook (MAPI), Word, PowerPoint, OneNote, Open with, copy as file |
 | Library and text | `Library/`, `Text/` | 250–299 | Library window with search, tags and filters; grab text and smart redact via Windows OCR (Windows 10+, hidden on Windows 7) |
 | Recording | `Recording/` | 300–349 (300–312 used) | MP4 (Media Foundation, WASAPI mic and system audio) and GIF recording, review and trim window, save a frame |
@@ -101,7 +101,7 @@ Process and tutorial documents (James: "process and tutorial building features .
 
 ## Commands
 ```bash
-dotnet build src/NoCap/NoCap.csproj -c Release      # builds on Windows or Linux (EnableWindowsTargeting)
+dotnet build src/NoCap/NoCap.csproj -c Release      # builds on Windows or Linux (EnableWindowsTargeting; on Ubuntu the distro SDK lacks Microsoft.NET.Sdk.WindowsDesktop, copy it in from Microsoft's dotnet-sdk .deb on packages.microsoft.com)
 bash scripts/check-root.sh --self-test && bash scripts/check-root.sh
 ```
 ```powershell
@@ -124,6 +124,13 @@ src\NoCap\bin\Release\net48\NoCap.exe --self-test C:\temp\nocap-selftest   # Win
 | v0.1.11 and v0.1.12 releases: both EXEs signature Valid, SHA256SUMS matches downloaded assets | 7d9e793, 3939dae | pass |
 | v0.1.13 release: both EXEs signature Valid, SHA256SUMS matches downloaded assets (first run landed on BUILDVM01-2 without the VC++ runtime and stopped early; re-run on SERVER2025-3 passed) | 54d4236 | pass |
 | Win11 File Explorer menu (PR #18): Windows build and installer on SERVER2025, self-test (all 1422 checks), root check | 5fab577 | pass |
+
+## v0.1.15 notes (Select area tool)
+- James (Dec 6): "also add selection tools". Read as image selection tools (rectangle, ellipse, freehand) to move, copy, cut, clear, duplicate, hide or crop part of the picture, like Snagit and Paint.
+- `Tool.Area` (key Q, toolbar id `area` beside `select`). The marked area is `PixelArea` (`Editor/PixelArea.cs`): editor state only, never saved, not in undo; `LoadImage` drops it, as does picking another tool. A pixel is in the area when its centre is inside the shape (scanline fill for freehand), so masks are exact at any zoom. Rectangles and ellipses snap to whole pixels on release.
+- Moving or duplicating lifts the pixels into a **piece**: a `Tool.Stamp` item with `StampId = "piece"` and its PNG in `StampData` (`Annotation.IsPiece`), so projects, copy/paste, handles and undo need nothing new. The stamp picker is hidden for pieces. Lifting and the first drag are one undo step.
+- Copy takes the area as it looks (markup included, `RenderFinal`); clear, cut and move change the picture underneath and leave markup where it is. The gap is filled with the most common colour on the ring just outside the area (`PixelArea.Surrounding`) or left see-through (settings `EditorAreaShape` 174, `EditorAreaGap` 175).
+- Self-test: `EditorSelectArea` in `SelfTest.EditorArea.cs` (part of "Editor tools and effects").
 
 ## v0.1.14 notes (drag card)
 - James (Dec 6): drag and drop from the recent strip and the library should look nicer. `Library/DragPreview.cs` is a card (thumbnail, name or "N captures" with a fanned stack and a count badge, and a pill: "+ Copy" over a place that takes the drop, "Drop on a folder or app" elsewhere) in a per-pixel-alpha `HwndSource` with WS_EX_TRANSPARENT/NOACTIVATE/TOOLWINDOW/TOPMOST and HTTRANSPARENT, so it never takes the mouse or focus. It sits 14,18 DIPs below-right of the hot spot (flips near a screen edge) and the window never covers the hot spot, so OLE finds the same drop target as without it. It pops in (140 ms) only when Windows animations are on.

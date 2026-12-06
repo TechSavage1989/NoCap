@@ -15,7 +15,7 @@ namespace NoCap.Editor
     /// <summary>Mouse, keyboard, text editing and selection.</summary>
     internal sealed partial class EditorWindow
     {
-        private enum DragMode { None, Draw, Move, Band, Handle }
+        private enum DragMode { None, Draw, Move, Band, Handle, Area }
 
         private sealed class TextEdit
         {
@@ -42,7 +42,7 @@ namespace NoCap.Editor
             [Key.V] = Tool.Select, [Key.A] = Tool.Arrow, [Key.L] = Tool.Line, [Key.R] = Tool.Rectangle, [Key.E] = Tool.Ellipse,
             [Key.H] = Tool.Highlight, [Key.T] = Tool.Text, [Key.P] = Tool.Pen, [Key.N] = Tool.Step, [Key.B] = Tool.Blur,
             [Key.X] = Tool.Pixelate, [Key.C] = Tool.Crop, [Key.K] = Tool.Callout, [Key.S] = Tool.Stamp, [Key.I] = Tool.Eyedropper,
-            [Key.G] = Tool.Spotlight, [Key.M] = Tool.Magnify, [Key.U] = Tool.CutOut,
+            [Key.G] = Tool.Spotlight, [Key.M] = Tool.Magnify, [Key.U] = Tool.CutOut, [Key.Q] = Tool.Area,
         };
 
         // ---------- tools ----------
@@ -55,6 +55,7 @@ namespace NoCap.Editor
             LoadToolStyle(t);
             foreach (var kv in _toolButtons) kv.Value.IsChecked = kv.Key == t;
             if (t != Tool.Select) _selection.Clear();
+            if (t != Tool.Area) { _area = null; _areaDraft = null; _areaPath = null; }
             _surface.Cursor = t == Tool.Select ? Cursors.Arrow : t == Tool.Text ? Cursors.IBeam : t == Tool.Eyedropper ? Cursors.Pen : Cursors.Cross;
             DrawSelection();
             RefreshProperties();
@@ -124,6 +125,9 @@ namespace NoCap.Editor
                     DrawSelection();
                     RefreshProperties();
                     break;
+                case Tool.Area:
+                    AreaDown(p, e);
+                    break;
                 case Tool.Text:
                     BeginEdit(NewItem(Tool.Text, p), true);
                     break;
@@ -156,6 +160,12 @@ namespace NoCap.Editor
                     _surface.Cursor = HitHandle(_selection[0], ImagePoint(e), out _) ? Cursors.SizeAll : Cursors.Arrow;
                 var over = _tool == Tool.Select ? _doc.Items.LastOrDefault(i => i.Hit(ImagePoint(e))) : null;
                 if (over != _hover) { _hover = over; DrawSelection(); }
+                if (_tool == Tool.Area)
+                {
+                    var at = ImagePoint(e);
+                    bool overPiece = _selection.Count > 0 && _selection.Any(a => a.Hit(at));
+                    _surface.Cursor = (_area != null && _area.Contains(at)) || overPiece ? Cursors.SizeAll : Cursors.Cross;
+                }
                 return;
             }
             var p = ImagePoint(e);
@@ -180,6 +190,9 @@ namespace NoCap.Editor
                     _selection.AddRange(_bandBase);
                     foreach (var a in _doc.Items) if (!_selection.Contains(a) && a.Bounds.IntersectsWith(_band.Value)) _selection.Add(a);
                     DrawSelection();
+                    break;
+                case DragMode.Area:
+                    AreaDrag(p, Keyboard.Modifiers);
                     break;
                 case DragMode.Draw:
                     if (_draft == null) return;
@@ -221,6 +234,9 @@ namespace NoCap.Editor
                 case DragMode.Handle:
                     Redraw();
                     if (_moved) RefreshProperties();
+                    return;
+                case DragMode.Area:
+                    AreaUp();
                     return;
                 case DragMode.Band:
                     _band = null; _bandBase = null;
@@ -281,7 +297,7 @@ namespace NoCap.Editor
         {
             if (_mode == DragMode.None && _draft == null) return;
             _mode = DragMode.None;
-            _draft = null; _band = null; _bandBase = null;
+            _draft = null; _band = null; _bandBase = null; _areaDraft = null; _areaPath = null;
             if (_surface.IsMouseCaptured) _surface.ReleaseMouseCapture();
             Redraw();
         }
@@ -456,6 +472,7 @@ namespace NoCap.Editor
                 if (_draft != null && IsEffectArea(_draft.Kind)) AddEffectOutline(_draft, u, true);
             }
             else if (_hover != null && !_selection.Contains(_hover) && _doc.Items.Contains(_hover)) AddEffectOutline(_hover, u, true);
+            DrawArea(u);
             foreach (var a in _selection) AddOutline(a.Bounds, u);
             if (_selection.Count == 1 && _mode != DragMode.Band)
             {
@@ -584,6 +601,7 @@ namespace NoCap.Editor
             bool handled = true;
             if (ctrl && key == Key.Z) Undo();
             else if (ctrl && key == Key.Y) Redo();
+            else if (AreaKey(key, ctrl, shift)) { }
             else if (ctrl && !shift && key == Key.C) { if (_selection.Count > 0) CopySelection(); else CopyToClipboard(); }
             else if (ctrl && !shift && key == Key.X) CutSelection();
             else if (ctrl && shift && key == Key.OemCloseBrackets) BringToFront();

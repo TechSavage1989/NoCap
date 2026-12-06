@@ -25,6 +25,8 @@ namespace NoCap.Editor
         public const string Magnify = "M7,2.5 A4.5,4.5 0 1 0 7,11.5 A4.5,4.5 0 1 0 7,2.5 Z M10.3,10.3 L14,14 M5,7 H9 M7,5 V9";
         public const string Stamp = "M6,2.5 H10 V7 L12.5,9.5 H3.5 L6,7 Z M2.5,11.5 H13.5 V13.5 H2.5 Z";
         public const string Eyedropper = "M10.5,2 L14,5.5 L12,7.5 L8.5,4 Z M9.5,6.5 L4,12 L2.5,13.5 L4,14 L9.5,8.5";
+        /// <summary>Select area: a dashed square.</summary>
+        public const string SelectArea = "M2,4.5 V2 H4.5 M6.75,2 H9.25 M11.5,2 H14 V4.5 M14,6.75 V9.25 M14,11.5 V14 H11.5 M9.25,14 H6.75 M4.5,14 H2 V11.5 M2,9.25 V6.75";
         public const string CutOut = "M2,4.5 H14 M2,11.5 H14 M2,8 L4,6.8 L6,9.2 L8,6.8 L10,9.2 L12,6.8 L14,8";
         public const string ImageOps = "M2.5,3.5 H13.5 V12.5 H2.5 Z M2.5,10.5 L6,7 L9,10 L11,8.5 L13.5,10.5 M10.5,5.5 A0.8,0.8 0 1 0 10.5,7.1";
         public const string Effects = "M8,1.5 L9.6,5.9 L14.3,6.1 L10.6,9 L11.9,13.5 L8,10.9 L4.1,13.5 L5.4,9 L1.7,6.1 L6.4,5.9 Z";

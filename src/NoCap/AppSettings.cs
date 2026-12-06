@@ -137,6 +137,8 @@ namespace NoCap
         [DataMember(Order = 171)] public List<string> EditorSavedColours { get; set; } // the colour picker's saved swatches
         [DataMember(Order = 172)] public List<string> EditorToolbarLeft { get; set; }  // customised toolbar, left side (null: built-in layout)
         [DataMember(Order = 173)] public List<string> EditorToolbarRight { get; set; } // customised toolbar, right side
+        [DataMember(Order = 174)] public string EditorAreaShape { get; set; }   // select area: Rectangle, Ellipse or Freeform
+        [DataMember(Order = 175)] public string EditorAreaGap { get; set; }     // select area: "Matching" (colour around it) or "Clear"
         // ---- output (200-249) ----
         /// <summary>PDF page: "image" (the capture's size at 96 dpi), "a4" or "letter" (fitted and centred).</summary>
         [DataMember(Order = 200)] public string PdfPageSize { get; set; }
@@ -233,6 +235,8 @@ namespace NoCap
             EditorSeamLine = false;
             EditorSeamLineColour = "#73000000";
             EditorSeamLineWidth = 1;
+            EditorAreaShape = "Rectangle";
+            EditorAreaGap = "Matching";
             PdfPageSize = "image"; // output
             // library and text recognition
             GrabTextKeepLineBreaks = true;
