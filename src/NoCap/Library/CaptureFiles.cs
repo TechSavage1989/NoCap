@@ -254,31 +254,14 @@ namespace NoCap.Library
             report.Files = data.GetData(DataFormats.FileDrop) as string[] ?? new string[0];
             if (report.Formats.Length == 0) { LastDrag = report; return DragDropEffects.None; }
             IsDragging = true;
-            DragPreview preview = null;
-            bool previewTried = false;
-            var cardThumb = thumb ?? FindThumb(source);
-            var cardFiles = report.Files.Length > 0 ? report.Files : paths.ToArray();
-            // The card is made inside the drag (on its first feedback), never before it: the drag starts at once,
-            // and nothing about the card can stop or end a drag. Any error just drops the card.
+            // The card lives on its own UI thread and follows the pointer by itself (DragPreview); the drag's feedback
+            // only tells it whether the drop is taken. Making it doesn't wait, and an error in it never touches the drag.
+            DragPreview preview = DragPreview.TryCreate(thumb ?? FindThumb(source), report.Files.Length > 0 ? report.Files : paths.ToArray());
+            preview?.Show();
             void Card(bool? accepting)
             {
-                try
-                {
-                    if (!previewTried)
-                    {
-                        previewTried = true;
-                        preview = DragPreview.TryCreate(cardThumb, cardFiles);
-                        preview?.Show();
-                    }
-                    preview?.Follow(accepting);
-                }
-                catch (Exception ex)
-                {
-                    report.PreviewError = ex.Message;
-                    Log.Warn("Drag card dropped: " + ex);
-                    try { preview?.Dispose(); } catch (Exception) { }
-                    preview = null;
-                }
+                try { if (accepting.HasValue) preview?.SetAccepting(accepting.Value); }
+                catch (Exception ex) { report.PreviewError = ex.Message; }
             }
             var faded = new List<(UIElement Element, object Local)>();
             GiveFeedbackEventHandler feedback = (s, e) => Card(e.Effects != DragDropEffects.None);
@@ -298,7 +281,7 @@ namespace NoCap.Library
                     DragDrop.AddQueryContinueDragHandler(source, follow);
                 }
                 report.Result = DragDrop.DoDragDrop(source, data, DragEffects);
-                Log.Info("Drag out: " + report.Files.Length + " file(s), offered " + string.Join(", ", report.Formats) + "; drop target answered " + report.Result + (preview == null ? "; no card" + (report.PreviewError != null ? " (" + report.PreviewError + ")" : "") : "; card moved " + preview.Moves + " times"));
+                Log.Info("Drag out: " + report.Files.Length + " file(s), offered " + string.Join(", ", report.Formats) + "; drop target answered " + report.Result + (preview == null ? "; no card" + (report.PreviewError != null ? " (" + report.PreviewError + ")" : "") : "; card shown"));
             }
             catch (Exception ex) { report.Error = ex.Message; Log.Warn("Drag out failed: " + ex); }
             finally
@@ -317,6 +300,8 @@ namespace NoCap.Library
                     }
                     if (preview != null)
                     {
+                        preview.Dispose(); // joins the card's thread, so what it recorded is final
+                        var handle0 = preview.Handle;
                         report.PreviewShown = preview.Shown;
                         report.PreviewMoves = preview.Moves;
                         report.PreviewAccepted = preview.EverAccepted;
@@ -324,9 +309,8 @@ namespace NoCap.Library
                         report.PreviewDistance = preview.LastDistance;
                         report.PreviewCount = preview.Count;
                         report.PreviewTitle = preview.Title;
-                        var handle = preview.Handle;
-                        preview.Dispose();
-                        report.PreviewClosed = !DragPreview.IsWindow(handle);
+                        report.PreviewError = report.PreviewError ?? preview.Error;
+                        report.PreviewClosed = handle0 != IntPtr.Zero && !DragPreview.IsWindow(handle0);
                     }
                 }
                 catch (Exception ex) { Log.Warn("Drag clean-up: " + ex.Message); }
