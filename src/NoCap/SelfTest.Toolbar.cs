@@ -158,7 +158,7 @@ namespace NoCap
             Check(r.SequenceEqual(new[] { "copy", "save" }), "Save comes back if it went missing");
             Check(ToolbarLayout.Unused(l, r).Contains("clipboard") && !ToolbarLayout.Unused(l, r).Contains("arrow"), "buttons not shown are listed as available");
 
-            // v0.1.21: a layout customised before Library (v0.1.11) and Select area (v0.1.15) gets them added in their place
+            // v0.1.22: a layout customised before Library (v0.1.11) and Select area (v0.1.15) gets them added in their place
             var old = new AppSettings
             {
                 EditorToolbarLeft = new System.Collections.Generic.List<string> { "select", "|", "arrow", "rectangle", "|", "text", "crop" },

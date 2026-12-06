@@ -261,6 +261,7 @@ namespace NoCap.Capture
             int backoffs = 0;
             bool backedOff = false, looked = false, settled = false;
             int lastNotches = 0; bool lastByPattern = false;
+            int grewFrom = 0, shiftBefore = 0;   // the last increase in notches, and the shift before it
             for (int frame = 0; ; frame++)
             {
                 c.Poll();
@@ -330,10 +331,21 @@ namespace NoCap.Capture
                 if (step != null && step.Shift > 0)
                 {
                     int body = stitcher.BodyHeight;
-                    // straight to the number of notches that moves about two thirds of it (one notch's size is now known),
-                    // rather than one notch more or less per step: fewer, bigger steps on long pages
-                    if (step.Shift < body * 0.45 || step.Shift > body * 0.8)
-                        p.Notches = Math.Max(1, Math.Min(20, (int)Math.Floor(body * 0.65 * lastNotches / step.Shift)));
+                    // towards the number of notches that moves about two thirds of it, at most doubling per step. Some
+                    // windows scroll the same distance however many notches one wheel turn carries (WPF's ScrollViewer moves
+                    // 48 px a turn): when more notches didn't move it further, stop adding them, or a later turn landing on
+                    // another scroller can jump a whole page
+                    bool moreHelped = grewFrom <= 0 || step.Shift > shiftBefore * 1.2;
+                    if (!moreHelped) { p.Notches = grewFrom; grewFrom = -1; }
+                    else if (grewFrom > 0) grewFrom = 0;   // it did: more may help again
+                    if (moreHelped && step.Shift < body * 0.45 && grewFrom >= 0)
+                    {
+                        int want = Math.Max(1, Math.Min(20, (int)Math.Floor(body * 0.65 * lastNotches / step.Shift)));
+                        int next = Math.Min(want, lastNotches * 2);
+                        if (next > lastNotches) { grewFrom = lastNotches; shiftBefore = step.Shift; p.Notches = next; }
+                    }
+                    else if (moreHelped && step.Shift > body * 0.8 && p.Notches > 1)
+                        p.Notches = Math.Max(1, (int)Math.Floor(body * 0.65 * lastNotches / step.Shift));
                 }
                 lastByPattern = await ScrollAsync(p, p.Notches, null, () => !stitcher.IsUnmoved(Grab(p.Area, p.Horizontal)));
                 lastNotches = p.Notches;

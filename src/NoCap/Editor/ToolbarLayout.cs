@@ -111,10 +111,10 @@ namespace NoCap.Editor
         }
 
         /// <summary>
-        /// The buttons a customised layout from before v0.1.21 knew about (the catalog up to v0.1.10). A layout saved
+        /// The buttons a customised layout from before v0.1.22 knew about (the catalog up to v0.1.10). A layout saved
         /// then never heard of Library (v0.1.11) or Select area (v0.1.15), so they must be added, not read as removed.
         /// </summary>
-        internal static readonly IReadOnlyList<string> KnownBeforeV0121 = new[]
+        internal static readonly IReadOnlyList<string> KnownBeforeV0122 = new[]
         {
             "select", "arrow", "line", "rectangle", "ellipse", "pen", "highlight", "text", "callout", "step", "stamp",
             "blur", "pixelate", "spotlight", "magnify", "crop", "cutout", "image", "effects", "eyedropper", "redact",
@@ -134,7 +134,7 @@ namespace NoCap.Editor
             if (s == null) return false;
             bool custom = (s.EditorToolbarLeft != null && s.EditorToolbarLeft.Count > 0) || (s.EditorToolbarRight != null && s.EditorToolbarRight.Count > 0);
             if (!custom) { if (s.EditorToolbarKnown == null) return false; s.EditorToolbarKnown = null; return true; }
-            var known = new HashSet<string>(s.EditorToolbarKnown ?? (IEnumerable<string>)KnownBeforeV0121);
+            var known = new HashSet<string>(s.EditorToolbarKnown ?? (IEnumerable<string>)KnownBeforeV0122);
             var all = AllIds();
             if (all.All(known.Contains)) return false;
             var left = (s.EditorToolbarLeft ?? new List<string>()).ToList();
