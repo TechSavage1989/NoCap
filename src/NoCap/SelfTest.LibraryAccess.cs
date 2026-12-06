@@ -36,7 +36,7 @@ namespace NoCap
             var oldHook = EditorWindow.OpenLibrary;
             int opened = 0;
             EditorWindow.OpenLibrary = () => opened++;
-            var editor = new EditorWindow(SampleImage(300, 200), null, "Library button", settings, null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Width = 1700, Height = 600, ShowActivated = false };
+            var editor = new EditorWindow(SampleImage(300, 200), null, "Library button", settings, null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Width = 1900, Height = 600, ShowActivated = false };
             try
             {
                 editor.Show();

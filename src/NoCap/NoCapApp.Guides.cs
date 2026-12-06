@@ -23,6 +23,7 @@ namespace NoCap
             EditorExtensions.Saved += (path, info) => GuideSession.ImageSaved(path);
             if (!EditorExtensions.SendTo.Any(a => a.Label == GuideSendToLabel))
                 EditorExtensions.SendTo.Add(new SendToAction { Label = GuideSendToLabel, Group = "Guide", Glyph = "Step", Run = GuideHost.AddFromEditor });
+            EditorExtensions.Guides = GuideHost.ForEditor(); // the editor toolbar's Guide button
 
             // tray: one item after Open editor ("Guides", or the collecting guide's name)
             var menu = Tray?.TrayMenu;
